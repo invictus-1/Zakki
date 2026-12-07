@@ -1,6 +1,6 @@
 [package]
 name = "zakki"
-version = "1.6.2"
+version = "1.7.0"
 edition = "2021"
 license = "MIT"
 description = "One light editor for notes, text and code"

@@ -1,5 +1,5 @@
 //! The mouse, the keys, and text from an input method.
-use crate::{app::*, cmds, doc::{Sel, Why}, lang::{Kind, LANGS}, os, view::On};
+use crate::{app::*, cmds, doc::{Sel, Why}, lang::{Kind, LANGS}, os, store, view::On};
 use windows_sys::Win32::Foundation::HWND;
 
 impl App {
@@ -24,6 +24,7 @@ impl App {
                 if let (Some(Act::Tab(to)), Some(a)) = (self.at(x, y), self.find(id)) { if let Some(b) = self.find(to).filter(|b| *b != a && self.tabs[*b].d.pinned == self.tabs[a].d.pinned) { let r = self.hits.iter().find(|h| h.1 == Act::Tab(to) && h.0.has(x, y)).map(|h| h.0).unwrap_or_default(); let (p, half) = if r.y > self.cv.px(crate::draw::TITLE_H) { (y, r.y + r.h / 2) } else { (x, r.x + r.w / 2) }; if if b > a { p > half } else { p < half } { let t = self.tabs.remove(a); self.tabs.insert(b, t); self.cur = self.find(id).unwrap_or(0); self.after.push(After::Keep); return true; } } }
                 return false;
             }
+            Drag::Side(g) => { self.set.side_w = ((x + g) as f32 / self.cv.scale).round().clamp(store::SIDE_LEAST, store::SIDE_MOST); return true; }
             Drag::Split(g) => { if let Some(s) = &mut self.split { let a = s.all; s.share = (if s.down { (y - g - a.y) as f32 / a.h.max(1) as f32 } else { (x - g - a.x) as f32 / a.w.max(1) as f32 }).clamp(0.15, 0.85); } return true; }
             Drag::None => {}
         }
@@ -110,13 +111,15 @@ impl App {
             Some(Act::Away) => { self.act(Act::Away); return; }
             // The other half takes the keyboard, and the click is for what is there.
             Some(Act::Half) => { self.other_half(); self.render(); if self.at(x, y) != Some(Act::Half) { self.mouse_down(x, y, clicks, ctrl, shift, alt); } return; }
+            // Twice makes it as wide as it was at first.
+            Some(Act::Edge) => { if clicks == 2 { self.set.side_w = store::SIDE_W; self.save_set(); } else if let Some(r) = self.hits.iter().find(|h| h.1 == Act::Edge).map(|h| h.0) { self.drag = Drag::Side(r.x + self.cv.px(5.0) - x); } return; }
             Some(Act::Divide) => { let r = self.hits.iter().find(|h| h.1 == Act::Divide).map(|h| h.0).unwrap_or_default(); if let Some(s) = &mut self.split { if clicks == 2 { s.share = 0.5; } else { self.drag = Drag::Split(if s.down { y - r.y } else { x - r.x }); } } self.after.push(After::Keep); return; }
             _ => {}
         }
         self.press = a;
     }
-    pub fn mouse_up(&mut self, x: i32, y: i32) { let d = std::mem::replace(&mut self.drag, Drag::None); let a = self.at(x, y); if let (Drag::Tab(id), Some(Act::Half)) = (d, &a) { if self.doc().id == id { self.move_over(); } } if let Some(p) = self.press.take() { if a.as_ref() == Some(&p) { self.act(p); } } }
-    pub fn mouse_lost(&mut self) { self.drag = Drag::None; self.press = None; }
+    pub fn mouse_up(&mut self, x: i32, y: i32) { let d = std::mem::replace(&mut self.drag, Drag::None); if matches!(d, Drag::Side(_)) { self.save_set(); } let a = self.at(x, y); if let (Drag::Tab(id), Some(Act::Half)) = (d, &a) { if self.doc().id == id { self.move_over(); } } if let Some(p) = self.press.take() { if a.as_ref() == Some(&p) { self.act(p); } } }
+    pub fn mouse_lost(&mut self) { if matches!(self.drag, Drag::Side(_)) { self.save_set(); } self.drag = Drag::None; self.press = None; }
     pub fn mouse_middle(&mut self, x: i32, y: i32) { if let Some(Act::Tab(id) | Act::Shut(id)) = self.at(x, y) { self.close(id); } }
     pub fn mouse_right(&mut self, x: i32, y: i32) {
         if self.at(x, y) == Some(Act::Half) { self.other_half(); self.render(); }
@@ -191,7 +194,8 @@ impl App {
             if k == 8 && !ctrl && !alt { self.set.keys.retain(|x| x.0 != id); self.set.keys.push((id.into(), String::new())); self.catching = None; self.save_set(); return true; }
             // A letter alone must stay a letter.
             if !ctrl && !alt && !(0x70..=0x87).contains(&k) && k != 45 { self.say("Use Ctrl, Alt or an F key with it"); return true; }
-            let taken = self.keymap.get(&c).copied().filter(|t| *t != id);
+            let mine = self.set.keys.iter().any(|k| k.1 == c);
+            let taken = if cmds::NOTES.contains(&id) { self.note_keys.get(&c).or_else(|| self.keymap.get(&c).filter(|_| mine)) } else { self.keymap.get(&c).or_else(|| self.note_keys.get(&c)) }.copied().filter(|t| *t != id);
             self.set.keys.retain(|x| x.0 != id && Some(x.0.as_str()) != taken);
             if let Some(t) = taken { self.set.keys.push((t.into(), String::new())); self.say(format!("{} has no keys now", cmds::title(t))); }
             self.set.keys.push((id.into(), c));
@@ -253,7 +257,7 @@ impl App {
         if self.word_key(k, ctrl, shift, alt) { return true; }
         if k == 27 && !ctrl && !shift && !alt { self.d().stops.clear(); }
         if k == 27 && !ctrl && !shift && !alt && self.hint_on() { self.hint = None; return true; }
-        if let Some(id) = chord.as_ref().and_then(|c| self.keymap.get(c).copied()) {
+        if let Some(id) = chord.as_ref().and_then(|c| self.meant(c)) {
             if self.recording && id != "record" { self.steps.push(Rec::Key(k, ctrl, shift, alt)); }
             self.run(id);
             return true;
@@ -267,7 +271,7 @@ impl App {
     }
     /// Moves the keyboard to the next thing that can be pressed.
     pub fn step(&mut self, on: bool) {
-        let v: Vec<Act> = { let mut v = vec![]; for h in &self.hits[self.layer.min(self.hits.len())..] { if !matches!(h.1, Act::No | Act::Away | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) | Act::Shut(_) | Act::Half | Act::Divide | Act::Word(_) | Act::Min | Act::Max | Act::Close) && !v.contains(&h.1) { v.push(h.1.clone()); } } v };
+        let v: Vec<Act> = { let mut v = vec![]; for h in &self.hits[self.layer.min(self.hits.len())..] { if !matches!(h.1, Act::No | Act::Away | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) | Act::Shut(_) | Act::Half | Act::Divide | Act::Edge | Act::Word(_) | Act::Min | Act::Max | Act::Close) && !v.contains(&h.1) { v.push(h.1.clone()); } } v };
         if v.is_empty() { return; }
         let now = self.ring.clone().or_else(|| (self.focus != Focus::Page).then_some(Act::Field(self.focus)));
         let i = now.and_then(|n| v.iter().position(|a| *a == n));

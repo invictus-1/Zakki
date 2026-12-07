@@ -5,7 +5,8 @@ Notepad's keys work as they always have. Notepad++'s are kept wherever they do n
 | Keys | What it does |
 |---|---|
 | Ctrl+Alt+N | Quick note, from any app |
-| Ctrl+P | Go to any note or file |
+| Alt+P | Go to any note or file |
+| Ctrl+P | Print |
 | Ctrl+Shift+P | Any command |
 | Ctrl+N, Ctrl+O, Ctrl+S | New, open, save |
 | Ctrl+W, Ctrl+Shift+T | Close tab, bring it back |
@@ -18,10 +19,13 @@ Notepad's keys work as they always have. Notepad++'s are kept wherever they do n
 | Ctrl+L | Cut the line |
 | Ctrl+J | Join lines |
 | Ctrl+Shift+Up, Ctrl+Shift+Down | Move the line |
-| Ctrl+Q | Comment on or off |
+| Ctrl+Q, Ctrl+/ | Comment on or off |
 | Alt+drag, Ctrl+click | Column editing, another caret |
 | Ctrl+F2, F2 | Set a bookmark, go to the next |
-| Ctrl+B | Sidebar |
+| Ctrl+Alt+B | Sidebar |
+| Ctrl+B, Ctrl+I, Ctrl+U | In notes: bold, italic, underline |
+| Ctrl+K | In notes: make a link |
+| Ctrl+E, Ctrl+Shift+X, Alt+H | In notes: code, cross out, highlight |
 | Ctrl+wheel, Ctrl+0 | Zoom, back to 100% |
 | Ctrl+Shift+V | Paste exactly as copied |
 | Ctrl+, | Settings |

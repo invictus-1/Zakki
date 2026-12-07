@@ -61,7 +61,7 @@ pub fn list(s: &str) -> Option<(usize, String)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Style { Bold, Italic, Both, Strike, Code, Mark, /** To a note. */ Link, Url, Tag }
+pub enum Style { Bold, Italic, Both, Strike, Under, Code, Mark, /** To a note. */ Link, Url, Tag }
 /// A styled stretch: marks from `a` to `b`, words from `b` to `c`, marks to `d`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Span { pub style: Style, pub a: usize, pub b: usize, pub c: usize, pub d: usize }
@@ -85,6 +85,7 @@ pub fn spans(s: &str, from: usize) -> Vec<Span> {
             // Underscores inside a word, as in file_name_here, are only underscores.
             b'_' if !word(i) => pair("__", "__", Style::Bold).or_else(|| pair("_", "_", Style::Italic)).filter(|p| !s[p.d..].starts_with(|c: char| c.is_alphanumeric())),
             b'~' => pair("~~", "~~", Style::Strike),
+            b'<' => pair("<u>", "</u>", Style::Under),
             b'=' => pair("==", "==", Style::Mark),
             b'[' => pair("[[", "]]", Style::Link).map(|mut p| { if let Some(k) = s[p.b..p.c].find('|') { p.b += k + 1; } p }).or_else(|| {
                 let m = i + s[i..].find("](")?;
@@ -108,7 +109,7 @@ pub fn spans(s: &str, from: usize) -> Vec<Span> {
                 i = p.d;
                 v.push(p);
                 // Links and code can stand inside bold words and highlights.
-                if matches!(p.style, Style::Bold | Style::Italic | Style::Mark | Style::Strike) { let t = &s[..p.c]; v.extend(spans(t, p.b)); }
+                if matches!(p.style, Style::Bold | Style::Italic | Style::Mark | Style::Strike | Style::Under) { let t = &s[..p.c]; v.extend(spans(t, p.b)); }
             }
             None => i += s[i..].chars().next().map_or(1, |c| c.len_utf8()),
         }

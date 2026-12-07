@@ -8,7 +8,7 @@ mod cmds;
 mod code;
 mod day;
 mod diff;
-mod doc;
+mod doc; mod dress;
 mod draw;
 mod enc;
 mod exec;
@@ -191,7 +191,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wp == HTMAXBUTTON as usize => { with(h, |a| a.press = Some(Act::Max)); return 0; }
         WM_NCLBUTTONUP if wp == HTMAXBUTTON as usize => { with(h, |a| if a.press.take() == Some(Act::Max) { a.act(Act::Max) }); return 0; }
         // Outside a menu or the palette, the title bar closes it too.
-        WM_NCMOUSELEAVE | WM_MOUSELEAVE => { if with(h, |a| { a.tip_on = false; a.mouse_move(-1, -1) }) == Some(true) { redraw(h); } return 0; }
+        WM_NCMOUSELEAVE | WM_MOUSELEAVE => { if with(h, |a| { a.tip_on = false; a.drag == Drag::None && a.mouse_move(-1, -1) }) == Some(true) { redraw(h); } return 0; }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             SetCapture(h);
             let (x, y) = xy(lp);
@@ -219,7 +219,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_SETCURSOR if lp as u32 & 0xffff == HTCLIENT => {
-            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => match a.split.as_ref().and_then(|s| Some(s.view.hit(&a.tabs[a.find(s.id)?].d, a.hover.0, a.hover.1).1)) { Some(view::On::Place(..)) => IDC_HAND, _ => IDC_IBEAM }, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
+            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Side(_)) => IDC_SIZEWE, Some(Act::Edge) if a.drag == Drag::None => IDC_SIZEWE, _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => match a.split.as_ref().and_then(|s| Some(s.view.hit(&a.tabs[a.find(s.id)?].d, a.hover.0, a.hover.1).1)) { Some(view::On::Place(..)) => IDC_HAND, _ => IDC_IBEAM }, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
             SetCursor(LoadCursorW(null_mut(), c));
             return 1;
         }

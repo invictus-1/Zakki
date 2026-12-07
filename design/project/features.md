@@ -67,6 +67,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Brings over Notepad++'s open files and recent files | 1.1 |
 | Your own theme, light and dark along with Windows, typewriter mode | 1.6 |
 | Colours for bold, italic, code and crossed-out words in notes | 1.6.2 |
+| Usual keys for bold, italic, underline and links, a side panel as wide as you like | 1.7 |
 | The answer to a sum, notes in another folder for OneDrive or Syncthing, searching notes from other programs | 1.6 |
 | Plug-ins | Later |
 

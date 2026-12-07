@@ -256,7 +256,7 @@ impl App {
         for (name, steps, key) in v {
             if steps.is_empty() || self.macros.iter().any(|m| m.0 == name) { continue; }
             // Its keys come along if nothing here has them.
-            if let Some(k) = key.filter(|k| !self.keymap.contains_key(k)) { self.set.keys.push((format!("macro:{name}"), k)); }
+            if let Some(k) = key.filter(|k| !self.keymap.contains_key(k) && !self.note_keys.contains_key(k)) { self.set.keys.push((format!("macro:{name}"), k)); }
             self.macros.push((name, steps));
             n += 1;
         }

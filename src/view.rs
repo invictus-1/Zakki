@@ -596,7 +596,7 @@ impl View {
             cv.boxed(R::new(q.x + cv.px(1.0), q.y + (q.h - n) / 2, n, n), 2.0, blend(solid, t.page, c[3] as u32), t.ink_muted, 1.0);
         }
         if let Some(f) = &r.place { for b in r.text.boxes(r.pos(f.0.start)..r.pos(f.0.end)) { let q = rect(&b); cv.fill(R::new(q.x, q.y + (q.h as f32 * 0.86) as i32, q.w, cv.px(1.0).max(1)), t.second); } }
-        for (a, st) in &r.deco { if matches!(st, md::Style::Strike | md::Style::Link | md::Style::Url) { for b in r.text.boxes(a.clone()) { let q = rect(&b); let y = if *st == md::Style::Strike { q.y + q.h / 2 + cv.px(1.0) } else { q.y + (q.h as f32 * 0.79) as i32 }; cv.fill(R::new(q.x, y, q.w, cv.px(1.0).max(1)), if *st == md::Style::Strike { t.ink_muted } else { t.second }); } } }
+        for (a, st) in &r.deco { if matches!(st, md::Style::Strike | md::Style::Under | md::Style::Link | md::Style::Url) { for b in r.text.boxes(a.clone()) { let q = rect(&b); let y = if *st == md::Style::Strike { q.y + q.h / 2 + cv.px(1.0) } else { q.y + (q.h as f32 * 0.79) as i32 }; cv.fill(R::new(q.x, y, q.w, cv.px(1.0).max(1)), match st { md::Style::Strike => t.ink_muted, md::Style::Under => t.ink, _ => t.second }); } } }
         if note && o.spell && !d.locked && !matches!(r.kind, md::Line::Code | md::Line::Fence(_) | md::Line::Rule) && parts(d, s.at.0) == 1 {
             let line = d.buf.slice(s.start..end);
             for w in spell::of(&line) {

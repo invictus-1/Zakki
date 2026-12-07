@@ -149,8 +149,14 @@ impl App {
         if self.quick { return self.draw_quick(all); }
         let top = all.top(self.cv.px(TITLE_H));
         self.draw_title(top);
+        let mut edge = R::default();
         let foot = if self.calm { R::default() } else { all.foot(self.cv.px(24.0)) };
-        if self.set.side && !self.calm && all.w > self.cv.px(520.0) { let s = all.lead(self.cv.px(232.0)); self.draw_side(s); }
+        if self.set.side && !self.calm && all.w > self.cv.px(520.0) {
+            // In a small window the page keeps enough room, and the width that was chosen comes back later.
+            let s = all.lead(self.cv.px(self.set.side_w).min(all.w - self.cv.px(288.0)));
+            self.draw_side(s);
+            edge = R::new(s.right() - self.cv.px(5.0), s.y, self.cv.px(9.0), s.h);
+        }
         let pane = all;
         self.compared();
         for i in [Some(self.cur), self.split.as_ref().and_then(|s| self.find(s.id))].into_iter().flatten() { self.git_marks(i, false); let d = &self.tabs[i].d; let (id, off) = (d.id, d.sift.is_none()); if off { self.hush("sift", id); } }
@@ -193,6 +199,7 @@ impl App {
             if self.hint_on() { self.draw_hint(all); }
             if self.words_on() { self.draw_words(all); }
         }
+        if edge.w > 0 && (self.put(edge, Act::Edge, Role::Text, "") && matches!(self.over, Over::None) || matches!(self.drag, Drag::Side(_))) { let w = self.cv.px(2.0); self.cv.fill(R::new(edge.x + self.cv.px(5.0) - w, edge.y, w, edge.h), t.accent); }
         if !self.calm { self.draw_status(foot); }
         if self.offer && !self.calm && matches!(self.over, Over::None) { self.draw_offer(pane); }
         match &self.over { Over::None => {} Over::Menu { .. } => self.draw_menu(), Over::Pal { .. } => self.draw_pal(), Over::Settings => self.draw_settings() }
@@ -365,7 +372,9 @@ impl App {
         r.tail(self.cv.px(4.0));
         let open = match &self.over { Over::Menu { name, .. } => !matches!(*name, "tab" | "page" | "note" | "stick"), _ => false };
         let dot = !self.offer && matches!(self.up, Up::Out | Up::Getting(_) | Up::Ready(_));
-        for (icon, name, act, on) in [(path::SETTINGS, "Settings (Ctrl+,)", Act::Do("settings"), matches!(self.over, Over::Settings)), (path::MENU, "Menu", Act::Menu("main"), open), (path::SEARCH, "Go to a note or file (Ctrl+P)", Act::Do("go"), false)] {
+        let tip = |a: &App, id: &str, name: &str| { let k = a.keys_of(id); if k.is_empty() { name.to_string() } else { format!("{name} ({k})") } };
+        let (go, side) = (tip(self, "go", "Go to a note or file"), tip(self, "side", "Sidebar"));
+        for (icon, name, act, on) in [(path::SETTINGS, "Settings (Ctrl+,)", Act::Do("settings"), matches!(self.over, Over::Settings)), (path::MENU, "Menu", Act::Menu("main"), open), (path::SEARCH, go.as_str(), Act::Do("go"), false)] {
             let q = r.tail(b + self.cv.px(2.0)).mid(b, b);
             self.icon_btn(q, icon, 16.0, name, act, on, false);
             if dot && icon == path::SETTINGS { let n = self.cv.px(8.0); self.cv.round(R::new(q.right() - n - 2, q.y + 3, n, n), n as f32, t.accent); }
@@ -375,7 +384,7 @@ impl App {
         let k = r.lead(self.cv.px(40.0));
         self.cv.text(DISPLAY, k, t.accent_ink, "雑記");
         let q = r.lead(b + self.cv.px(6.0)).mid(b, b);
-        self.icon_btn(q, path::SIDEBAR, 16.0, "Sidebar (Ctrl+B)", Act::Do("side"), false, false);
+        self.icon_btn(q, path::SIDEBAR, 16.0, &side, Act::Do("side"), false, false);
         // In the sidebar they have all the room they want.
         if self.tabs_aside() {
             let q = r.tail(b + self.cv.px(6.0)).mid(b, b);
@@ -652,6 +661,7 @@ impl App {
         h.lead(self.cv.px(4.0));
         self.cv.text(STRONG, h, t.ink, &day::words(start, "MMMM yyyy"));
         let (w, first) = (q.w / 7, day::first());
+        let high = w.min(self.cv.px(40.0));
         let mut n = q.top(self.cv.px(22.0));
         for k in 0..7 { let z = n.lead(w); self.cv.text_c(CAPTION, z, t.ink_muted, &day::words(4 + first + k, "ddd").chars().take(2).collect::<String>()); }
         let have: std::collections::HashSet<String> = self.notes.iter().map(|n| n.title.to_lowercase()).collect();
@@ -660,7 +670,7 @@ impl App {
         let rows = (lead + day::length(y, m) + 6) / 7;
         for i in 0..day::length(y, m) {
             let (d, k) = (start + i, (i + lead) as i32);
-            let z = R::new(q.x + k % 7 * w, q.y + k / 7 * w, w, w).inset(self.cv.px(1.0));
+            let z = R::new(q.x + k % 7 * w, q.y + k / 7 * high, w, high).inset(self.cv.px(1.0));
             let title = day::title(d);
             let note = have.contains(&title.to_lowercase());
             let due = self.due.iter().filter(|x| x.at.div_euclid(day::DAY) == d).count();
@@ -676,7 +686,7 @@ impl App {
             if due > 0 { self.cv.round(R::new(z.right() - n * 2, z.y + n, n + 1, n + 1), n as f32, t.warn); }
             self.ringed(z, &a);
         }
-        q.top(rows as i32 * w + self.cv.px(10.0));
+        q.top(rows as i32 * high + self.cv.px(10.0));
         // What comes next, under the month.
         let now = day::now();
         let v: Vec<day::Due> = self.due.iter().filter(|d| d.at >= now).take(20).cloned().collect();

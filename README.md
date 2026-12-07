@@ -42,6 +42,7 @@ For notes:
 Small comforts:
 
 - **Sums.** Type `12*4=` in a note and press Tab for the answer.
+- **The keys you know.** Ctrl+B, Ctrl+I and Ctrl+U for bold, italic and underline in notes, and Ctrl+K for a link.
 - **Coloured bold and italic.** In notes, bold, italic, code and crossed-out words each have a colour that fits the theme.
 - **Your own theme.** A few colours in a text file, and the window changes as you type. Zakki can also go along with Windows' light and dark.
 - **Typewriter mode.** The line you write stays in the middle of the window.

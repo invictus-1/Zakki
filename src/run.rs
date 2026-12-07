@@ -6,8 +6,8 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// What changes the text, so a read-only tab says no to it.
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
-const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
     pub fn act(&mut self, a: Act) {
@@ -44,7 +44,7 @@ impl App {
             Act::Day(n) => self.day_note(n),
             Act::Month(by) => { let (y, m, _) = crate::day::date(crate::day::today()); let now = y * 12 + m - 1; let to = if self.month == 0 { now } else { self.month } + by; self.month = if by == 0 || to == now { 0 } else { to }; }
             Act::Password => {} // Picked in the palette, below.
-            Act::Divide | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
+            Act::Divide | Act::Edge | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
             Act::Away => { self.over = Over::None; self.catching = None; self.ring = None; self.focus = if self.every.on { Focus::Find } else { Focus::Page }; }
             Act::Do(id) => self.run(id),
             Act::Min => self.after.push(After::Command(SC_MINIMIZE)),
@@ -107,18 +107,6 @@ impl App {
         if d.locked || d.huge() { return; }
         let r = if d.sels.iter().all(|s| s.empty()) { vec![0..d.buf.len()] } else { let mut v: Vec<_> = d.sels.iter().map(|s| s.range()).collect(); v.sort_by_key(|r| r.start); v };
         match r.into_iter().map(|r| { let s = enc::with_eol(&f(&d.buf.slice(r.clone()))?, d.eol); Some((r, s)) }).collect::<Option<Vec<_>>>() { Some(e) => d.apply(e, Then::Select, Why::Other), None => self.say("This text cannot be read that way") }
-    }
-    /// Puts marks such as ** around the selected words, or takes them off.
-    fn around(&mut self, m: &str) {
-        let d = self.d();
-        let s = d.main();
-        let r = if s.empty() { d.word(s.h) } else { s.range() };
-        let (t, n) = (d.buf.slice(r.clone()), m.len());
-        let ends = |t: &str| t.len() >= 2 * n && t.starts_with(m) && t.ends_with(m);
-        let wide = d.buf.floor(r.start.saturating_sub(n))..d.buf.floor(r.end + n);
-        if ends(&t) && t.len() > 2 * n { let to = Sel::new(r.start, r.end - 2 * n); d.apply(vec![(r, t[n..t.len() - n].into())], Then::At(vec![to]), Why::Other); }
-        else if wide.len() == t.len() + 2 * n && ends(&d.buf.slice(wide.clone())) { d.apply(vec![(wide.clone(), t)], Then::At(vec![Sel::new(wide.start, wide.end - 2 * n)]), Why::Other); }
-        else { d.apply(vec![(r.clone(), format!("{m}{t}{m}"))], Then::At(vec![Sel::new(r.start + n, r.end + n)]), Why::Other); }
     }
     pub fn check_task(&mut self, l: usize) {
         let d = self.d();
@@ -367,9 +355,13 @@ impl App {
                 let r = match (name, LANGS[lang::by_id(name)].kind) { ("json", _) => tools::json(&t, step), (_, Kind::Markup) => tools::markup(&t, step, name != "xml"), (_, Kind::Css) => tools::css(&t, step), _ => { self.say("Zakki formats JSON, XML, HTML and CSS"); return } };
                 match r { Ok(s) => { if s != t.replace("\r\n", "\n") { self.d().rewrite(&s); } self.say("Formatted"); } Err(l) => { self.say(format!("Not formatted: there is a mistake on line {l}")); return self.act(Act::Line(l.saturating_sub(1))); } }
             }
-            "bold" => self.around("**"),
-            "italic" => self.around("*"),
-            "highlight" => self.around("=="),
+            "bold" => self.dress(md::Style::Bold),
+            "italic" => self.dress(md::Style::Italic),
+            "highlight" => self.dress(md::Style::Mark),
+            "underline" => self.dress(md::Style::Under),
+            "strike" => self.dress(md::Style::Strike),
+            "mono" => self.dress(md::Style::Code),
+            "link-web" => self.link_words(),
             "task" => { let d = self.d(); let l = d.buf.line_of(d.main().h); let (p, s) = (d.buf.line_start(l), d.buf.line(l)); let lead = s.len() - s.trim_start().len(); match md::kind(&s, 0).0 { md::Line::Task(_) => self.check_task(l), md::Line::Item => d.apply(vec![(p + lead + 2..p + lead + 2, "[ ] ".into())], Then::Stay, Why::Other), _ => d.apply(vec![(p + lead..p + lead, "- [ ] ".into())], Then::Stay, Why::Other) } }
             "date" => { let t = format!("{} {}", date("HH:mm"), date("")); self.d().insert(&t, Why::Other); }
             "day" => { let t = date(""); self.d().insert(&t, Why::Other); }
