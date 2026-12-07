@@ -118,7 +118,7 @@ impl App {
     pub fn d(&mut self) -> &mut Doc { &mut self.tabs[self.cur].d }
     pub fn doc(&self) -> &Doc { &self.tabs[self.cur].d }
     pub fn find(&self, id: u64) -> Option<usize> { self.tabs.iter().position(|t| t.d.id == id) }
-    pub fn opts(&self) -> Opts { let s = &self.set; Opts { zoom: self.zoom, wrap: s.wrap && self.compare.is_none(), marks: s.marks, numbers: s.numbers, map: s.map && !self.calm, paper: s.paper, size: s.size, note_size: s.note_size, spell: s.spell, sheet: s.sheet, swatch: s.swatch, middle: s.middle, focus: self.active && self.focus == Focus::Page && matches!(self.over, Over::None) && !self.every.on } }
+    pub fn opts(&self) -> Opts { let s = &self.set; Opts { zoom: self.zoom, wrap: s.wrap && self.compare.is_none(), marks: s.marks, numbers: s.numbers, map: s.map && !self.calm, paper: s.paper, size: s.size, note_size: s.note_size, spell: s.spell, sheet: s.sheet, swatch: s.swatch, middle: s.middle, tint: s.tint, focus: self.active && self.focus == Focus::Page && matches!(self.over, Over::None) && !self.every.on } }
     pub fn say(&mut self, s: impl Into<String>) { self.said = Some((s.into(), Instant::now())); }
     pub fn tell(&mut self, key: &'static str, doc: u64, warn: bool, text: impl Into<String>, buttons: &[(&'static str, &'static str)]) { self.hush(key, doc); self.count += 1; self.notices.push(Notice { n: self.count, doc, key, warn, text: text.into(), buttons: buttons.to_vec() }); }
     pub fn hush(&mut self, key: &str, doc: u64) { self.notices.retain(|n| n.key != key || n.doc != doc); }

@@ -1171,6 +1171,7 @@ impl App {
             self.icon_btn(x.mid(b, b), path::MIN, 14.0, "Smaller", Act::Size(note, -1), false, false);
         }
         let s = self.set.clone();
+        self.toggle(q, "Colour bold and italic words in notes", "In colours of the theme. Code and crossed-out words have their own too.", Act::Set("tint"), s.tint, false);
         self.toggle(q, "Keep the line you write in the middle", "Like a typewriter: the page moves, and your eyes stay where they are.", Act::Set("middle"), s.middle, false);
         self.toggle(q, "Word wrap", "Long lines of code go on below. Notes always do.", Act::Set("wrap"), s.wrap, false);
         self.toggle(q, "Line numbers", "", Act::Set("numbers"), s.numbers, false);

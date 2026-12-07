@@ -25,14 +25,16 @@ pub fn wear(text: &str) -> f32 {
 /// How bright a colour looks, from 0 to 1.
 fn light(c: u32) -> f32 { let f = |s: u32| { let v = (c >> s & 255) as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }; 0.2126 * f(16) + 0.7152 * f(8) + 0.0722 * f(0) }
 pub fn contrast(a: u32, b: u32) -> f32 { let (a, b) = (light(a), light(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
+/// How different two colours are, from 0 to 765.
+pub fn far(a: u32, b: u32) -> u32 { [16, 8, 0].iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).sum() }
 /// Moves a colour towards the words' colour until it can be read on the page.
 fn clear(c: u32, ink: u32, page: u32, least: f32) -> u32 { (0..=16).map(|k| blend(ink, c, k * 255 / 16)).find(|c| contrast(*c, page) >= least).unwrap_or(ink) }
 
 /// Names in the file, and what they stand for.
 type Part = (&'static str, &'static str, fn(&mut Theme) -> &mut u32);
 const PARTS: &[Part] = &[
-    ("page", "The page you write on", |t| &mut t.page), ("window", "Around the page", |t| &mut t.bg), ("text", "Words", |t| &mut t.ink), ("accent", "The caret and the buttons", |t| &mut t.accent), ("link", "Links", |t| &mut t.second), ("selection", "Behind selected words", |t| &mut t.selection), ("highlight", "Behind ==highlighted== words", |t| &mut t.mark),
-    ("keyword", "", |t| &mut t.syn_keyword), ("string", "", |t| &mut t.syn_string), ("number", "", |t| &mut t.syn_number), ("comment", "", |t| &mut t.syn_comment), ("function", "", |t| &mut t.syn_function), ("type", "", |t| &mut t.syn_type), ("property", "", |t| &mut t.syn_property), ("special", "", |t| &mut t.syn_preproc),
+    ("page", "The page you write on", |t| &mut t.page), ("window", "Around the page", |t| &mut t.bg), ("text", "Words", |t| &mut t.ink), ("accent", "The caret, buttons, and bold words in notes", |t| &mut t.accent), ("link", "Links", |t| &mut t.second), ("selection", "Behind selected words", |t| &mut t.selection), ("highlight", "Behind ==highlighted== words", |t| &mut t.mark),
+    ("keyword", "", |t| &mut t.syn_keyword), ("string", "Also code in notes", |t| &mut t.syn_string), ("number", "", |t| &mut t.syn_number), ("comment", "", |t| &mut t.syn_comment), ("function", "", |t| &mut t.syn_function), ("type", "", |t| &mut t.syn_type), ("property", "Also italic words in notes", |t| &mut t.syn_property), ("special", "Also bold italic words in notes", |t| &mut t.syn_preproc),
 ];
 fn copy(t: &Theme) -> Theme { Theme { ..*t } }
 fn color(s: &str) -> Option<u32> {
@@ -145,6 +147,11 @@ mod tests {
                 for c in [t.bg, t.surface, t.surface_raised, t.surface_sunken, t.selection, t.mark, t.matched, t.accent_soft] { assert!(contrast(t.ink, c) >= 4.4, "{like} {page} {c:06x}"); }
                 assert!(contrast(t.on_accent, t.accent) >= 4.4);
             }
+        }
+        // Links, bold, italic, bold italic and code in notes: readable, and none looks like plain words or like each other.
+        for t in THEMES.iter() {
+            let v = [t.ink, t.second, t.accent_ink, crate::view::slant(t), t.syn_preproc, t.syn_string];
+            for (i, a) in v.iter().enumerate() { assert!(contrast(*a, t.page) >= 4.4, "{} {a:06x}", t.name); for b in &v[..i] { assert!(far(*a, *b) >= 60, "{} {a:06x} {b:06x}", t.name); } }
         }
         assert_eq!(read("text = #é1\npage = #12\nlike = nothing").0.page, THEMES[0].page);
         assert_eq!((contrast(0, 0xffffff).round(), color("#f65")), (21.0, Some(0xff6655)));

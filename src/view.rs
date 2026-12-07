@@ -14,13 +14,16 @@ pub const BAR: f32 = 12.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Paper { Plain, Ruled, Grid }
 #[derive(Clone)]
-pub struct Opts { /** The line being written stays in the middle. */ pub middle: bool, pub zoom: f32, pub wrap: bool, pub marks: bool, pub numbers: bool, pub map: bool, pub paper: Paper, pub size: f32, pub note_size: f32, pub spell: bool, pub focus: bool, /** The columns of table files are lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool }
+pub struct Opts { /** Bold and italic words in notes have colours. */ pub tint: bool, /** The line being written stays in the middle. */ pub middle: bool, pub zoom: f32, pub wrap: bool, pub marks: bool, pub numbers: bool, pub map: bool, pub paper: Paper, pub size: f32, pub note_size: f32, pub spell: bool, pub focus: bool, /** The columns of table files are lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool }
 
 /// Colours beside the languages' own.
 const FAINT: u8 = 20;
 const MUTED: u8 = 21;
 const LINK: u8 = 22;
 const ODD: u8 = 23;
+const BOLD: u8 = 24;
+const ITALIC: u8 = 25;
+const BOTH: u8 = 26;
 
 pub struct Row {
     text: Text,
@@ -76,7 +79,9 @@ impl Row {
     fn byte(&self, pos: u32) -> usize { self.map.get(pos as usize).map_or(self.len, |m| *m as usize) }
     fn class_at(&self, p: u32) -> u8 { self.class.get(self.class.partition_point(|c| c.0 <= p)).map_or(0, |c| c.1) }
 }
-pub fn ink(t: &Theme, c: u8) -> u32 { match c { lang::KEY => t.syn_keyword, lang::STR => t.syn_string, lang::NUM => t.syn_number, lang::COM => t.syn_comment, lang::FUN => t.syn_function, lang::TYPE => t.syn_type, lang::PROP => t.syn_property, lang::PRE => t.syn_preproc, FAINT => t.ink_faint, MUTED => t.ink_muted, LINK => t.second, ODD | lang::WARN => t.warn, lang::BAD => t.danger, lang::DIM => t.ink_faint, _ => t.ink } }
+/// The colour of italic words. In some themes the first choice looks like any other word.
+pub fn slant(t: &Theme) -> u32 { if crate::theme::far(t.syn_property, t.ink) > 60 { t.syn_property } else { t.syn_type } }
+pub fn ink(t: &Theme, c: u8) -> u32 { match c { lang::KEY => t.syn_keyword, lang::STR => t.syn_string, lang::NUM => t.syn_number, lang::COM => t.syn_comment, lang::FUN => t.syn_function, lang::TYPE => t.syn_type, lang::PROP => t.syn_property, lang::PRE | BOTH => t.syn_preproc, BOLD => t.accent_ink, ITALIC => slant(t), FAINT => t.ink_faint, MUTED => t.ink_muted, LINK => t.second, ODD | lang::WARN => t.warn, lang::BAD => t.danger, lang::DIM => t.ink_faint, _ => t.ink } }
 
 impl View {
     fn note(&self, d: &Doc) -> bool { d.is_note() && !self.plain }
@@ -122,7 +127,7 @@ impl View {
         (table.as_ref().map(|t| (t.0.iter().map(|w| w.to_bits()).collect::<Vec<_>>(), t.1)), &picture).hash(&mut h);
         (&s, d.lang, st, open, inside.map(|i| note && i < md::kind(&s, st).1), o.zoom.to_bits(), self.area.w, o.wrap, &comp, d.tab, self.plain, r.len() > LONG || parts(d, at.0) > 1).hash(&mut h);
         let sheet = Self::sheeted(d, o);
-        (&d.base, o.swatch, sheet.then_some(&self.cols), sheet && at.0 == 0).hash(&mut h);
+        (&d.base, o.swatch, o.tint, sheet.then_some(&self.cols), sheet && at.0 == 0).hash(&mut h);
         let key = h.finish();
         if let Some(r2) = self.cache.get(&key) { return (r.start, r2.clone()); }
         if self.cache.len() > 500 { self.cache.clear(); }
@@ -242,7 +247,11 @@ impl View {
                     let bar = !cols.is_empty() && &s[a..e] == "|";
                     let has = |st: md::Style| on.iter().any(|p| p.style == st);
                     let u = b.u.len() as u32;
-                    b.put(a..e, if has(md::Style::Link) || has(md::Style::Url) || has(md::Style::Tag) { LINK } else if bar { FAINT } else { base });
+                    b.put(a..e, if has(md::Style::Link) || has(md::Style::Url) || has(md::Style::Tag) { LINK } else if bar { FAINT } else {
+                        // What is done stays quiet, and on a highlight only plain words can be read well.
+                        let (bold, slant) = (has(md::Style::Bold) || has(md::Style::Both), has(md::Style::Italic) || has(md::Style::Both));
+                        if !o.tint || done || has(md::Style::Mark) { base } else if has(md::Style::Strike) { FAINT } else if has(md::Style::Code) { lang::STR } else if bold && slant { BOTH } else if bold { BOLD } else if slant { ITALIC } else { base }
+                    });
                     let r = u..b.u.len() as u32;
                     let code = has(md::Style::Code);
                     let f = Font { fam: if code { Fam::Code } else { font.fam }, px: if code { font.px * 14.0 / 16.0 } else { font.px }, bold: font.bold || first && !bar || has(md::Style::Bold) || has(md::Style::Both), italic: font.italic || has(md::Style::Italic) || has(md::Style::Both) };

@@ -42,6 +42,7 @@ For notes:
 Small comforts:
 
 - **Sums.** Type `12*4=` in a note and press Tab for the answer.
+- **Coloured bold and italic.** In notes, bold, italic, code and crossed-out words each have a colour that fits the theme.
 - **Your own theme.** A few colours in a text file, and the window changes as you type. Zakki can also go along with Windows' light and dark.
 - **Typewriter mode.** The line you write stays in the middle of the window.
 - **Notes on your phone.** Settings moves your notes to a folder that OneDrive or Syncthing looks after. If two devices change the same note, Zakki shows both versions.
