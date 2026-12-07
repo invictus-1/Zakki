@@ -2,7 +2,7 @@
 use crate::lang;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Line { Text, Head(u8), Task(bool), Item, Number, Quote, Rule, /** Opens a code block (true) or closes it. */ Fence(bool), Code }
+pub enum Line { Text, Head(u8), Task(bool), Item, Number, Quote, Rule, Table, /** A line that is only a picture. */ Picture, /** Opens a code block (true) or closes it. */ Fence(bool), Code }
 
 // What a line starts inside of: 0 nothing, otherwise a code block: its mark in bit 31, its language in 24.., that language's own state below.
 const IN: u32 = 1 << 31;
@@ -34,7 +34,19 @@ pub fn kind(s: &str, st: u32) -> (Line, usize) {
     let d = t.bytes().take_while(|c| c.is_ascii_digit()).count();
     if (1..=9).contains(&d) && t[d..].starts_with(". ") { return (Line::Number, pad + d + 2); }
     if let Some(r) = t.strip_prefix('>') { return (Line::Quote, pad + 1 + r.starts_with(' ') as usize); }
+    if table(t) { return (Line::Table, 0); }
+    if picture(t).is_some() { return (Line::Picture, s.len()); }
     (Line::Text, 0)
+}
+/// A row of a table.
+pub fn table(s: &str) -> bool { let t = s.trim(); t.len() > 2 && t.starts_with('|') && t[1..].contains('|') }
+/// The row of dashes under a table's first row.
+pub fn divider(s: &str) -> bool { let t = s.trim(); table(t) && t.contains('-') && t.bytes().all(|c| matches!(c, b'|' | b'-' | b':' | b' ')) }
+/// The words and the file of a line that is only a picture.
+pub fn picture(s: &str) -> Option<(&str, &str)> {
+    let (a, r) = s.trim().strip_prefix("![")?.split_once("](")?;
+    let f = r.strip_suffix(')')?;
+    (!a.contains(']') && !f.is_empty() && (f.starts_with('<') && f.ends_with('>') || !f.contains(['(', ')']))).then_some((a, f.trim_start_matches('<').trim_end_matches('>')))
 }
 /// For a line that is part of a list: how long its marks are, and the marks of the next one.
 pub fn list(s: &str) -> Option<(usize, String)> {
@@ -120,7 +132,9 @@ pub fn title(s: &str) -> String {
 /// A line without its marks.
 pub fn plain(l: &str) -> String {
     let (k, n) = kind(l, 0);
-    if matches!(k, Line::Rule | Line::Fence(_)) { return String::new(); }
+    if matches!(k, Line::Rule | Line::Fence(_)) || divider(l) { return String::new(); }
+    if let Some((words, _)) = picture(l) { return words.trim().into(); }
+    if k == Line::Table { return crate::notes::cells(l).into_iter().map(|c| plain(&l[c])).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(", "); }
     let mut out = String::new();
     let mut i = n;
     for p in spans(l, n) { if p.a < i { continue; } out.push_str(&l[i..p.a]); out.push_str(&l[p.b..p.c]); i = p.d; }
@@ -133,7 +147,7 @@ mod tests {
     use super::*;
     #[test]
     fn reads_lines() {
-        for (s, k, n) in [("# a", Line::Head(1), 2), ("#tag", Line::Text, 0), ("- [x] a", Line::Task(true), 6), ("  - a", Line::Item, 4), ("12. a", Line::Number, 4), ("> a", Line::Quote, 2), ("---", Line::Rule, 3), ("```rs", Line::Fence(true), 3), ("", Line::Text, 0), ("日本", Line::Text, 0), ("**a**", Line::Text, 0)] { assert_eq!(kind(s, 0), (k, n), "{s}"); }
+        for (s, k, n) in [("# a", Line::Head(1), 2), ("#tag", Line::Text, 0), ("- [x] a", Line::Task(true), 6), ("  - a", Line::Item, 4), ("12. a", Line::Number, 4), ("> a", Line::Quote, 2), ("---", Line::Rule, 3), ("```rs", Line::Fence(true), 3), ("", Line::Text, 0), ("日本", Line::Text, 0), ("**a**", Line::Text, 0), ("| a | b |", Line::Table, 0), ("|x", Line::Text, 0), ("![](<a (1).png>)", Line::Picture, 16), ("![](a.png) x", Line::Text, 0)] { assert_eq!(kind(s, 0), (k, n), "{s}"); }
         let st = next("```rust", 0);
         assert_eq!(in_code(st).map(|c| lang::LANGS[c.0].id), Some("rust"));
         let st = next("/* a", st);

@@ -9,18 +9,32 @@
 
 ![A note with a heading, a highlight, tasks, links and a piece of code](docs/note.png)
 
-**[Download Zakki](https://github.com/invictus-1/Zakki/releases/latest)** · free and open source · one 4 MB file
+**[Download Zakki](https://github.com/invictus-1/Zakki/releases/latest)** · free and open source · one file, under 5 MB
 
 A *zakki* (雑記) is a notebook for whatever comes to mind.
 
 ## What it does
 
 - **Typing never eats your text.** The Insert key can't switch on overtype unless you allow it, and pasting removes the broken characters that upset other editors, and says so.
-- **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, saved as you type. Tasks, links between notes, tags, a note for today, and a quick note over any app with Ctrl+Alt+N.
+- **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, saved as you type. Tasks, links, tags, tables and pictures, and a quick note over any app with Ctrl+Alt+N.
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
 - **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps.
 - **Light.** On our test PC it is on screen in about 60 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
+
+For notes:
+
+- **Sticky notes.** Alt+S puts a note on the desktop, where it stays on top. It comes back after a restart.
+- **Pictures.** Paste a screenshot into a note, or drop a picture on it.
+- **Tasks.** Alt+Shift+T lists the open tasks of all your notes, to tick off there.
+- **Reminders.** Write `@tomorrow 9:00` or `@friday` in a note, and Windows reminds you, even when Zakki is closed. This needs Zakki to be installed.
+- **Calendar.** Alt+Shift+C shows the month. Click a day to open its note.
+- **Templates.** Ctrl+Shift+N starts a meeting, a shopping list, a journal, or a template of your own.
+- **Tables.** Columns line themselves up. Tab goes to the next cell, Enter makes a new row.
+- **Names and tags.** When a note gets a new name, the links to it follow. Click a tag to see its notes.
+- **Locked notes.** A password encrypts a note's text with AES-256. Its name and pictures stay readable, and a forgotten password cannot be recovered.
+
+![A note with a table, tags and a picture, beside the list of open tasks](docs/tasks.png)
 
 Also from Notepad++:
 

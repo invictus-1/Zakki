@@ -1,7 +1,7 @@
 //! The page: where each line of a text goes, drawing it, and which place a click means.
 //! Only lines on screen are ever laid out. A very long line is cut into parts, so a 5 MB line is as quick as a short one.
-use crate::{buf::Buf, diff::{self, Hunk}, doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, more::{painted, HUES}, path, spell, Theme};
-use std::{collections::HashMap, hash::{Hash, Hasher}, ops::Range, rc::Rc};
+use crate::{buf::Buf, diff::{self, Hunk}, doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, more::{painted, HUES}, notes, path, pic, spell, Theme};
+use std::{collections::HashMap, hash::{Hash, Hasher}, ops::Range, path::PathBuf, rc::Rc};
 
 /// A line, and which part of it.
 pub type At = (usize, usize);
@@ -32,10 +32,11 @@ pub struct Row {
     /// Height of everything, room above the words, and where they start.
     h: f32, pad: f32, x: f32, len: usize,
     comp: Range<u32>,
+    /** A picture, and how big it is here. */ pub pic: Option<(PathBuf, i32, i32)>, /** The line under the first row of a table. */ rule: f32,
 }
 pub struct Seen { pub at: At, pub y: f32, pub start: usize, pub row: Rc<Row> }
 #[derive(Default)]
-pub struct View { cache: HashMap<u64, Rc<Row>>, pub seen: Vec<Seen>, /** The page without its gutter, map and bar. */ pub area: R, pub gutter: R, pub map: R, pub bar: R, pub thumb: R, left: f32, wide: f32, pub comp: String, map_top: usize, /** Notes as plain lines, for comparing. */ pub plain: bool, pub side: Option<Side>, pub carets: Vec<R>, map_rows: HashMap<u64, Rc<lang::Runs>> }
+pub struct View { /** The widths of the tables in sight, for one state of the text. */ tables: ((u64, u64, i32, u32), HashMap<usize, (usize, Rc<Vec<f32>>)>), widths: HashMap<String, Vec<f32>>, cache: HashMap<u64, Rc<Row>>, pub seen: Vec<Seen>, /** The page without its gutter, map and bar. */ pub area: R, pub gutter: R, pub map: R, pub bar: R, pub thumb: R, left: f32, wide: f32, pub comp: String, map_top: usize, /** Notes as plain lines, for comparing. */ pub plain: bool, pub side: Option<Side>, pub carets: Vec<R>, map_rows: HashMap<u64, Rc<lang::Runs>> }
 
 /// One text of two that are compared, and the other one. `back`: this is the second.
 pub struct Side { pub hunks: Rc<Vec<Hunk>>, pub back: bool, pub other: Buf }
@@ -49,7 +50,7 @@ impl Side {
 
 /// What a click on the page means, beyond a place in the text.
 #[derive(Clone, PartialEq, Debug)]
-pub enum On { Text, Check(usize), Link(String), Url(String), Unfold(usize) }
+pub enum On { Text, Check(usize), Link(String), Url(String), Tag(String), Picture(PathBuf), Unfold(usize) }
 
 pub fn parts(d: &Doc, l: usize) -> usize { let n = d.buf.line_end(l).saturating_sub(d.buf.line_start(l)); if n <= LONG { 1 } else { n.div_ceil(PART) } }
 fn bounds(d: &Doc, at: At) -> Range<usize> {
@@ -80,7 +81,7 @@ impl View {
     fn note(&self, d: &Doc) -> bool { d.is_note() && !self.plain }
     /// Empty room above and below a line, when two texts are compared.
     fn gap(&self, cv: &Canvas, d: &Doc, at: At, o: &Opts) -> (f32, f32) { let Some(s) = &self.side else { return (0.0, 0.0) }; let h = self.line_h(cv, false, o); (if at.1 == 0 { s.above(at.0) as f32 * h } else { 0.0 }, if at.0 + 1 == d.buf.lines() { s.above(at.0 + 1) as f32 * h } else { 0.0 }) }
-    pub fn forget(&mut self) { self.cache.clear(); self.map_rows.clear(); }
+    pub fn forget(&mut self) { self.cache.clear(); self.widths.clear(); self.tables.1.clear(); self.map_rows.clear(); }
     pub fn line_h(&self, cv: &Canvas, note: bool, o: &Opts) -> f32 { (if note { 28.0 * o.note_size / 16.0 } else { 22.0 * o.size / 14.0 } * o.zoom * cv.scale).round() }
     fn code_w(cv: &mut Canvas, o: &Opts) -> f32 { cv.width(Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false }, "0000000000000000") as f32 / 16.0 }
 
@@ -96,14 +97,49 @@ impl View {
         let open = note && o.focus && d.sels.iter().any(|s| s.h >= r.start && s.h <= r.end);
         let inside = if open { d.sels.iter().filter(|s| s.h >= r.start && s.h <= r.end).map(|s| s.h - r.start).min() } else { None };
         let comp = if here && !self.comp.is_empty() { Some((head - r.start, self.comp.clone())) } else { None };
+        let table = if note && st == 0 && md::table(&s) { self.table(cv, d, at.0, o) } else { None };
+        let picture = if note && st == 0 { self.picture(cv, d, &s) } else { None };
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        (table.as_ref().map(|t| (t.0.iter().map(|w| w.to_bits()).collect::<Vec<_>>(), t.1)), &picture).hash(&mut h);
         (&s, d.lang, st, open, inside.map(|i| note && i < md::kind(&s, st).1), o.zoom.to_bits(), self.area.w, o.wrap, &comp, d.tab, self.plain, r.len() > LONG || parts(d, at.0) > 1).hash(&mut h);
         let key = h.finish();
         if let Some(r2) = self.cache.get(&key) { return (r.start, r2.clone()); }
         if self.cache.len() > 500 { self.cache.clear(); }
-        let row = Rc::new(if note { self.note_row(cv, &s, st, inside, comp, o) } else { self.code_row(cv, d, &s, st, comp, o, parts(d, at.0) > 1) });
+        let row = Rc::new(if note { self.note_row(cv, &s, st, inside, comp, o, table, picture) } else { self.code_row(cv, d, &s, st, comp, o, parts(d, at.0) > 1) });
         self.cache.insert(key, row.clone());
         (r.start, row)
+    }
+    /// The picture that a line is, and its size on this page.
+    fn picture(&self, cv: &Canvas, d: &Doc, s: &str) -> Option<(PathBuf, i32, i32)> {
+        let dir = d.path.as_ref().and_then(|p| p.parent()).unwrap_or(crate::os::notes());
+        let p = pic::file(md::picture(s)?.1, dir)?;
+        let (w, h) = pic::size(&p)?;
+        let most = (cv.px(560.0) as f32 / h as f32).min(self.area.w as f32 / w as f32).min(1.0);
+        Some((p, ((w as f32 * most) as i32).max(1), ((h as f32 * most) as i32).max(1)))
+    }
+    /// How wide each column is, and whether this is the first row. Nothing if the table does not fit, so that it can wrap.
+    fn table(&mut self, cv: &mut Canvas, d: &mut Doc, l: usize, o: &Opts) -> Option<(Rc<Vec<f32>>, bool)> {
+        let key = (d.id, d.rev, self.area.w, (o.zoom * o.note_size).to_bits());
+        if self.tables.0 != key { self.tables = (key, HashMap::new()); }
+        let mut w = self.tables.1.iter().find(|(a, t)| **a <= l && l < t.0).map(|(a, t)| (*a, t.1.clone()));
+        if w.is_none() {
+            let r = d.table(l)?;
+            if self.widths.len() > 3000 { self.widths.clear(); }
+            let mut v: Vec<f32> = vec![];
+            for (k, l) in r.clone().enumerate() {
+                let s = d.buf.line(l);
+                if md::divider(&s) { continue; }
+                let name = format!("{}{s}", if k == 0 { "#" } else { "" });
+                let m = match self.widths.get(&name) { Some(m) => m.clone(), None => { let row = self.note_row(cv, &s, 0, None, None, o, Some((Rc::new(vec![-1.0]), k == 0)), None); let m: Vec<f32> = notes::cells(&s).into_iter().map(|c| row.text.at(row.pos(c.end)).0 - row.text.at(row.pos(c.start)).0).collect(); self.widths.insert(name, m.clone()); m } };
+                for (i, w) in m.into_iter().enumerate() { if i < v.len() { v[i] = v[i].max(w); } else { v.push(w); } }
+            }
+            let bar = 8.0 * cv.scale;
+            if v.iter().sum::<f32>() + bar * (v.len() + 2) as f32 > self.area.w as f32 { v.clear(); }
+            let v = Rc::new(v);
+            self.tables.1.insert(r.start, (r.end, v.clone()));
+            w = Some((r.start, v));
+        }
+        w.map(|(a, w)| (w, a == l))
     }
     fn code_row(&mut self, cv: &mut Canvas, d: &Doc, s: &str, st: u32, comp: Option<(usize, String)>, o: &Opts, long: bool) -> Row {
         let mut runs = vec![];
@@ -120,7 +156,8 @@ impl View {
         let text = cv.place(&b.u, font, &looks, width, 22.0 * o.size / 14.0 * o.zoom, tab);
         b.done(text, md::Line::Text, 0.0, 0.0)
     }
-    fn note_row(&mut self, cv: &mut Canvas, s: &str, st: u32, caret: Option<usize>, comp: Option<(usize, String)>, o: &Opts) -> Row {
+    #[allow(clippy::too_many_arguments)]
+    fn note_row(&mut self, cv: &mut Canvas, s: &str, st: u32, caret: Option<usize>, comp: Option<(usize, String)>, o: &Opts, table: Option<(Rc<Vec<f32>>, bool)>, picture: Option<(PathBuf, i32, i32)>) -> Row {
         let z = o.zoom * o.note_size / 16.0;
         let (kind, n) = md::kind(s, st);
         let term = cv.ch().head == "Zakki Term";
@@ -138,26 +175,31 @@ impl View {
             md::Line::Code => { let (l, inner) = md::in_code(st).unwrap_or((1, 0)); let mut runs = vec![]; lang::paint(l, s, inner, &mut runs); let mut i = 0; for (e, c) in runs { b.put(i..e as usize, c); i = e as usize; } b.put(i..s.len(), 0); }
             md::Line::Fence(open) if caret.is_none() => if open { b.word(lang::LANGS[md::in_code(md::next(s, st)).map_or(1, |c| c.0)].name, MUTED); },
             md::Line::Rule if caret.is_none() => {}
-            md::Line::Fence(_) | md::Line::Rule => b.put(0..s.len(), FAINT),
+            md::Line::Picture if caret.is_none() && picture.is_some() => {}
+            md::Line::Table if caret.is_none() && table.is_some() && md::divider(s) => {}
+            md::Line::Fence(_) | md::Line::Rule | md::Line::Picture => b.put(0..s.len(), FAINT),
             _ => {
                 let done = kind == md::Line::Task(true);
                 let base = if done || kind == md::Line::Quote { MUTED } else { 0 };
                 if shown { b.put(0..n, FAINT); } else if kind == md::Line::Number { b.put(0..n, MUTED); }
                 // Styles can lie inside each other, so work out each letter's, then put them in stretches.
                 let sp = md::spans(s, n);
-                let mut cuts: Vec<usize> = sp.iter().flat_map(|p| [p.a, p.b, p.c, p.d]).chain([n, s.len()]).collect();
+                let first = kind == md::Line::Table && table.as_ref().is_some_and(|t| t.1);
+                let cols = if kind == md::Line::Table { notes::cells(s) } else { vec![] };
+                let mut cuts: Vec<usize> = sp.iter().flat_map(|p| [p.a, p.b, p.c, p.d]).chain([n, s.len()]).chain(cols.iter().flat_map(|c| [c.start - 1, c.start, c.end, (c.end + 1).min(s.len())])).collect();
                 cuts.sort(); cuts.dedup();
                 for w in cuts.windows(2) {
                     let (a, e) = (w[0], w[1]);
                     let on: Vec<&md::Span> = sp.iter().filter(|p| a >= p.a && e <= p.d).collect();
                     let mark = on.iter().any(|p| e <= p.b && p.a < p.b || a >= p.c && p.c < p.d);
                     if mark { if caret.is_some() { b.put(a..e, FAINT); } continue; }
+                    let bar = !cols.is_empty() && &s[a..e] == "|";
                     let has = |st: md::Style| on.iter().any(|p| p.style == st);
                     let u = b.u.len() as u32;
-                    b.put(a..e, if has(md::Style::Link) || has(md::Style::Url) || has(md::Style::Tag) { LINK } else { base });
+                    b.put(a..e, if has(md::Style::Link) || has(md::Style::Url) || has(md::Style::Tag) { LINK } else if bar { FAINT } else { base });
                     let r = u..b.u.len() as u32;
                     let code = has(md::Style::Code);
-                    let f = Font { fam: if code { Fam::Code } else { font.fam }, px: if code { font.px * 14.0 / 16.0 } else { font.px }, bold: font.bold || has(md::Style::Bold) || has(md::Style::Both), italic: font.italic || has(md::Style::Italic) || has(md::Style::Both) };
+                    let f = Font { fam: if code { Fam::Code } else { font.fam }, px: if code { font.px * 14.0 / 16.0 } else { font.px }, bold: font.bold || first && !bar || has(md::Style::Bold) || has(md::Style::Both), italic: font.italic || has(md::Style::Italic) || has(md::Style::Both) };
                     if f != font { looks.push(Look { at: r.clone(), font: f }); }
                     for p in on { b.deco.push((r.clone(), p.style)); }
                 }
@@ -166,15 +208,27 @@ impl View {
         }
         b.end();
         if cv.ch().caps && matches!(kind, md::Line::Head(_)) && caret.is_none() { for c in &mut b.u { if let Some(k) = char::from_u32(*c as u32).filter(|k| k.is_ascii_lowercase()) { *c = k.to_ascii_uppercase() as u16; } } }
+        let lined = table.as_ref().map(|t| t.0.clone()).filter(|w| !w.is_empty());
+        if let Some(w) = &lined {
+            // Each cell gets the room that is missing behind its last letter.
+            let free = cv.place(&b.u, font, &looks, None, line * z, 32.0 * z);
+            let pos = |byte: usize| b.map.partition_point(|m| (*m as usize) < byte) as u32;
+            let gaps: Vec<(u32, f32)> = notes::cells(s).into_iter().zip(w.iter()).filter_map(|(c, w)| { let (p, q) = (pos(c.start), pos(c.end)); let more = w - (free.at(q).0 - free.at(p).0); (more > 0.5 && q > 0).then(|| (q - 1, more)) }).collect();
+            cv.gaps = gaps;
+        }
         let width = (self.area.w as f32 / cv.scale - x * z - if kind == md::Line::Code { 14.0 } else { 0.0 }).max(60.0);
-        let text = cv.place(&b.u, font, &looks, Some(width), line * z, 32.0 * z);
+        let text = cv.place(&b.u, font, &looks, if lined.is_some() { None } else { Some(width) }, line * z, 32.0 * z);
         let k = z * cv.scale;
         let lines = (text.h / (28.0 * k)).round();
         // Headings take whole rules, so the words under them still sit on the lines.
         let unit = (28.0 * k).round();
         let h = match kind { md::Line::Head(1) => ((text.h + 20.0 * k) / unit).ceil() * unit, md::Line::Head(2) => text.rows as f32 * unit + unit, _ => lines.max(1.0) * unit };
+        let shown = !b.u.is_empty();
         let mut r = b.done(text, kind, (pad * k).round(), x * k);
         r.h = h;
+        if let Some(p) = &picture { r.h = ((if shown { h } else { 0.0 } + p.2 as f32 + 8.0 * k) / unit).ceil() * unit; }
+        if kind == md::Line::Table && !shown { r.rule = lined.map_or(self.area.w as f32, |w| w.iter().sum::<f32>() + (w.len() + 1) as f32 * 5.0 * k); }
+        r.pic = picture;
         r
     }
 
@@ -275,6 +329,7 @@ impl View {
         let p = d.buf.floor(s.start + r.byte(pos).min(r.len));
         let below = py > r.h - r.pad;
         let mut on = On::Text;
+        if let Some((f, w, h)) = &r.pic { let top = s.y + r.h - *h as f32 - 4.0; if px >= 0.0 && px < *w as f32 && y as f32 >= top && (y as f32) < s.y + r.h { return (p, On::Picture(f.clone())); } }
         if self.note(d) && !below {
             if matches!(r.kind, md::Line::Task(_)) && r.x > 0.0 && px < 0.0 && px > -r.x { on = On::Check(s.at.0); }
             else if px >= 0.0 && px <= r.text.w {
@@ -282,7 +337,7 @@ impl View {
                 let (k, n) = md::kind(&line, 0);
                 let under = r.text.hit(px, py).min(r.map.len() as u32);
                 let q = r.byte(under);
-                if let Some(sp) = md::spans(&line, n).iter().rev().find(|p| q >= p.b && q <= p.c && matches!(p.style, md::Style::Link | md::Style::Url)) { if k != md::Line::Code && r.kind != md::Line::Code { let t = md::target(&line, sp).to_string(); on = if sp.style == md::Style::Link { On::Link(t) } else { On::Url(t) }; } }
+                if let Some(sp) = md::spans(&line, n).iter().rev().find(|p| q >= p.b && q <= p.c && matches!(p.style, md::Style::Link | md::Style::Url | md::Style::Tag)) { if k != md::Line::Code && r.kind != md::Line::Code { let t = md::target(&line, sp).to_string(); on = match sp.style { md::Style::Link => On::Link(t), md::Style::Tag => On::Tag(t), _ => On::Url(t) }; } }
             }
         }
         if d.folds.iter().any(|f| f.0 == s.at.0) && px > r.text.w && !below { on = On::Unfold(s.at.0); }
@@ -348,7 +403,7 @@ impl View {
         let seen = std::mem::take(&mut self.seen);
         for s in &seen { self.draw_row(cv, d, s, o, find, pair, twin.as_deref(), cur, unit); }
         // An empty note says what it is for.
-        if d.buf.len() == 0 && self.comp.is_empty() { if let Some(s) = seen.first() { let f = if note { Font { fam: Fam::Sans, px: o.note_size * o.zoom, bold: false, italic: false } } else { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } }; if note { cv.text(f, R::new(self.area.x + cv.px(3.0), s.y as i32, self.area.w, unit as i32), t.ink_faint, "Write something down"); } } }
+        if d.buf.len() == 0 && self.comp.is_empty() { if let Some(s) = seen.first() { let f = if note { Font { fam: Fam::Sans, px: o.note_size * o.zoom, bold: false, italic: false } } else { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } }; if note { cv.text(f, R::new(self.area.x + cv.px(3.0), s.y as i32, self.area.w, unit as i32), t.ink_faint, if d.shut { "This note is locked" } else { "Write something down" }); } } }
         if o.focus {
             for q in &d.sels {
                 let b = block(d, q.h);
@@ -414,6 +469,7 @@ impl View {
                 if top { cv.fill(R::new(b.x, b.y, b.w, 1), t.line); cv.fill(R::new(b.x, b.bottom() - 1, b.w, 1), t.line); }
                 if r.kind == md::Line::Fence(false) { cv.fill(R::new(b.x, b.bottom() - 1, b.w, 1), t.line); }
             }
+            md::Line::Table if r.rule > 0.0 => cv.fill(R::new(area.x, (s.y + r.h / 2.0) as i32, r.rule as i32, cv.px(1.0).max(1)), t.line_strong),
             md::Line::Rule if r.map.is_empty() => cv.fill(R::new(area.x, (s.y + r.h / 2.0) as i32, area.w, cv.px(1.0).max(1)), t.line_strong),
             md::Line::Task(done) if r.x > 0.0 => {
                 let n = (18.0 * o.zoom * k).round() as i32;
@@ -423,6 +479,12 @@ impl View {
             md::Line::Item if r.x > 0.0 => { let n = (6.0 * o.zoom * k).round() as i32; cv.round(R::new((x0 - 20.0 * o.zoom * k).round() as i32, (s.y + (unit - n as f32) / 2.0).round() as i32, n, n), cv.ch().r.min(6.0), t.ink_muted); }
             md::Line::Quote if r.x > 0.0 => cv.fill(R::new((x0 - 16.0 * o.zoom * k).round() as i32, s.y as i32, cv.px(3.0), r.h as i32), t.line_strong),
             _ => {}
+        }
+        if let Some((f, w, h)) = &r.pic {
+            let y = (s.y + r.h) as i32 - h - cv.px(4.0);
+            match pic::get(f, *w) { Some(p) => pic::draw(cv, &p, area.x, y), None => cv.fill(R::new(area.x, y, *w, *h), t.surface_sunken) }
+            // Selected with its line, it has a frame.
+            if d.sels.iter().any(|q| if q.empty() { o.focus && q.h >= s.start && q.h <= end } else { q.range().start <= s.start && q.range().end >= end }) { cv.ring(R::new(area.x, y, *w, *h).inset(-2), 2.0, t.focus, 2.0); }
         }
         if !note {
             // Guides for each step of indent.
@@ -575,5 +637,5 @@ impl<'a> Build<'a> {
     }
     fn end(&mut self) { self.compose(usize::MAX); self.color(0); }
     fn word(&mut self, s: &str, class: u8) { for u in s.encode_utf16() { self.u.push(u); self.map.push(0); } self.color(class); }
-    fn done(self, text: Text, kind: md::Line, pad: f32, x: f32) -> Row { Row { h: text.h, text, map: self.map, class: self.class, deco: self.deco, kind, pad, x, len: self.s.len(), comp: self.at } }
+    fn done(self, text: Text, kind: md::Line, pad: f32, x: f32) -> Row { Row { h: text.h, text, map: self.map, class: self.class, deco: self.deco, kind, pad, x, len: self.s.len(), comp: self.at, pic: None, rule: 0.0 } }
 }

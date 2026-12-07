@@ -29,6 +29,10 @@ pub const UPDATE: &str = "M12 3v12M7 10l5 5 5-5M4 20h16";
 pub const PALETTE: &str = "M12 3a9 9 0 0 0 0 18c1.7 0 2-1 2-2s-.5-2 1-2h2a4 4 0 0 0 4-4c0-5-4-8-9-8zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01";
 pub const BOOKMARK: &str = "M6 3h12v18l-6-5-6 5z";
 pub const KEYS: &str = "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8";
+pub const TASKS: &str = "M4 5h5v5H4zM4 14h5v5H4zM13 7.5h7M13 16.5h7";
+pub const DAYS: &str = "M4 5h16v16H4zM4 10h16M8 3v4M16 3v4";
+pub const LOCK: &str = "M6 11h12v10H6zM8 11V8a4 4 0 0 1 8 0v3";
+pub const TAG: &str = "M9 4 7 20M17 4l-2 16M4 9h16M4 15h16";
 pub const REPLACE: &str = "M4 8h13l-3-3M20 16H7l3 3";
 
 /// A path as lines made of short straight pieces. A closed one ends where it began.

@@ -6,8 +6,8 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// What changes the text, so a read-only tab says no to it.
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "bold", "italic", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "hex-add", "hex-cut"];
-const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "bold", "italic", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
     pub fn act(&mut self, a: Act) {
@@ -29,6 +29,15 @@ impl App {
             Act::Spell(w, true) => crate::spell::learn(&w),
             Act::Spell(w, _) => if let Some((r, _)) = self.misspelt() { let (rev, id) = (self.doc().rev, self.doc().id); self.d().apply(vec![(r, w)], Then::End, Why::Other); self.touched(rev, id); },
             Act::Word(k) => self.take_word(k),
+            Act::Tick(p, l, s) => self.tick(&p, l, &s),
+            Act::At(p, l) => self.open_at(&p, l),
+            Act::Tag(t) => self.show_tag(&t),
+            Act::Template(n) => self.use_template(&n),
+            Act::NameTemplate(n) => self.name_template(&n),
+            Act::Rename(n) => self.call_it(&n),
+            Act::Day(n) => self.day_note(n),
+            Act::Month(by) => { let (y, m, _) = crate::day::date(crate::day::today()); let now = y * 12 + m - 1; let to = if self.month == 0 { now } else { self.month } + by; self.month = if by == 0 || to == now { 0 } else { to }; }
+            Act::Password => {} // Picked in the palette, below.
             Act::Divide | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
             Act::Away => { self.over = Over::None; self.catching = None; self.ring = None; self.focus = if self.every.on { Focus::Find } else { Focus::Page }; }
             Act::Do(id) => self.run(id),
@@ -41,6 +50,7 @@ impl App {
             Act::Pick(i) => {
                 let a = match &self.over { Over::Menu { rows, .. } => rows.get(i).filter(|r| !r.dead).map(|r| r.act.clone()), Over::Pal { rows, .. } => rows.get(i).map(|r| r.act.clone()), _ => None };
                 let Some(a) = a.filter(|a| *a != Act::No) else { return };
+                if let (Act::Password, Over::Pal { kind, .. }) = (&a, &self.over) { let k = *kind; self.over = Over::None; self.focus = Focus::Page; return self.password(k); }
                 if !matches!(a, Act::Menu(_)) { self.over = Over::None; if self.focus == Focus::Pal { self.focus = Focus::Page; } }
                 self.act(a);
             }
@@ -77,12 +87,12 @@ impl App {
         }
     }
     fn switch(&mut self, k: &'static str) {
-        if k == "pin" { self.set.top = !self.set.top; self.after.push(After::Top(self.set.top)); return; }
+        if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
         let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(move |_| crate::quick::helper(on)), "wrap" | "marks" => self.forget(), "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
+        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "wrap" | "marks" => self.forget(), "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -140,7 +150,7 @@ impl App {
 
     pub fn run(&mut self, id: &'static str) {
         // The small window only edits. Closing it puts the note in the inbox.
-        if self.quick && !QUICK.contains(&id) { if matches!(id, "close" | "quit" | "save") { self.after.push(After::Quit); } return; }
+        if self.quick && !QUICK.contains(&id) { if self.stick.is_some() { return; } if matches!(id, "close" | "quit" | "save") { self.after.push(After::Quit); } return; }
         if let Some(n) = id.strip_prefix("macro:") { return self.use_macro(n, false); }
         if self.doc().ro && CHANGES.contains(&id) { return self.say(RO); }
         let (rev, doc, i) = (self.doc().rev, self.doc().id, self.cur);
@@ -215,7 +225,7 @@ impl App {
             // Two texts side by side are the ones that are meant.
             "compare" => match self.split.as_ref().filter(|s| s.id != doc && self.compare.is_none()).and_then(|s| self.find(s.id)).filter(|o| !self.tabs[*o].d.brief) { Some(o) => self.compare_with(o), None => self.pal(Pal::Compare, "") },
             "compare-file" => { let dir = self.doc().path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()); self.call(move |h| { let v = os::ask(h, os::Ask::Open, dir.as_deref()); crate::with(h, |a| if let Some(p) = v.into_iter().next() { a.compare_file(p); }); }) }
-            "compare-saved" => self.compare_saved(),
+            "compare-saved" => if self.doc().key.is_some() { self.say("Locked notes are saved by themselves"); } else { self.compare_saved() },
             "compare-clip" => match os::clip_get(self.window as HWND) { Some(s) => { let d = crate::doc::Doc::new(&enc::with_eol(&s, self.doc().eol)); self.compare_text(d, "Copied text".into()); } None => self.say("There is no text on the clipboard") },
             "compare-off" => self.compare_off(),
             "diff-next" => self.difference(true),
@@ -252,7 +262,26 @@ impl App {
             "tab-last" => { let (v, k) = self.walk.take().unwrap_or_else(|| (self.used.iter().rev().copied().collect(), 0)); let k = (k + 1) % v.len().max(1); let to = v.get(k).and_then(|d| self.find(*d)); self.walk = Some((v, k)); if let Some(t) = to { self.show(t); } }
             "tab-next" => self.show((i + 1) % self.tabs.len()),
             "tab-prev" => self.show((i + self.tabs.len() - 1) % self.tabs.len()),
-            "today" => { let t = date("d MMMM yyyy"); self.follow_link(&t); }
+            "today" => self.day_note(crate::day::today()),
+            "tasks" | "calendar" => { self.set.side = true; self.month = 0; self.act(Act::Panel(if id == "tasks" { 4 } else { 5 })); }
+            "tags" => if self.tags().is_empty() { self.say("No tags yet. Write #home in a note to make one."); } else { self.pal(Pal::Tags, ""); },
+            "template" => self.pal(Pal::Templates, ""),
+            "template-keep" => if self.doc().buf.len() == 0 || self.doc().shut || self.doc().key.is_some() { self.say("Write the note first"); } else { let n = self.doc().name.clone(); self.pal(Pal::TemplateName, &n); },
+            "templates-folder" => self.call(|h| { let d = crate::notes::templates_dir(); let _ = std::fs::create_dir_all(&d); os::reveal(h, &d); }),
+            "rename" => { let d = self.doc(); let n = match &d.path { Some(p) if store::secret(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), _ => d.name.clone() }; self.pal(Pal::Rename, &n); self.fields[Focus::Pal as usize].a = 0; }
+            "table" => self.make_table(),
+            "stick" => {
+                self.keep_tab(i, true);
+                let d = self.doc();
+                match d.path.clone().filter(|p| d.is_note() && !d.shut && d.key.is_none() && !d.gone && store::in_notes(p)) { None => self.say("Write a note first. Locked notes stay off the desktop."), Some(p) if crate::stick::of(&p).is_some() => { crate::stick::drop_it(&p); self.say("Off the desktop. The note is still here."); } Some(p) => { crate::stick::put_up(&p); self.call(|_| crate::quick::poke()); } }
+            }
+            "stick-off" => self.stick_off(),
+            "stick-hue" => if let Some(s) = &mut self.stick { s.hue = s.hue % 5 + 1; s.save(); },
+            "stick-open" => { self.keep(false); if let (Some(p), Ok(e)) = (self.doc().path.clone(), std::env::current_exe()) { self.call(move |_| if let Some(p) = os::start(&e, &format!("\"{}\"", p.display())) { unsafe { AllowSetForegroundWindow(p); } }); } }
+            "lock" => if self.doc().is_note() && !self.doc().shut && self.doc().key.is_none() && self.doc().buf.len() > 0 { self.pal(Pal::Lock(false), ""); } else { self.say("Write the note first"); },
+            "unlock" => if self.doc().shut { self.pal(Pal::Unlock, ""); },
+            "lock-now" => self.relock(),
+            "lock-off" => self.lock_off(),
             "inbox" => { let p = os::notes().join("Inbox.md"); if !p.exists() { let _ = std::fs::create_dir_all(os::notes()); let _ = std::fs::write(&p, "# Inbox\r\n"); } self.open(&p); }
             "links" => { self.keep(false); self.pal(Pal::Links, ""); if matches!(&self.over, Over::Pal { rows, .. } if rows.is_empty()) { self.act(Act::Away); self.say("No note links here"); } }
 
@@ -261,7 +290,7 @@ impl App {
             "copy" => { let s = self.doc().copy().0; self.copied(s); }
             "copy-line" => { let s = self.whole_lines(); self.copied(s); }
             "cut-line" => { let s = self.whole_lines(); self.copied(s); self.d().delete_lines(); }
-            "paste" | "paste-exact" => match os::clip_get(self.window as HWND) { Some(s) => return self.paste(&s, id == "paste-exact"), None => self.say("There is no text on the clipboard") },
+            "paste" | "paste-exact" => match os::clip_get(self.window as HWND) { Some(s) => return self.paste(&s, id == "paste-exact"), None => if id == "paste" && self.paste_picture() { return; } else { self.say("There is no text on the clipboard") } },
             "paste-old" => self.pal(Pal::Clips, ""),
             "all" => { let d = self.d(); d.sels = vec![Sel::new(0, d.buf.len())]; return; }
             "duplicate" => self.d().duplicate(),

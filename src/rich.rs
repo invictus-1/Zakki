@@ -68,7 +68,7 @@ pub fn note_html(text: &str) -> String {
     for s in text.lines() {
         let (k, n) = md::kind(s, st);
         st = md::next(s, st);
-        let list = match k { md::Line::Item | md::Line::Task(_) => "ul", md::Line::Number => "ol", md::Line::Quote => "blockquote", _ => "" };
+        let list = match k { md::Line::Item | md::Line::Task(_) => "ul", md::Line::Number => "ol", md::Line::Quote => "blockquote", md::Line::Table => "table", _ => "" };
         if list != open { if !open.is_empty() { let _ = write!(o, "</{open}>\n"); } if !list.is_empty() { let _ = write!(o, "<{list}>"); } open = list; }
         let pad = (s.len() - s.trim_start().len()) * 6;
         let pad = if pad > 0 { format!(" style=\"margin-left:{pad}px\"") } else { String::new() };
@@ -78,6 +78,9 @@ pub fn note_html(text: &str) -> String {
             md::Line::Item | md::Line::Number => format!("<li{pad}>{}</li>", inline(s, n)),
             md::Line::Quote => format!("<div>{}</div>", inline(s, n)),
             md::Line::Rule => "<hr>\n".into(),
+            md::Line::Picture => md::picture(s).map_or(String::new(), |(a, f)| format!("<p><img src=\"{}\" alt=\"{}\" style=\"max-width:100%\"></p>\n", safe(f), safe(a))),
+            md::Line::Table if md::divider(s) => String::new(),
+            md::Line::Table => format!("<tr>{}</tr>", crate::notes::cells(s).into_iter().map(|c| format!("<td>{}</td>", inline(s[c].trim(), 0))).collect::<String>()),
             md::Line::Fence(true) => "<pre><code>".into(),
             md::Line::Fence(false) => "</code></pre>\n".into(),
             md::Line::Code => safe(s) + "\n",
@@ -92,7 +95,7 @@ pub fn note_html(text: &str) -> String {
 pub fn page(d: &mut Doc, t: &Theme) -> String {
     let n = d.buf.len();
     let body = if d.is_note() { note_html(&d.buf.all()) } else { code_html(d, 0..n, t, true) };
-    let style = if d.is_note() { format!("body{{background:{};color:{};font:17px/1.65 'Segoe UI',sans-serif;max-width:680px;margin:40px auto;padding:0 20px}}a{{color:{}}}mark{{background:{};color:inherit}}pre,code{{font-family:'Cascadia Mono',Consolas,monospace;font-size:15px}}pre{{background:{};padding:14px;overflow:auto}}blockquote{{border-left:3px solid {};margin-left:0;padding-left:16px;font-style:italic}}", hex(t.page), hex(t.ink), hex(t.second), hex(t.mark), hex(t.surface), hex(t.line_strong)) } else { format!("body{{margin:0;background:{}}}", hex(t.page)) };
+    let style = if d.is_note() { format!("body{{background:{};color:{};font:17px/1.65 'Segoe UI',sans-serif;max-width:680px;margin:40px auto;padding:0 20px}}a{{color:{}}}mark{{background:{};color:inherit}}pre,code{{font-family:'Cascadia Mono',Consolas,monospace;font-size:15px}}pre{{background:{};padding:14px;overflow:auto}}td{{border:1px solid {};padding:4px 10px}}table{{border-collapse:collapse}}blockquote{{border-left:3px solid {};margin-left:0;padding-left:16px;font-style:italic}}", hex(t.page), hex(t.ink), hex(t.second), hex(t.mark), hex(t.surface), hex(t.line_strong), hex(t.line_strong)) } else { format!("body{{margin:0;background:{}}}", hex(t.page)) };
     format!("<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{}</title><style>{style}</style></head>\n<body>\n{body}\n</body></html>\n", safe(&d.name))
 }
 /// What Windows wants around HTML on the clipboard: where it starts and ends, in bytes.

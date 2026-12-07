@@ -54,7 +54,7 @@ enum Shape { Ink(Mask), /** Emoji: layers with colours of their own, or the text
 
 pub struct Canvas {
     pub w: i32, pub h: i32, pub dc: gdi::HDC, bmp: gdi::HBITMAP, bits: *mut u32,
-    pub scale: f32, pub theme: usize, clip: R,
+    pub scale: f32, pub theme: usize, pub clip: R, /** Where the next text gets extra room, and how much. */ pub gaps: Vec<(u32, f32)>,
     icons: HashMap<(*const u8, i32), Rc<Vec<u8>>>,
     dw: IDWriteFactory5, own: IDWriteFontCollection, mono: HSTRING, sub: bool,
     faces: Vec<(IDWriteFontFace, bool)>, shapes: HashMap<(u32, u16, u32, u8), Rc<Shape>>, weight: usize,
@@ -159,7 +159,7 @@ impl Canvas {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &mut on as *mut _ as *mut _, 0);
             SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &mut kind as *mut _ as *mut _, 0);
-            Canvas { w: 0, h: 0, dc, bmp: null_mut(), bits: null_mut(), scale, theme, clip: R::default(), icons: HashMap::new(), dw, own, mono, sub: on != 0 && kind == 2, faces: vec![], shapes: HashMap::new(), weight: 0, said: HashMap::new(), curves: HashMap::new(), _keep: load }
+            Canvas { w: 0, h: 0, dc, bmp: null_mut(), bits: null_mut(), scale, theme, clip: R::default(), gaps: vec![], icons: HashMap::new(), dw, own, mono, sub: on != 0 && kind == 2, faces: vec![], shapes: HashMap::new(), weight: 0, said: HashMap::new(), curves: HashMap::new(), _keep: load }
         }
     }
     pub fn set_scale(&mut self, s: f32) { if s != self.scale { self.scale = s; self.forget(); } }
@@ -289,6 +289,8 @@ impl Canvas {
                 if l.font.bold != font.bold || l.font.fam != font.fam { let _ = layout.SetFontWeight(self.weight_of(&l.font), r); }
                 if l.font.italic != font.italic { let _ = layout.SetFontStyle(if l.font.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL }, r); }
             }
+            // Room behind a letter, for the columns of a table.
+            if let Ok(l) = layout.cast::<IDWriteTextLayout1>() { for (p, w) in self.gaps.drain(..) { let _ = l.SetCharacterSpacing(0.0, w, 0.0, DWRITE_TEXT_RANGE { startPosition: p, length: 1 }); } }
             TAKEN.with(|t| t.borrow_mut().clear());
             let take: IDWriteTextRenderer = Take.into();
             let _ = layout.Draw(None, &take, 0.0, 0.0);

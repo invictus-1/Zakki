@@ -23,7 +23,7 @@ impl Set {
                 "theme" => s.theme = THEMES.iter().position(|t| t.id == v).unwrap_or(0),
                 "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
                 "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
-                "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(3),
+                "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(5),
                 "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on, "pairs" => s.pairs = on, "hints" => s.hints = on, "spell" => s.spell = on, "tabs_side" => s.tabs_side = on,
                 "look" => s.look = on, "by_itself" => s.by_itself = on, "looked" => s.looked = v.parse().unwrap_or(0), "spaces" => s.spaces = on, "tab" => s.tab = v.parse().unwrap_or(4).clamp(1, 16),
                 "npp" => s.npp = on, "offered" => s.offered = on, "max" => s.max = on, "top" => s.top = on,
@@ -56,12 +56,18 @@ impl Set {
 // ---- files ----
 
 pub fn disk(p: &Path) -> Option<(SystemTime, u64)> { let m = fs::metadata(p).ok()?; Some((m.modified().ok()?, m.len())) }
-pub fn in_notes(p: &Path) -> bool { p.starts_with(os::notes()) }
+/// A note of the person's: not a template.
+pub fn in_notes(p: &Path) -> bool { p.starts_with(os::notes()) && !p.starts_with(crate::notes::templates_dir()) }
+/// A note locked with a password.
+pub fn secret(p: &Path) -> bool { p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zlock")) }
+/// Nothing of a locked note's text may stay with the tabs.
+pub fn forget(id: u64) { let _ = fs::remove_file(kept(id)); let _ = fs::remove_file(steps(id)); }
 fn first(d: &Doc) -> String { d.buf.slice(0..d.buf.floor(400.min(d.buf.line_end(0)))) }
 
 /// Opens a file as a document. Its name decides the language first, its first line second, its contents last.
 pub fn open(p: &Path, force: Option<Enc>) -> io::Result<Doc> {
     let disk = disk(p);
+    if secret(p) { fs::metadata(p)?; let mut d = Doc::new(""); d.path = Some(p.into()); crate::lock::closed(&mut d, p); return Ok(d); }
     let o = enc::open(p, force)?;
     let mut d = Doc::new("");
     (d.buf, d.enc, d.eol, d.disk) = (o.buf, o.enc, o.eol, disk);
@@ -79,11 +85,11 @@ pub fn open(p: &Path, force: Option<Enc>) -> io::Result<Doc> {
 }
 pub enum Wrong { /** This character does not fit the file's encoding. */ Char(char), Io(io::Error) }
 /// The bytes that a file would get, for a document that is not huge.
-pub fn bytes(d: &Doc) -> Option<Vec<u8>> { if d.part { return None; } if d.hex { return Some(d.buf.all().lines().flat_map(enc::hex_bytes).collect()); } d.enc.encode(&if d.eol == Eol::Cr { d.buf.all().replace('\n', "\r") } else { d.buf.all() }).ok() }
+pub fn bytes(d: &Doc) -> Option<Vec<u8>> { if d.part { return None; } if let Some(k) = &d.key { return crate::lock::seal(k, &d.buf.all()); } if d.hex { return Some(d.buf.all().lines().flat_map(enc::hex_bytes).collect()); } d.enc.encode(&if d.eol == Eol::Cr { d.buf.all().replace('\n', "\r") } else { d.buf.all() }).ok() }
 /// Writes a document to its file, in its own encoding.
 pub fn save(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
     if d.part { return Err(Wrong::Io(io::ErrorKind::Unsupported.into())); }
-    if d.hex { let b = bytes(d).unwrap_or_default(); os::write(p, true, |w| w.write_all(&b)).map_err(Wrong::Io)?; d.disk = disk(p); d.gone = false; d.set_saved(); return Ok(()); }
+    if d.hex || d.key.is_some() { let Some(b) = bytes(d) else { return Err(Wrong::Io(io::ErrorKind::Other.into())) }; os::write(p, true, |w| w.write_all(&b)).map_err(Wrong::Io)?; d.disk = disk(p); d.gone = false; d.set_saved(); return Ok(()); }
     // Find out first whether everything fits.
     let mut bad = None;
     if d.enc.e != encoding_rs::UTF_8 { d.buf.each(0..d.buf.len(), |s| if bad.is_none() { bad = d.enc.encode(s).err(); }); }
@@ -131,8 +137,10 @@ fn steps(id: u64) -> PathBuf { tabs().join(format!("{id}.undo")) }
 pub fn pack(d: &Doc, own: bool) -> String {
     let b = |v: bool| if v { "1" } else { "0" }.to_string();
     let m = d.main();
+    // Words from a locked note are not for the list of tabs.
+    let paints = if d.key.is_some() { &[][..] } else { &d.paints[..] };
     let t = d.disk.and_then(|t| t.0.duration_since(SystemTime::UNIX_EPOCH).ok().map(|s| format!("{}.{}.{}", s.as_secs(), s.subsec_nanos(), t.1))).unwrap_or_default();
-    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex), b(d.ro), d.color.to_string(), d.paints.iter().map(|p| format!("{}{}", p.1, p.0)).collect::<Vec<_>>().join("\u{1f}")].join("\t")
+    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex), b(d.ro), d.color.to_string(), paints.iter().map(|p| format!("{}{}", p.1, p.0)).collect::<Vec<_>>().join("\u{1f}")].join("\t")
 }
 /// The document again, still without its text.
 pub fn unpack(l: &str) -> Option<(Doc, bool)> {
@@ -167,6 +175,7 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
 pub fn again(p: &Path, enc: Option<Enc>, hex: bool) -> io::Result<enc::Opened> { if hex { return enc::open_hex(p); } let o = enc::open(p, enc)?; if o.lossy && enc.is_some() && !o.hex { enc::open(p, None) } else { Ok(o) } }
 /// Gives a document from the session its text. False if there is none to be found any more.
 pub fn wake(d: &mut Doc, own: bool) -> bool {
+    if let Some(p) = d.path.clone().filter(|p| secret(p)) { crate::lock::closed(d, &p); d.set_saved(); d.rev += 1; d.kept = d.rev; d.gone = d.disk.is_none(); return !d.gone; }
     let dirty = d.dirty();
     let text = if own { fs::read_to_string(kept(d.id)).ok() } else { None };
     match text {
@@ -192,11 +201,12 @@ pub fn wake(d: &mut Doc, own: bool) -> bool {
 }
 /// Writes down the text of a document that is not simply its file. False if it is too big for that.
 pub fn keep(d: &Doc) -> bool {
+    if d.key.is_some() || d.shut { return false; }
     let small = d.buf.len() as u64 <= enc::BIG;
     if small { let b = d.buf.clone(); if os::write(&kept(d.id), false, |w| { let mut e = Ok(()); b.each(0..b.len(), |s| if e.is_ok() { e = w.write_all(s.as_bytes()); }); e }).is_err() { return false; } }
     small
 }
-pub fn keep_steps(d: &Doc) { let b = d.pack(); if b.len() > 8 { let _ = fs::write(steps(d.id), b); } else { let _ = fs::remove_file(steps(d.id)); } }
+pub fn keep_steps(d: &Doc) { if d.key.is_some() || d.shut { return forget(d.id); } let b = d.pack(); if b.len() > 8 { let _ = fs::write(steps(d.id), b); } else { let _ = fs::remove_file(steps(d.id)); } }
 pub fn has_text(id: u64) -> bool { kept(id).is_file() }
 fn extras() -> Vec<(PathBuf, u32)> { fs::read_dir(os::home()).into_iter().flatten().flatten().filter_map(|f| { let n = f.file_name().to_string_lossy().into_owned(); Some((f.path(), n.strip_prefix("extra-")?.strip_suffix(".txt")?.parse().ok()?)) }).collect() }
 /// The last session, with what second windows left behind.
@@ -222,7 +232,7 @@ pub fn sweep(ids: &[u64]) {
 // ---- notes ----
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Note { pub path: PathBuf, pub title: String, pub line: String, pub when: SystemTime }
+pub struct Note { pub path: PathBuf, pub title: String, pub line: String, pub when: SystemTime, pub scan: std::sync::Arc<crate::notes::Scan> }
 /// A note's title and the first words under it.
 pub fn about(text: &str, path: &Path) -> (String, String) {
     let mut l = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("```"));
@@ -230,18 +240,20 @@ pub fn about(text: &str, path: &Path) -> (String, String) {
     let title = l.next().map(md::plain).filter(|t| !t.is_empty()).unwrap_or_else(stem);
     (if in_notes(path) && path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("inbox")) { "Inbox".into() } else { title }, l.next().map(md::plain).unwrap_or_default())
 }
-/// Every note, newest first. Reads only the start of each.
+/// Every note, newest first. Only those that changed are read again.
 pub fn notes(old: &[Note]) -> Vec<Note> {
     let known: HashMap<&Path, &Note> = old.iter().map(|n| (n.path.as_path(), n)).collect();
     let mut v = vec![];
-    find::files(os::notes(), "*.md;*.txt", &false.into(), |p| {
+    find::files(os::notes(), "*.md;*.txt;*.zlock", &false.into(), |p| {
+        if !in_notes(&p) { return; }
         let Some((when, _)) = disk(&p) else { return };
         if let Some(n) = known.get(p.as_path()).filter(|n| n.when == when) { v.push((*n).clone()); return; }
-        let mut b = vec![0; 1200];
-        let n = enc::share(&p).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
-        let o = enc::read(&b[..n], None).buf.all();
+        if secret(&p) { v.push(Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p, line: "Locked with a password".into(), when, scan: Default::default() }); return; }
+        let mut b = vec![];
+        let _ = enc::share(&p).and_then(|f| f.take(1 << 20).read_to_end(&mut b));
+        let o = enc::read(&b, None).buf.all();
         let (title, line) = about(&o, &p);
-        v.push(Note { path: p, title, line, when });
+        v.push(Note { path: p, title, line, when, scan: crate::notes::scan(&o).into() });
     });
     v.sort_by(|a, b| b.when.cmp(&a.when));
     v

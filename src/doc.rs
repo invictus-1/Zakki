@@ -40,6 +40,7 @@ pub struct Doc {
     pub top: usize, pub top_part: usize, pub off: f32, pub left: f32,
     pub tab: usize, pub spaces: bool, pub over: bool,
     /** The person wants this tab left as it is. */ pub ro: bool, /** Its tab's colour, 0 for none. */ pub color: u8, /** Words that keep a colour, and which. */ pub paints: Vec<(String, u8)>,
+    /** Its file is locked with this. */ pub key: Option<std::sync::Arc<crate::lock::Key>>, /** Locked, and the password is not known yet. */ pub shut: bool, /** The title that other notes link to. */ pub was: Option<String>,
     /** Closing brackets that Zakki put in. Only these are stepped over. */ closers: Vec<usize>,
 }
 
@@ -48,7 +49,7 @@ pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = Atomi
 impl Doc {
     pub fn new(text: &str) -> Doc {
         Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
-            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], closers: vec![] }
+            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![] }
     }
     /// What the opened file says about being changed.
     pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }

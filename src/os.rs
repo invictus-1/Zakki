@@ -28,6 +28,30 @@ pub fn clip_get(h: HWND) -> Option<String> {
         out
     }
 }
+/// The clipboard leaves out the first bytes of a bitmap's file.
+pub fn bitmap(b: &[u8]) -> Option<Vec<u8>> {
+    let n = |i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    let (head, bits, how, used) = (n(0)?, n(12)? >> 16, n(16)?, n(32)?);
+    let colors = if bits <= 8 && used == 0 { 1 << bits } else { used };
+    // The dots start behind the header, the masks of an old header, and the colours.
+    let at = 14u32.checked_add(head)?.checked_add(if head == 40 && how == 3 { 12 } else { 0 })?.checked_add(colors.checked_mul(4)?)?;
+    let mut f = b"BM".to_vec();
+    for x in [b.len() as u32 + 14, 0, at] { f.extend(x.to_le_bytes()); }
+    f.extend(b);
+    Some(f)
+}
+/// A picture that was copied: as a PNG (true), or as a bitmap with its file header put back.
+pub fn clip_picture(h: HWND) -> Option<(bool, Vec<u8>)> {
+    unsafe {
+        let png = RegisterClipboardFormatW(wide("PNG").as_ptr());
+        let (p, dib) = (IsClipboardFormatAvailable(png) != 0, IsClipboardFormatAvailable(8) != 0);
+        if !p && !dib || !clip(h) { return None; }
+        let get = |f: u32| { let m = GetClipboardData(f); let p = if m.is_null() { null_mut() } else { GlobalLock(m) }; (!p.is_null()).then(|| { let v = std::slice::from_raw_parts(p as *const u8, GlobalSize(m)).to_vec(); GlobalUnlock(m); v }) };
+        let out = (if p { get(png).filter(|b| b.starts_with(b"\x89PNG")).map(|b| (true, b)) } else { None }).or_else(|| bitmap(&get(8)?).map(|b| (false, b)));
+        CloseClipboard();
+        out
+    }
+}
 pub fn clip_set(h: HWND, s: &str) -> bool {
     unsafe {
         if !clip(h) { return false; }
@@ -108,10 +132,10 @@ pub fn desktop() -> Option<PathBuf> { known(FOLDERID_Desktop) }
 /// Where Zakki keeps its settings and the tabs. ZAKKI_HOME is for tests, so they never touch the real ones.
 pub fn home() -> &'static Path {
     static H: OnceLock<PathBuf> = OnceLock::new();
-    H.get_or_init(|| { let d = std::env::var_os("ZAKKI_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki")); let _ = fs::create_dir_all(&d); d })
+    H.get_or_init(|| { let d = std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki")); let _ = fs::create_dir_all(&d); d })
 }
 /// The folder of notes: plain files that any program can read.
-pub fn notes() -> &'static Path { static H: OnceLock<PathBuf> = OnceLock::new(); H.get_or_init(|| std::env::var_os("ZAKKI_NOTES").map(PathBuf::from).unwrap_or_else(|| documents().join("Zakki"))) }
+pub fn notes() -> &'static Path { static H: OnceLock<PathBuf> = OnceLock::new(); H.get_or_init(|| std::env::var_os("ZAKKI_NOTES").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| documents().join("Zakki"))) }
 pub fn run(h: HWND, verb: &str, file: &str, args: &str) -> bool { com(); let a = wide(args); unsafe { ShellExecuteW(h, wide(verb).as_ptr(), wide(file).as_ptr(), if args.is_empty() { null() } else { a.as_ptr() }, null(), SW_SHOWNORMAL) as isize > 32 } }
 /// Only what a browser or a mail program opens. A note could link to anything, even a program.
 pub fn web(h: HWND, url: &str) -> bool { let u = url.to_lowercase(); let full = if u.starts_with("www.") { format!("https://{url}") } else { url.to_string() }; (u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || u.starts_with("www.")) && run(h, "open", &full, "") }

@@ -1,7 +1,7 @@
 //! Installing, updating and removing Zakki, and taking Notepad's place. Setup is Zakki itself: named "Zakki-Setup.exe"
 //! it opens the setup window, and installing copies that same file. Nothing is packed inside it, and no administrator
 //! is needed, except for Notepad's place.
-use crate::{lang::LANGS, os, quick, scene, store, update::VERSION};
+use crate::{lang::LANGS, os, quick, scene, update::VERSION};
 use std::{path::{Path, PathBuf}, ptr::null, time::Duration};
 use windows_sys::Win32::{Foundation::HWND, System::Registry::*, UI::{Shell::*, WindowsAndMessaging::*}};
 
@@ -36,9 +36,9 @@ pub fn is_installed() -> Option<PathBuf> { let (e, me) = (Place::real().exe(), s
 fn close_open() -> bool {
     quick::stop();
     for i in 0..200 {
-        let (a, b) = unsafe { (FindWindowW(crate::CLASS, null()), FindWindowW(quick::CLASS, null())) };
-        if a.is_null() && b.is_null() { std::thread::sleep(Duration::from_millis(60)); return true; }
-        if i % 40 == 0 { for h in [a, b] { if !h.is_null() { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } } }
+        let v: Vec<_> = [crate::CLASS, quick::CLASS, crate::stick::CLASS].into_iter().flat_map(|c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
+        if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return true; }
+        if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } }
         std::thread::sleep(Duration::from_millis(50));
     }
     false
@@ -95,7 +95,7 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
     step(0);
     if p.live && !close_open() { return Err("Zakki is still open. Close it and try again."); }
     let ready = copy(me, &p.exe(), works);
-    if let Err(e) = ready { if p.live && p.exe().exists() && store::Set::load().quick { os::start(&p.exe(), "--stay"); } return Err(e); }
+    if let Err(e) = ready { if p.live && p.exe().exists() && quick::wanted() { os::start(&p.exe(), "--stay"); } return Err(e); }
     step(1);
     if let Some(l) = &p.links[0] { os::link(l, &p.exe(), "Notes, text and code"); }
     if let (Some(l), Some(on)) = (&p.links[1], desktop) { if on { os::link(l, &p.exe(), "Notes, text and code"); } else { let _ = std::fs::remove_file(l); } }
@@ -103,7 +103,7 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
     if !offer(p) { return Err("Zakki was copied, but Windows did not take its file types. Try again."); }
     step(3);
     if !entry(p) { return Err("Zakki was copied, but Windows did not add it to Installed apps. Try again."); }
-    if p.live { refresh(); if store::Set::load().quick { p.stay(true); os::start(&p.exe(), "--stay"); } }
+    if p.live { refresh(); if quick::wanted() { p.stay(true); os::start(&p.exe(), "--stay"); } }
     step(4);
     Ok(())
 }

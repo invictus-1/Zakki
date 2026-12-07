@@ -5,6 +5,7 @@ mod access;
 mod app;
 mod buf;
 mod cmds;
+mod day;
 mod diff;
 mod doc;
 mod draw;
@@ -15,12 +16,15 @@ mod gfx;
 mod glyphs;
 mod input;
 mod lang;
+mod lock;
 mod md;
 mod more;
+mod notes;
 mod npp;
 mod os;
 mod pane;
 mod path;
+mod pic;
 mod print;
 mod quick;
 mod rich;
@@ -30,6 +34,7 @@ mod setup;
 #[cfg(test)]
 mod shots;
 mod spell;
+mod stick;
 mod store;
 mod tools;
 mod update;
@@ -50,6 +55,7 @@ const PULL: usize = 4;
 const FOLLOW: usize = 5;
 const HOURS: usize = 6;
 const SAID: usize = 7;
+const GUARD: usize = 8;
 const WM_SETTLE: u32 = WM_APP + 2;
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
@@ -75,6 +81,8 @@ fn afterwards(h: HWND, after: Vec<After>) {
         }
     }
 }
+/// While a locked note is open, looks now and then whether the person is still there.
+pub fn guard(h: HWND, on: bool) { unsafe { if on { SetTimer(h, GUARD, 30_000, None); } else { KillTimer(h, GUARD); } } }
 fn redraw(h: HWND) { unsafe { InvalidateRect(h, null(), 0); } }
 /// After a key or a click: draw, and let the caret start its blink again.
 unsafe fn busy(h: HWND) {
@@ -116,6 +124,7 @@ fn down(k: u16) -> bool { unsafe { GetKeyState(k as i32) < 0 } }
 fn altgr() -> bool { down(VK_RMENU) && down(VK_CONTROL) }
 
 unsafe fn remember(h: HWND) {
+    if with(h, |a| a.stick.is_some()) == Some(true) { let mut r: RECT = std::mem::zeroed(); if IsIconic(h) == 0 && GetWindowRect(h, &mut r) != 0 { with(h, |a| a.stick_rect([r.left, r.top, r.right - r.left, r.bottom - r.top])); } return; }
     if h.is_null() || with(h, |a| a.quick || a.full) != Some(false) { return; }
     let mut p: WINDOWPLACEMENT = std::mem::zeroed();
     p.length = size_of::<WINDOWPLACEMENT>() as u32;
@@ -159,7 +168,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             GetClientRect(h, &mut c);
             let f = frame(h);
             if IsZoomed(h) == 0 && y < f / 2 && with(h, |a| a.full) == Some(false) { return if x < f { HTTOPLEFT } else if x >= c.right - f { HTTOPRIGHT } else { HTTOP } as isize; }
-            let hit = with(h, |a| (a.at(x, y), y < a.cv.px(draw::TITLE_H) && matches!(a.over, Over::None) && !a.full));
+            let hit = with(h, |a| (a.at(x, y), y < a.cv.px(if a.stick.is_some() { 30.0 } else { draw::TITLE_H }) && matches!(a.over, Over::None) && !a.full));
             return match hit { Some((Some(Act::Max), _)) => HTMAXBUTTON, Some((None, true)) => HTCAPTION, _ => HTCLIENT } as isize;
         }
         WM_NCMOUSEMOVE | WM_MOUSEMOVE => {
@@ -247,7 +256,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_IME_REQUEST => {}
         WM_ACTIVATE => {
             let on = wp & 0xffff != 0;
-            with(h, |a| { a.active = on; if on && a.ready && !a.quick { let i = a.cur; a.check(i); if let Some(o) = a.split.as_ref().and_then(|s| a.find(s.id)).filter(|o| *o != a.cur) { a.check(o); } a.read_notes(); a.dirs.clear(); } if !on { a.let_go(); a.tip_on = false; } });
+            with(h, |a| { a.active = on; if on && a.stick.is_some() { a.check(0); } if on && a.ready && !a.quick { let i = a.cur; a.check(i); if let Some(o) = a.split.as_ref().and_then(|s| a.find(s.id)).filter(|o| *o != a.cur) { a.check(o); } a.read_notes(); a.dirs.clear(); } if !on { a.let_go(); a.tip_on = false; } });
             if !on { SetTimer(h, KEEP, 10, None); }
             busy(h);
         }
@@ -267,20 +276,27 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 TIP => { KillTimer(h, TIP); with(h, |a| a.tip_on = true); redraw(h); }
                 PULL => { if with(h, |a| { let p = a.pulling(); if p { let (x, y) = a.hover; a.mouse_move(x, y); } p }) != Some(true) { KillTimer(h, PULL); } redraw(h); }
                 FOLLOW => { if with(h, |a| { let i = a.follow.and_then(|f| a.find(f)); if let Some(i) = i { a.check(i); } i.is_some() }) != Some(true) { KillTimer(h, FOLLOW); } redraw(h); }
+                GUARD => { if with(h, |a| a.watch()) != Some(true) { KillTimer(h, GUARD); } redraw(h); }
                 HOURS => { with(h, |a| if a.set.look { a.look(false) }); }
                 SAID => { KillTimer(h, SAID); redraw(h); }
                 _ => {}
             }
             return 0;
         }
+        stick::WM_SEEN | stick::WM_STICKS => { with(h, |a| if a.stick.is_some() || a.ready { a.look_again(m == stick::WM_STICKS) }); redraw(h); return 0; }
+        WM_EXITSIZEMOVE => { remember(h); return 0; }
         WM_DATA => { if with(h, |a| a.receive()) == Some(true) { redraw(h); } return 0; }
         // The window is up and can be typed in. Now for everything that could wait.
-        WM_SETTLE => { if with(h, |a| { if !a.quick { a.settle(); a.set.quick } else { false } }) == Some(true) { quick::ensure(); } DragAcceptFiles(h, 1); SetTimer(h, HOURS, 12 * 3600 * 1000, None); return 0; }
+        WM_SETTLE => { if with(h, |a| { if !a.quick { a.settle(); } !a.quick }) == Some(true) && quick::wanted() { quick::ensure(); } DragAcceptFiles(h, 1); SetTimer(h, HOURS, 12 * 3600 * 1000, None); return 0; }
         WM_DROPFILES => {
             let d = wp as HDROP;
             let v: Vec<PathBuf> = (0..DragQueryFileW(d, u32::MAX, null_mut(), 0)).map(|i| { let mut b = vec![0u16; DragQueryFileW(d, i, null_mut(), 0) as usize + 1]; DragQueryFileW(d, i, b.as_mut_ptr(), b.len() as u32); PathBuf::from(os::text(&b)) }).collect();
             DragFinish(d);
-            with(h, |a| if !a.quick { for p in v { a.open(&p); } });
+            with(h, |a| {
+                // A picture that is dropped on a note goes into it.
+                if a.doc().is_note() && !a.doc().locked && !a.doc().shut && v.iter().all(|p| pic::is_picture(p)) { for p in v { match pic::take(&p) { Some(p) => a.put_picture(&p), None => a.say("This picture could not be read") } } }
+                else if !a.quick { for p in v { a.open(&p); } }
+            });
             SetForegroundWindow(h);
             redraw(h);
             return 0;
@@ -324,7 +340,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_ENDSESSION => { if wp != 0 { remember(h); with(h, |a| a.keep(true)); } return 0; }
         WM_CLOSE => {
             remember(h);
-            if with(h, |a| { if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true) = (a.up.clone(), a.set.by_itself) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
+            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true) = (a.up.clone(), a.set.by_itself) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
             DestroyWindow(h);
             return 0;
         }
@@ -341,7 +357,7 @@ fn open_all(a: &mut App, s: &str) {
         match l.split_once('\t') {
             Some(("line", n)) => if let (Ok(n), true) = (n.parse::<usize>(), any) { a.act(Act::Line(n.saturating_sub(1))); },
             Some(("wait", e)) => if any { let id = a.doc().id; a.waits.push((id, e.into())); },
-            Some(("cmd", c)) => if matches!(c, "new" | "settings") || std::env::var_os("ZAKKI_HOME").is_some() { if let Some(c) = cmds::by(c) { a.run(c.id); } },
+            Some(("cmd", c)) => if matches!(c, "new" | "settings" | "tasks") || std::env::var_os("ZAKKI_HOME").is_some() { if let Some(c) = cmds::by(c) { a.run(c.id); } },
             Some(("file", p)) => { any = true; a.open(&PathBuf::from(p)); }
             _ => {}
         }
@@ -367,6 +383,7 @@ fn wanted(text: &str, notepad: bool) -> (String, bool) {
         if let Some(n) = a.strip_prefix("-n").filter(|n| n.parse::<usize>().is_ok()) { line = Some(n.to_string()); }
         else if a == "--wait" { wait = true; }
         else if a == "--settings" { out.push_str("cmd\tsettings\n"); }
+        else if a == "--tasks" { out.push_str("cmd\ttasks\n"); }
         else if a.starts_with('-') { continue; }
         else { put(&mut out, &a); if let Some(n) = line.take() { out.push_str(&format!("line\t{n}\n")); } }
     }
@@ -403,7 +420,14 @@ fn main() {
     let raw = unsafe { let p = GetCommandLineW(); let mut n = 0; while *p.add(n) != 0 { n += 1; } String::from_utf16_lossy(std::slice::from_raw_parts(p, n)) };
     let (rest, notepad) = setup::after_me(&raw);
     if setup::hand_over(&raw) { return; }
-    if has("--quick") { return window(true, String::new(), false); }
+    if has("--quick") { return window(true, String::new(), false, None); }
+    if has("--stick") {
+        let Some(s) = args.get(2).and_then(|f| stick::Stick::load(std::path::Path::new(f))).filter(|s| s.ours()) else { return };
+        // Its note was deleted. If the whole folder is away, such as on a drive that is not plugged in, it may come back.
+        if !s.path.exists() { if os::notes().exists() { let _ = std::fs::remove_file(&s.file); } return; }
+        if s.hold() { window(true, String::new(), false, Some(s)); }
+        return;
+    }
     let (want, wait) = wanted(rest, notepad);
     // Programs that call for Notepad often wait until it closes. So does this start, until that tab is closed.
     let wait = wait && want.contains("file\t");
@@ -421,13 +445,14 @@ fn main() {
         }
     }
     // A window that does not answer, such as an administrator's, keeps its tabs to itself.
-    window(false, want, unsafe { !FindWindowW(CLASS, null()).is_null() });
+    window(false, want, unsafe { !FindWindowW(CLASS, null()).is_null() }, None);
 }
 
-fn window(quick: bool, want: String, alone: bool) {
+/// `quick` is any small window: the quick note, or with `stick` a note on the desktop.
+fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     unsafe {
         let me = GetModuleHandleW(null());
-        let class = if quick { quick::CLASS } else { CLASS };
+        let class = if stick.is_some() { stick::CLASS } else if quick { quick::CLASS } else { CLASS };
         let big = LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
         let small = LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
         let c = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: me, hIcon: big, hIconSm: small, hCursor: null_mut(), lpszClassName: class, ..std::mem::zeroed() };
@@ -437,24 +462,26 @@ fn window(quick: bool, want: String, alone: bool) {
         let mut a = App::new(scale, set);
         if !quick { lang::load_own(&App::langs_dir()); }
         (a.quick, a.alone) = (quick, alone);
-        if quick { quick::begin(&mut a); } else { let s = if alone { String::new() } else { store::session() }; a.restore(&s); open_all(&mut a, &want); }
-        let (rect, max, top) = (a.set.rect, a.set.max, a.set.top);
+        let stuck = stick.clone();
+        if let Some(s) = stick { a.active = false; if !a.stick_up(s) { return; } } else if quick { quick::begin(&mut a); } else { let s = if alone { String::new() } else { store::session() }; a.restore(&s); open_all(&mut a, &want); }
+        let (rect, max, top) = (if let Some(s) = &stuck { s.rect } else { a.set.rect }, a.set.max, a.set.top);
         let p = |v: f32| (v * scale) as i32;
-        let [x, y, w, t] = if quick { quick::place(p(360.0), p(248.0)) } else { rect.unwrap_or([CW_USEDEFAULT, 0, p(1180.0), p(760.0)]) };
+        let [x, y, w, t] = if stuck.is_some() { rect.unwrap_or_else(|| stick::place(p(280.0), p(240.0))) } else if quick { quick::place(p(360.0), p(248.0)) } else { rect.unwrap_or([CW_USEDEFAULT, 0, p(1180.0), p(760.0)]) };
         let style = if quick { WS_POPUP | WS_THICKFRAME | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW };
         APP.with(|x| *x.borrow_mut() = Some(a));
-        let h = CreateWindowExW(if quick || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, if quick { w!("Quick note") } else { w!("Zakki") }, style, x, y, w, t, null_mut(), null_mut(), me, null());
+        let h = CreateWindowExW(if quick && stuck.is_none() || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, if stuck.is_some() { w!("Sticky note") } else if quick { w!("Quick note") } else { w!("Zakki") }, style, x, y, w, t, null_mut(), null_mut(), me, null());
         if h.is_null() { return; }
         let dpi = GetDpiForWindow(h) as f32 / 96.0;
         // On a screen that is no longer there: back to one that is.
-        if !quick && rect.is_some() && MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() { let m = monitor(h).rcWork; SetWindowPos(h, null_mut(), m.left + 40, m.top + 40, w.min(m.right - m.left - 80), t.min(m.bottom - m.top - 80), SWP_NOZORDER); }
+        if (!quick || stuck.is_some()) && rect.is_some() && MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() { let m = monitor(h).rcWork; SetWindowPos(h, null_mut(), m.left + 40, m.top + 40, w.min(m.right - m.left - 80), t.min(m.bottom - m.top - 80), SWP_NOZORDER); }
         with(h, |a| { a.window = h as isize; if a.cv.scale != dpi { a.cv.set_scale(dpi); a.forget(); } });
         frame_colors(h);
         // The frame is worked out again now that the top belongs to the window.
         SetWindowPos(h, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
-        os::front(h, Some(if max && !quick { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }));
+        // Sticky notes come back by themselves, so they never take the keyboard.
+        if stuck.is_some() { ShowWindow(h, SW_SHOWNOACTIVATE); } else { os::front(h, Some(if max && !quick { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL })); }
         UpdateWindow(h);
-        busy(h);
+        if stuck.is_none() { busy(h); }
         if let Some(p) = std::env::var_os("ZAKKI_TIMES") { let _ = std::fs::write(p, format!("{:.1} ms to the first picture\n", os::age())); }
         PostMessageW(h, WM_SETTLE, 0, 0);
         let mut m: MSG = std::mem::zeroed();

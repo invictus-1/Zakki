@@ -3,6 +3,7 @@ use crate::{app::*, doc::{Doc, Sel}, lang, store::{Note, Set}, THEMES};
 use std::{path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
 
 const NOTE: &str = "# Weekend\n\nRain on Saturday, so ==the desk gets sorted==. Walk to the river on Sunday if it clears.\n\n- [x] Order the keyboard switches\n- [ ] Ask Aya about the lamp\n- [ ] Back up the old laptop, see [[Laptop]]\n\n## Ideas\n\nA timer that only counts time spent *away* from the screen. #ideas\nMore at https://example.com and in **bold words**. 日本語もきれいに。\n\n```rust\nlet away = now - last_key;\nif away > 300 { pause(); }\n```\n\n> Plain files, forever.\n\n1. Tea\n2. `code` inside a line\n";
+const TRIP: &str = "# Kyoto in March\n\nFour days, two of them slow. #travel #travel/japan\n\n| Day | Where | Cost |\n| --- | --- | ---: |\n| Friday | Train, then ==the river== | 14,200 |\n| Saturday | 嵐山 and the bamboo | 3,100 |\n| Sunday | Nothing **at all** | 0 |\n\n- [ ] Book the night train @12 march 9:00\n- [ ] Ask Aya about the lamp\n\n![A map](PIC)\n\nBring the old camera.\n";
 const CODE: &str = "use std::time::{Duration, Instant};\n\n/// Counts only the time spent away from the keys.\npub struct Timer {\n    last_key: Instant,\n    away: Duration,\n}\n\nimpl Timer {\n    pub fn new() -> Self {\n        Timer { last_key: Instant::now(), away: Duration::ZERO }\n    }\n\n    // Short pauses are thinking, not a break.\n    pub fn key(&mut self) {\n        let gap = self.last_key.elapsed();\n        if gap > Duration::from_secs(300) {\n            self.away += gap;\n            println!(\"away for {} min\", gap.as_secs() / 60);\n        }\n        self.last_key = Instant::now();\n    }\n}\n";
 pub fn app(theme: usize, scale: f32) -> App {
     let mut a = App::new(scale, Set { theme, ..Set::default() });
@@ -12,7 +13,7 @@ pub fn app(theme: usize, scale: f32) -> App {
     add(CODE, "timer.rs", "rust");
     add(NOTE, "", "note");
     let ago = |h: u64| SystemTime::now() - Duration::from_secs(h * 3600);
-    a.notes = [("Weekend", "Rain on Saturday, so the desk gets sorted", 0), ("Laptop", "Photos from 2019", 3), ("Inbox", "Lamp: warm white, E27", 26), ("Reading list", "The Pencil, by Petroski", 90)].map(|(t, l, h)| Note { path: format!("C:\\n\\{t}.md").into(), title: t.into(), line: l.into(), when: ago(h) }).to_vec();
+    a.notes = [("Weekend", "Rain on Saturday, so the desk gets sorted", 0), ("Laptop", "Photos from 2019", 3), ("Inbox", "Lamp: warm white, E27", 26), ("Reading list", "The Pencil, by Petroski", 90)].map(|(t, l, h)| Note { path: format!("C:\\n\\{t}.md").into(), title: t.into(), line: l.into(), when: ago(h), scan: Default::default() }).to_vec();
     a.lit = true;
     a
 }
@@ -27,6 +28,32 @@ fn shots() {
         let mut snap = |a: &mut App, n: &str| { a.render(); a.render(); a.cv.png(&dir.join(format!("{n}-{id}.png"))); };
         a.d().sels = vec![Sel::at(11)];
         snap(&mut a, "note");
+        // A table, tags, a picture, and the two new lists.
+        let day = crate::day::today();
+        let (trip, scan) = (crate::notes::scan(TRIP), crate::notes::scan("- [ ] Back up the photos @2020-01-02 9:00\n- [ ] Sell the old mouse"));
+        for (k, n) in a.notes.iter_mut().enumerate() { match k { 0 => { n.title = "Kyoto in March".into(); n.scan = trip.clone().into(); } 1 => n.scan = scan.clone().into(), 2 => n.title = crate::day::title(day - 1), _ => {} } }
+        a.due = vec![crate::day::Due { at: crate::day::read("12 march 9:00", day * crate::day::DAY).unwrap().1, path: "C:\\n\\Weekend.md".into(), line: trip.due[0].clone() }, crate::day::Due { at: (day - 2) * crate::day::DAY + 540, path: "C:\\n\\Laptop.md".into(), line: scan.due[0].clone() }];
+        let mut d = Doc::new(&TRIP.replace("PIC", &std::env::current_dir().unwrap().join("shots/pic.png").display().to_string()));
+        (d.lang, d.auto) = (lang::NOTE, false);
+        a.add(d);
+        a.act(Act::Panel(4));
+        a.render();
+        crate::pic::read_now();
+        snap(&mut a, "trip");
+        a.act(Act::Panel(5));
+        a.run("lock");
+        a.fields[Focus::Pal as usize].set("secret");
+        a.field_changed();
+        snap(&mut a, "days");
+        a.act(Act::Away);
+        a.act(Act::Panel(0));
+        a.drop_tab(a.cur);
+        let mut q = App::new(1.5, Set { theme: i, ..Set::default() });
+        (q.quick, q.stick) = (true, Some(crate::stick::Stick { file: "x".into(), path: "x".into(), rect: None, hue: 1 + i as u8 % 5, top: true }));
+        q.cv.resize(420, 360);
+        q.add(Doc::new("# Shopping\n\n- [x] Rice\n- [ ] Lamp: warm white, E27\n- [ ] Tea @tomorrow"));
+        q.d().lang = lang::NOTE;
+        snap(&mut q, "stick");
         a.show(1);
         a.d().sels = vec![Sel::at(500)];
         snap(&mut a, "code");

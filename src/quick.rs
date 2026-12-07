@@ -1,8 +1,8 @@
 //! The quick note: a small window over any app, opened by Ctrl+Alt+N. What is written goes to Inbox.md.
-//! A tiny helper waits for the keys. It loads nothing but itself.
-use crate::{app::{App, After}, doc::{Doc, Sel, Then, Why}, enc, lang, os, setup, store};
-use std::{fs, path::PathBuf, ptr::{null, null_mut}, sync::OnceLock};
-use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
+//! A tiny helper waits for the keys, tells of reminders, and puts the sticky notes back when Windows starts.
+use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, setup, stick, store};
+use std::{fs, path::PathBuf, ptr::{null, null_mut}, sync::{Mutex, OnceLock}};
+use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Shell::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
 pub const CLASS: PCWSTR = w!("ZakkiQuick");
 const HELPER: PCWSTR = w!("ZakkiHelper");
@@ -54,7 +54,9 @@ fn write(t: &str) -> bool {
     let _ = fs::create_dir_all(os::notes());
     let mut d = match store::open(&p, None) { Ok(d) if d.locked => return false, Ok(d) => d, Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let mut d = Doc::new(""); d.lang = lang::NOTE; d } Err(_) => return false };
     append(&mut d, t);
-    store::save(&mut d, &p).is_ok()
+    let ok = store::save(&mut d, &p).is_ok();
+    if ok { day::put(&[(&p, &notes::scan(&d.buf.all()))], false); stick::tell(stick::WM_SEEN, 0); }
+    ok
 }
 /// At the end, under the time. The caret of an open tab stays where it is.
 fn append(d: &mut Doc, t: &str) {
@@ -93,16 +95,73 @@ fn typed() -> bool {
 pub fn keys() -> &'static str { if typed() { "Ctrl+Alt+Shift+N" } else { "Ctrl+Alt+N" } }
 fn there() -> HWND { unsafe { FindWindowW(HELPER, null()) } }
 pub fn stop() { unsafe { let h = there(); if !h.is_null() { PostMessageW(h, WM_CLOSE, 0, 0); } } }
+/// Whether there is something for the helper to do.
+pub fn wanted() -> bool { store::Set::load().quick || day::next().is_some() || stick::any() }
 /// Only an installed Zakki starts with Windows.
-pub fn helper(on: bool) {
-    if !on { setup::Place::real().stay(false); stop(); return; }
+pub fn ensure() {
     let Some(e) = setup::is_installed() else { return };
-    setup::Place::real().stay(true);
-    if there().is_null() { os::start(&e, "--stay"); }
+    if there().is_null() { setup::Place::real().stay(true); os::start(&e, "--stay"); }
 }
-pub fn ensure() { if there().is_null() { helper(true); } }
+/// Something that the helper goes by is another now.
+pub fn poke() { unsafe { let h = there(); if !h.is_null() { PostMessageW(h, WM_LOOK, 0, 0); } else if wanted() { ensure(); } } }
+
+const WM_LOOK: u32 = WM_APP + 1;
+const WM_TRAY: u32 = WM_APP + 2;
+/// What the reminder on the screen opens.
+static SHOWN: Mutex<Option<String>> = Mutex::new(None);
+fn tray(h: HWND, what: u32, title: &str, text: &str) {
+    unsafe {
+        let mut n: NOTIFYICONDATAW = std::mem::zeroed();
+        (n.cbSize, n.hWnd, n.uID, n.uCallbackMessage, n.uFlags) = (size_of::<NOTIFYICONDATAW>() as u32, h, 1, WM_TRAY, NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO);
+        n.hIcon = LoadImageW(GetModuleHandleW(null()), 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+        // Cut between letters, with room for the end mark.
+        let fill = |to: &mut [u16], s: &str| { let mut n = 0; for c in s.chars() { if n + c.len_utf16() >= to.len() { break; } n += c.encode_utf16(&mut to[n..]).len(); } };
+        fill(&mut n.szInfoTitle, title);
+        fill(&mut n.szInfo, text);
+        fill(&mut n.szTip, &format!("Zakki: {text}"));
+        n.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
+        Shell_NotifyIconW(what, &n);
+    }
+}
+fn hide(h: HWND) -> Option<String> { let s = SHOWN.lock().unwrap().take(); if s.is_some() { tray(h, NIM_DELETE, "", ""); } s }
+/// Tells what has come due, waits for what comes next, and leaves if there is nothing to wait for.
+fn look(h: HWND) {
+    let v = day::due();
+    if let Some(d) = v.first() {
+        let text = v.iter().map(|d| day::without(&d.line)).collect::<Vec<_>>().join("\n");
+        // Where the line stands in its note now.
+        let line = fs::read_to_string(&d.path).ok().and_then(|t| t.lines().position(|l| l.contains(&d.line))).unwrap_or(0);
+        hide(h);
+        *SHOWN.lock().unwrap() = Some(if v.len() == 1 { format!("\"{}\" -n{}", d.path.display(), line + 1) } else { "--tasks".into() });
+        tray(h, NIM_ADD, &if v.len() == 1 { "Reminder".to_string() } else { format!("{} reminders", v.len()) }, &text);
+    }
+    unsafe {
+        let on = store::Set::load().quick;
+        UnregisterHotKey(h, 1);
+        if on { RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | if typed() { MOD_SHIFT } else { 0 }, b'N' as u32); }
+        let next = day::next();
+        match next {
+            // A second past the minute, and never long, because a clock can be changed.
+            Some(t) => { let mut s: SYSTEMTIME = std::mem::zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut s); SetTimer(h, 1, (((t - day::now()).clamp(1, 10) * 60 - s.wSecond as i64).max(1) * 1000 + 500) as u32, None); }
+            None => { KillTimer(h, 1); }
+        }
+        if !on && next.is_none() && !stick::any() && SHOWN.lock().unwrap().is_none() { if setup::is_installed().is_some() { setup::Place::real().stay(false); } DestroyWindow(h); }
+    }
+    small();
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match m { WM_HOTKEY => { open(); small(); 0 } WM_DESTROY => { PostQuitMessage(0); 0 } _ => DefWindowProcW(h, m, wp, lp) }
+    match m {
+        WM_HOTKEY => { open(); small(); 0 }
+        WM_LOOK | WM_TIMER | WM_TIMECHANGE | WM_POWERBROADCAST => { if m != WM_POWERBROADCAST || wp == PBT_APMRESUMEAUTOMATIC as usize { look(h); } 1 }
+        // A click opens the note. One with the right button only takes the icon away.
+        WM_TRAY => {
+            let e = lp as u32 & 0xffff;
+            if matches!(e, NIN_BALLOONUSERCLICK | WM_LBUTTONUP | WM_RBUTTONUP) { if let Some(s) = hide(h) { if e != WM_RBUTTONUP { if let Some(p) = std::env::current_exe().ok().and_then(|x| os::start(&x, &s)) { AllowSetForegroundWindow(p); } } look(h); } }
+            0
+        }
+        WM_DESTROY => { hide(h); PostQuitMessage(0); 0 }
+        _ => DefWindowProcW(h, m, wp, lp),
+    }
 }
 /// Gives back the memory that starting took.
 fn small() { unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX); } }
@@ -113,8 +172,9 @@ pub fn stay() {
         let c = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: me, lpszClassName: HELPER, ..std::mem::zeroed() };
         RegisterClassW(&c);
         let h = CreateWindowExW(0, HELPER, w!("Zakki quick note"), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), me, null());
-        if h.is_null() || RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | if typed() { MOD_SHIFT } else { 0 }, b'N' as u32) == 0 { return; }
-        small();
+        if h.is_null() { return; }
+        stick::all();
+        look(h);
         let mut m: MSG = std::mem::zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 { DispatchMessageW(&m); }
     }

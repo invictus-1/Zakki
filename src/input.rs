@@ -51,11 +51,12 @@ impl App {
         let d = self.doc();
         let (p, on) = self.view.hit(d, self.hover.0, self.hover.1);
         let here = self.opts().focus && d.sels.iter().any(|s| d.buf.line_of(s.h) == d.buf.line_of(p));
-        match on { On::Check(_) | On::Unfold(_) => IDC_HAND, On::Link(_) | On::Url(_) if ctrl || !here => IDC_HAND, _ => IDC_IBEAM }
+        match on { On::Check(_) | On::Unfold(_) => IDC_HAND, On::Picture(_) if ctrl => IDC_HAND, On::Link(_) | On::Url(_) | On::Tag(_) if ctrl || !here => IDC_HAND, _ => IDC_IBEAM }
     }
     /// Scrolls on while a selection is pulled past the edge.
     pub fn pulling(&mut self) -> bool { let (a, y) = (self.view.area, self.hover.1); matches!(self.drag, Drag::Text { .. }) && (y < a.y || y > a.bottom()) }
     pub fn mouse_down(&mut self, x: i32, y: i32, clicks: u32, ctrl: bool, shift: bool, alt: bool) {
+        self.used_at = std::time::Instant::now();
         self.commit();
         self.hover = (x, y);
         self.ring = None;
@@ -75,6 +76,9 @@ impl App {
                     On::Unfold(l) => { d.fold(l); return; }
                     // A link opens, unless its line is being written on.
                     On::Link(t) if clicks == 1 && !shift && !alt && (ctrl || !here) => { self.follow_link(&t); return; }
+                    On::Tag(t) if clicks == 1 && !shift && !alt && (ctrl || !here) && !self.quick => { self.show_tag(&t); return; }
+                    // Only ever a picture, so nothing else can be started this way.
+                    On::Picture(p) if ctrl || clicks == 2 => { self.call(move |h| { os::run(h, "open", &p.display().to_string(), ""); }); return; }
                     On::Url(t) if clicks == 1 && !shift && !alt && (ctrl || !here) => { self.call(move |h| { os::web(h, &t); }); return; }
                     _ => {}
                 }
@@ -124,7 +128,7 @@ impl App {
     }
     /// A wrong word at the caret has the right ones on top of the menu.
     pub fn page_menu(&mut self, x: i32, y: i32) {
-        let n = if self.doc().is_note() { "note" } else { "page" };
+        let n = if self.quick { "stick" } else if self.doc().is_note() { "note" } else { "page" };
         self.menu(n, x, y);
         let Some((_, w)) = self.misspelt() else { return };
         let item = |title: String, act| Item { title, key: String::new(), act, on: false, dead: false, line: false };
@@ -176,7 +180,8 @@ impl App {
         if matches!(k, 16..=18 | 20 | 91..=93 | 144 | 145 | 160..=165) { return false; }
         let chord = cmds::chord(k, ctrl, shift, alt);
         self.moved = matches!(k, 0x21..=0x28);
-        if self.quick && k == 27 { self.after.push(After::Quit); return true; }
+        self.used_at = std::time::Instant::now();
+        if self.quick && self.stick.is_none() && k == 27 { self.after.push(After::Quit); return true; }
         // Waiting for a command's new keys.
         if let Some(id) = self.catching {
             if k == 27 { self.catching = None; return true; }
@@ -238,7 +243,7 @@ impl App {
             let f = self.focus as usize;
             match (k, ctrl, shift) {
                 (0x56, true, _) | (0x2d, false, true) => { if let Some(s) = os::clip_get(self.window as HWND) { let l = s.trim_end_matches(['\r', '\n']).replace(['\r', '\n'], " "); self.fields[f].put(&l); self.field_changed(); } return true; }
-                (0x43 | 0x58, true, _) | (0x2d, true, false) => { let r = self.fields[f].range(); let s = self.fields[f].s[r].to_string(); self.copied(s.clone()); if k == 0x58 && !s.is_empty() { self.fields[f].put(""); self.field_changed(); } return true; }
+                (0x43 | 0x58, true, _) | (0x2d, true, false) => { let r = self.fields[f].range(); let s = self.fields[f].s[r].to_string(); if self.masked() { return true; } self.copied(s.clone()); if k == 0x58 && !s.is_empty() { self.fields[f].put(""); self.field_changed(); } return true; }
                 _ => {}
             }
             if !alt { let was = self.fields[f].s.clone(); if self.fields[f].key(k, ctrl, shift) { if was != self.fields[f].s { self.field_changed(); } return true; } }
@@ -323,8 +328,8 @@ impl App {
             8 if ctrl && shift => { let l = d.buf.line_start(d.buf.line_of(d.main().h)); let h = d.main().h; d.sels = vec![Sel::new(l, h)]; d.back(false); }
             8 => { d.back(ctrl); self.touched(rev, id); if self.words.is_some() { self.suggest(false); } if self.hint.is_some() { self.hint(false); } return true; }
             46 => d.delete(ctrl),
-            9 if !ctrl => d.tab(shift),
-            13 => { d.enter(); self.touched(rev, id); self.detect(); return true; }
+            9 if !ctrl => if !d.next_cell(shift) { d.tab(shift); },
+            13 => { if shift || !d.new_row() { d.enter(); } self.touched(rev, id); self.detect(); return true; }
             45 if !ctrl && !shift => { if self.set.insert { d.over = !d.over; } return true; }
             27 => { if d.sels.len() > 1 { d.sels = vec![d.main()]; } else if !d.main().empty() { let h = d.main().h; d.sels = vec![Sel::at(h)]; } else if self.search.on { self.search.on = false; self.search.replace = false; } else if self.calm { self.calm = false; } else if self.full { self.run("full"); } else if let Some(n) = self.notices.iter().position(|n| n.doc == id || n.doc == 0) { self.notices.remove(n); } return true; }
             93 => { let r = self.view.carets.last().copied().unwrap_or(self.view.area); self.page_menu(r.x, r.bottom()); return true; }
@@ -335,6 +340,8 @@ impl App {
         if self.hint.is_some() { self.hint(false); }
         true
     }
+    /// A password is being typed.
+    pub fn masked(&self) -> bool { matches!(self.over, Over::Pal { kind: Pal::Lock(_) | Pal::Unlock, .. }) }
     /// A letter from the keyboard.
     pub fn typed(&mut self, c: char) {
         if c.is_control() || !matches!(self.over, Over::None | Over::Pal { .. }) || self.every.on && self.focus == Focus::Page { return; }
@@ -347,6 +354,8 @@ impl App {
         if self.focus != Focus::Page { self.ring = None; let f = self.focus as usize; self.fields[f].put(s); self.field_changed(); return; }
         let (rev, id) = (self.doc().rev, self.doc().id);
         if self.doc().ro { return self.say(RO); }
+        // The first letter of the password is not lost.
+        if self.doc().shut { self.pal(Pal::Unlock, ""); return self.write_in(s); }
         if self.doc().locked {
             let d = self.d();
             let fine = d.hex && !d.part && s.chars().all(|c| d.hex_type(c));
