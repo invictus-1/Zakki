@@ -6,7 +6,7 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// What changes the text, so a read-only tab says no to it.
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "mark-menu", "remind", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "mark-menu", "remind", "remind-when", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
 const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "list", "heading", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
@@ -368,6 +368,7 @@ impl App {
             "italic" => self.dress(md::Style::Italic),
             "highlight" => { let k = self.set.hue; self.highlight(k); }
             "mark-menu" => self.mark_menu(),
+            "remind-when" => self.remind_ask(),
             "underline" => self.dress(md::Style::Under),
             "strike" => self.dress(md::Style::Strike),
             "mono" => self.dress(md::Style::Code),

@@ -56,7 +56,7 @@ impl Field {
 pub struct Tab { pub d: Doc, /** From the last session, and not read yet. True: its text is in a file of its own. */ pub asleep: Option<bool> }
 pub struct Item { pub title: String, pub key: String, pub act: Act, pub on: bool, pub dead: bool, /** A line above it. */ pub line: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Something to write on a day. */ Day(i64, u8), /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
+pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Something to write on a day. */ Day(i64, u8), /** Any time for a reminder. */ When, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
 pub struct Choice { pub icon: &'static str, pub title: String, pub note: String, pub key: String, pub act: Act }
 pub enum Over { None, Menu { x: i32, y: i32, rows: Vec<Item>, sel: Option<usize>, name: &'static str }, Pal { kind: Pal, rows: Vec<Choice>, sel: usize }, Settings, /** Before tabs close that are not saved. */ Ask { ids: Vec<u64>, lost: Vec<u64>, quit: bool } }
 pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn: bool, pub text: String, pub buttons: Vec<(&'static str, &'static str)> }
@@ -790,6 +790,7 @@ impl App {
             Pal::Past => for (f, t, n) in &self.past { put(&q, path::DAYS, t.clone(), n.clone(), "", Act::Past(f.clone())); },
             Pal::Lost => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Lost(f.clone())); },
             Pal::Templates => for (n, own) in crate::notes::templates() { put(&q, path::NOTE, n.clone(), if own { "Yours".into() } else { String::new() }, "", Act::Template(n)); },
+            Pal::When => { let (t, note, act) = self.when_row(&q); put("", if act == Act::No { "" } else { path::CHECK }, t, note, "", act); }
             Pal::Day(n, what) => { let (t, note, act) = self.day_row(n, what, &q); put("", if act == Act::No { "" } else { path::CHECK }, t, note, "", act); }
             Pal::TemplateName | Pal::Rename => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else if kind == Pal::Rename { put("", path::CHECK, format!("Call it “{}”", q.trim()), String::new(), "", Act::Rename(q.clone())); } else { put("", path::CHECK, format!("Keep this note as the template “{}”", q.trim()), if q.trim().eq_ignore_ascii_case("daily") { "Used for the note of each day".into() } else { String::new() }, "", Act::NameTemplate(q.clone())); },
             Pal::Lock(_) | Pal::Unlock => if q.is_empty() { put("", "", if kind == Pal::Unlock { if self.said.as_ref().is_some_and(|s| s.0 == crate::lock::WRONG) { crate::lock::WRONG } else { "Type the password" } } else { "If you forget it, the note is lost. Nobody can get it back." }.into(), String::new(), "", Act::No); } else { put("", path::LOCK, match kind { Pal::Lock(false) => "Next: the same password once more", Pal::Lock(true) => "Lock the note", _ => "Open the note" }.into(), String::new(), "", Act::Password); },
@@ -801,7 +802,7 @@ impl App {
             Pal::Clips => for (i, c) in self.clips.iter().enumerate() { put(&q, path::PASTE, c.split_whitespace().take(30).collect::<Vec<_>>().join(" ").chars().take(80).collect(), format!("{} letters", c.chars().count()), "", Act::Clip(i)); },
             Pal::Links => { let me = format!("[[{}", d.name.to_lowercase()); for n in &self.notes { if n.title != d.name && std::fs::read_to_string(&n.path).is_ok_and(|t| t.to_lowercase().contains(&me)) { put(&q, path::NOTE, n.title.clone(), n.line.clone(), "", Act::Open(n.path.clone())); } } }
         }
-        if !q.trim_matches(['>', '@']).is_empty() && !matches!(kind, Pal::Run | Pal::Regex | Pal::Column | Pal::Day(..) | Pal::Lock(_) | Pal::Unlock) { v.sort_by_key(|r| -r.0); }
+        if !q.trim_matches(['>', '@']).is_empty() && !matches!(kind, Pal::Run | Pal::Regex | Pal::Column | Pal::Day(..) | Pal::When | Pal::Lock(_) | Pal::Unlock) { v.sort_by_key(|r| -r.0); }
         v.truncate(300);
         let now = if q.is_empty() && kind != Pal::Go { v.iter().position(|r| r.1.note == "Now" || r.1.act == Act::Theme(self.set.theme)).unwrap_or(0) } else { 0 };
         self.over = Over::Pal { kind, rows: v.into_iter().map(|r| r.1).collect(), sel: now };

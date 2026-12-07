@@ -113,21 +113,40 @@ impl App {
 
     // ---- reminders ----
 
+    /// The line at the caret, if it can have a reminder.
+    fn remindable(&mut self) -> Option<String> {
+        let d = self.doc();
+        let l = d.buf.line(d.buf.line_of(d.main().h)).to_string();
+        let no = if !d.is_note() || d.shut || d.path.as_ref().is_some_and(|p| !store::in_notes(p)) { "Reminders work in your notes" } else if d.key.is_some() { "Locked notes cannot remind you" } else if md::plain(&l).trim().is_empty() { "Write what to remind you of first" } else { return Some(l) };
+        self.say(no);
+        None
+    }
+    /// A box for any time.
+    pub fn remind_ask(&mut self) { if self.remindable().is_some() { self.pal(Pal::When, ""); } }
+    /// The one row of that box: what Zakki understood.
+    pub fn when_row(&self, q: &str) -> (String, String, Act) {
+        let now = day::now();
+        if q.trim().is_empty() { return ("A number is minutes from now".into(), "or 2h, 18:30, friday 9:00".into(), Act::No); }
+        match day::typed(q, day::near()) {
+            None => ("Zakki does not know this time".into(), "Try 5, 2h, 18:30 or friday 9:00".into(), Act::No),
+            Some((_, at)) if at <= now => ("That time is over".into(), day::say(at, now), Act::No),
+            Some((Some(s), at)) => (format!("Remind me {}", &s[1..]), format!("First: {}", day::say(at, now)), Act::Again(s)),
+            Some((None, at)) => (format!("Remind me {}", match at - day::near() { 1 => "in 1 minute".into(), n @ 2..=59 => format!("in {n} minutes"), 60 => "in 1 hour".into(), n @ 61..=720 if n % 60 == 0 => format!("in {} hours", n / 60), n @ 61..=720 => format!("in {} h {} min", n / 60, n % 60), _ => "then".into() }), day::say(at, now), Act::Remind(at)),
+        }
+    }
     /// Some times to choose from, for the line at the caret.
     pub fn remind_menu(&mut self) {
-        let d = self.doc();
-        if !d.is_note() || d.shut || d.path.as_ref().is_some_and(|p| !store::in_notes(p)) { return self.say("Reminders work in your notes"); }
-        if d.key.is_some() { return self.say("Locked notes cannot remind you"); }
-        let l = d.buf.line(d.buf.line_of(d.main().h));
-        if md::plain(&l).trim().is_empty() { return self.say("Write what to remind you of first"); }
-        let (now, today) = (day::now(), day::today());
-        let mut v = vec![("In an hour".to_string(), now + 60)];
+        let Some(l) = self.remindable() else { return };
+        let (now, today, near) = (day::now(), day::today(), day::near());
+        let mut v = vec![("In 10 minutes".to_string(), near + 10), ("In 30 minutes".into(), near + 30), ("In an hour".into(), near + 60)];
         if now < today * day::DAY + 19 * 60 { v.push(("This evening".into(), today * day::DAY + 20 * 60)); }
         v.push(("Tomorrow morning".into(), (today + 1) * day::DAY + 9 * 60));
         let monday = today + 7 - day::weekday(today);
         if (today + 2..today + 7).contains(&monday) { v.push(("Next Monday".into(), monday * day::DAY + 9 * 60)); }
         v.push(("In a week".into(), (today + 7) * day::DAY + 9 * 60));
         let mut rows: Vec<Item> = v.into_iter().map(|(t, at)| Item { title: t, key: day::say(at, now), act: Act::Remind(at), on: false, dead: false, line: false }).collect();
+        rows.insert(0, Item { title: "Type a time".into(), key: "5 min, 18:30".into(), act: Act::Do("remind-when"), on: false, dead: false, line: false });
+        rows[1].line = true;
         // The same time of day as the line has already, if it has one.
         let t = day::clock(day::find(&l).and_then(|r| day::read(&l[r.start + 1..], now)).map_or(9 * 60, |r| r.1));
         let d = day::date(today).2;

@@ -29,7 +29,7 @@ For notes:
 - **Sticky notes.** Alt+S puts a note on the desktop, where it stays on top. It comes back after a restart.
 - **Pictures.** Paste a screenshot into a note, or drop a picture on it.
 - **Tasks.** Alt+Shift+T lists the open tasks of all your notes, to tick off there.
-- **Reminders.** Write `@tomorrow 9:00` or `@friday` in a note, and a small card reminds you, even when Zakki is closed. `@every monday 9:00` comes back each week. “10 min”, “1 hour” and “Tomorrow” put a reminder off. This needs Zakki to be installed.
+- **Reminders.** Write `@tomorrow 9:00` or `@friday` in a note, and a small card reminds you, even when Zakki is closed. `@every monday 9:00` comes back each week. Or press Alt+R and type `5` for five minutes from now. “10 min”, “1 hour” and “Tomorrow” put a reminder off. This needs Zakki to be installed.
 - **Calendar.** Alt+Shift+C shows the month. Click a day to open its note, or right-click it to add a note, a task or a reminder.
 - **Peek at a link.** Rest the mouse on a link to see the first lines of that note, or where a web address really goes. Zakki warns you when a link names one site and opens another. Peeking opens and downloads nothing, and locked notes stay hidden.
 - **Move and fold.** Drag the dots beside a line to move it, with everything under it. The arrow beside a heading folds its part away.

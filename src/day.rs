@@ -28,6 +28,8 @@ pub fn date(n: i64) -> (i64, i64, i64) {
 pub fn weekday(n: i64) -> i64 { (n + 3).rem_euclid(7) }
 pub fn length(y: i64, m: i64) -> i64 { if m == 12 { 31 } else { number(y, m + 1, 1) - number(y, m, 1) } }
 pub fn now() -> i64 { let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() }; unsafe { GetLocalTime(&mut t); } number(t.wYear as i64, t.wMonth as i64, t.wDay as i64) * DAY + t.wHour as i64 * 60 + t.wMinute as i64 }
+/// Now, to the nearest minute, so that "in 5 minutes" is never only four.
+pub fn near() -> i64 { let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() }; unsafe { GetLocalTime(&mut t); } now() + (t.wSecond >= 30) as i64 }
 pub fn today() -> i64 { now().div_euclid(DAY) }
 /// A day in the person's own language, by one of Windows' patterns.
 pub fn words(n: i64, pattern: &str) -> String {
@@ -161,6 +163,32 @@ pub fn read(s: &str, now: i64) -> Option<(usize, i64, bool)> {
     // "Monday", said on a Monday, is the next one once the time is over.
     Some((n, if names && t < now { t + 7 * DAY } else { t }, loose))
 }
+/// How long: 5, 25 min, 2h, 1h30, 1.5 hours, 3 days. A number alone means minutes.
+fn long(s: &str) -> Option<i64> {
+    let s = match s { "an hour" => "1h", "half an hour" => "30", _ => s };
+    let (mut r, mut sum, mut last) = (s, 0.0, 0);
+    while !r.is_empty() {
+        let k = r.bytes().take_while(|c| c.is_ascii_digit() || *c == b'.').count();
+        let n: f64 = r[..k].parse().ok().filter(|n| *n < 100_000.0)?;
+        r = r[k..].trim_start();
+        let u = r.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
+        let by = match &r[..u] { "" if r.is_empty() && matches!(last, 0 | 60) => 1, "m" | "min" | "mins" | "minute" | "minutes" => 1, "h" | "hr" | "hrs" | "hour" | "hours" => 60, "d" | "day" | "days" => DAY, "w" | "week" | "weeks" => 7 * DAY, _ => return None };
+        // From big to small: 1h 30m, and not the other way round.
+        if last != 0 && by >= last { return None; }
+        (sum, last) = (sum + n * by as f64, by);
+        r = r[u..].trim_start();
+        r = r.strip_prefix("and ").unwrap_or(r);
+    }
+    (sum >= 1.0 && sum < 5_000_000.0).then_some(sum.round() as i64)
+}
+/// A time that was typed into the box: how long from now, or when. Gives what to write if it comes again, and the time.
+pub fn typed(q: &str, now: i64) -> Option<(Option<String>, i64)> {
+    let q = q.trim().trim_start_matches('@').to_lowercase();
+    let q = q.strip_prefix("at ").unwrap_or(&q).trim();
+    if let Some(n) = long(q.strip_prefix("in ").unwrap_or(q).trim()) { return Some((None, now + n)); }
+    let (_, at, _) = read(q, now).filter(|r| r.0 == q.len())?;
+    Some((Again::read(q).map(|_| format!("@{q}")), at))
+}
 /// "Dentist 14:30" or "9am call": the words, and the minute of the day. Nine in the morning if none is named.
 pub fn timed(q: &str) -> (String, i64) {
     let q = q.trim();
@@ -261,6 +289,16 @@ mod tests {
         for s in ["aya", "", "in", "in 5 apples", "in x", "25:00", "9", "2026-13-01", "2026-02-30", "example.com", "monkey", "todayish", "日本", "in 日", "12 apples", "31 feb", "may", "may 9:30", "12  "] { assert_eq!(f(s), None, "{s}"); }
         assert_eq!(find("- [ ] call Aya (@tomorrow 9:00)"), Some(16..30));
         assert_eq!(find("me@tomorrow.com and @aya"), None);
+    }
+    #[test]
+    fn any_time_can_be_typed() {
+        // A Monday, at ten.
+        let mon = number(2026, 12, 7) * DAY;
+        let now = mon + 600;
+        for (q, n) in [("5", 5), ("1", 1), (" 25 min ", 25), ("in 5 minutes", 5), ("@in 10 min", 10), ("2h", 120), ("1h30", 90), ("1h 30m", 90), ("1 hour and 5 minutes", 65), ("1.5 hours", 90), ("half an hour", 30), ("An Hour", 60), ("3 days", 3 * DAY), ("90", 90)] { assert_eq!(typed(q, now), Some((None, now + n)), "{q}"); }
+        for (q, t) in [("18:30", 1110), ("at 6pm", 1080), ("9:00", DAY + 540), ("tomorrow", DAY + 540), ("friday 14:15", 4 * DAY + 855), ("12 december", 5 * DAY + 540)] { assert_eq!(typed(q, now), Some((None, mon + t)), "{q}"); }
+        assert_eq!(typed("Every Monday 9:00", now), Some((Some("@every monday 9:00".into()), mon + 7 * DAY + 540)));
+        for q in ["", "0", "-5", ".", "5 5", "30m 1h", "5 cows", "25:00", "friday cake", "1e9", "99999999999999999999", "日本", "5日", "in", "every", "@", "..5.", "5 min min"] { assert_eq!(typed(q, now), None, "{q}"); }
     }
     #[test]
     fn some_come_again() {
