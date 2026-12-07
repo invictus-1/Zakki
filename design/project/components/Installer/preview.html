@@ -1,0 +1,15 @@
+<!-- @dsCard group="Setup" height=470 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Installer</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var m=useState('install'),k=useState(0); return h('div',{className:'zk-stack'}, h(Z.Installer,{key:m[0]+k[0],mode:m[0],onClose:function(){k[1](k[0]+1);}}), h(Z.Segmented,{label:'Setup as',value:m[0],onChange:m[1],options:[{value:'install',label:'Install'},{value:'update',label:'Update'},{value:'uninstall',label:'Remove'}]})); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

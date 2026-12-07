@@ -1,0 +1,33 @@
+<!-- @dsCard height=288 -->
+<style>
+  html, body { margin: 0; }
+  .cv { position: relative; width: 960px; height: 288px; overflow: hidden; background: var(--page); }
+  .cv svg { position: absolute; inset: 0; display: block; }
+  .cv .red { fill: var(--accent); } .cv .blue { fill: var(--second); } .cv .deep { fill: var(--ink); } .cv .cell { fill: none; stroke: var(--line-strong); }
+  .cv .text { position: absolute; left: 32px; bottom: 28px; width: 440px; }
+  .cv .name { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: 80px; line-height: 0.95; color: var(--ink); white-space: nowrap; }
+  .cv .tag { margin: 12px 0 0; font-family: var(--font-sans); font-size: 14px; line-height: 20px; color: var(--ink-muted); }
+</style>
+<div class="cv">
+  <!--
+    blocks: accent 72 x 220, second 72 x 148, ink 72 x 72 and 72 x 148 (widths are space-5 x 3)
+    arrangement: four columns of manuscript paper, read right to left, bleeding off the top and right edges; the two long blocks are the two ends of the red and blue pencil
+    pattern: a literal motif, manuscript paper: "words sit on the rules", so square cells in columns with a narrow gutter between them
+    scales: cells 72 (space-5 x 3), gutters 24 (space-5), cell gap space-1, square corners like the paper
+  -->
+  <svg viewBox="0 0 960 288" width="960" height="288" aria-hidden="true">
+    <g class="cell">
+      <rect x="504" y="-32" width="72" height="72"/><rect x="504" y="44" width="72" height="72"/><rect x="504" y="196" width="72" height="72"/>
+      <rect x="600" y="-32" width="72" height="72"/><rect x="600" y="196" width="72" height="72"/>
+      <rect x="696" y="196" width="72" height="72"/>
+      <rect x="792" y="-32" width="72" height="72"/><rect x="792" y="44" width="72" height="72"/>
+      <rect x="888" y="120" width="72" height="72"/><rect x="888" y="196" width="72" height="72"/>
+    </g>
+    <rect class="deep" x="504" y="120" width="72" height="72"/>
+    <rect class="blue" x="600" y="44" width="72" height="148"/>
+    <rect class="red" x="696" y="-32" width="72" height="224"/>
+    <rect class="deep" x="792" y="120" width="72" height="148"/>
+    <rect class="red" x="888" y="-32" width="72" height="148"/>
+  </svg>
+  <div class="text"><p class="name">雑記 Zakki</p><p class="tag">One light editor for notes, text and code.</p></div>
+</div>

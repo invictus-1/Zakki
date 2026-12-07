@@ -1,0 +1,15 @@
+<!-- @dsCard group="Window" height=330 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sidebar</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var s=useState('weekend'); return h('div',{className:'zk-frame',style:{width:232}},h(Z.Sidebar,{height:290,selected:s[0],onOpen:s[1],notes:[{id:'weekend',title:'Weekend',text:'Rain on Saturday, so the desk gets sorted.',pinned:true},{id:'laptop',title:'Laptop',text:'Photos from 2019',when:'Friday'},{id:'inbox',title:'Inbox',text:'Lamp: the one with the green shade',when:'2 Dec'}],files:[{name:'away',dir:true},{id:'m',name:'timer.rs',lang:'rust',depth:1}],outline:Z.outlineOf(Z.demo.main.text,'rust')})); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Writing" height=400 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Editor</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h('div',{className:'zk-frame',style:{display:'flex'}}, h(Z.Editor,{value:Z.demo.main.text,lang:'rust',height:360,line:16,changed:[16],added:[18,19],bookmarks:[9],find:'gap',at:1}), h(Z.DocMap,{value:Z.demo.main.text,lang:'rust',visible:16})); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

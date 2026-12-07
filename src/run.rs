@@ -1,0 +1,320 @@
+//! What every command and every click does.
+use crate::{app::*, doc::{Sel, Then, Why}, enc::{self, Eol}, find, lang::{self, Kind, LANGS}, md, os, store, tools, update, view::Paper};
+use std::ops::Range;
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+
+fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
+
+const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden"];
+
+impl App {
+    pub fn act(&mut self, a: Act) {
+        match a {
+            Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
+            Act::Away => { self.over = Over::None; self.catching = None; self.ring = None; self.focus = if self.every.on { Focus::Find } else { Focus::Page }; }
+            Act::Do(id) => self.run(id),
+            Act::Min => self.after.push(After::Command(SC_MINIMIZE)),
+            Act::Max => self.after.push(After::Command(if self.maximized { SC_RESTORE } else { SC_MAXIMIZE })),
+            Act::Close => self.after.push(After::Quit),
+            Act::Tab(id) => { self.over = Over::None; if let Some(i) = self.find(id) { self.show(i); } }
+            Act::Shut(id) => self.close(id),
+            Act::Menu(n) => { let (x, y) = match &self.over { Over::Menu { x, y, .. } => (*x, *y), _ => (self.cv.w, self.cv.px(38.0)) }; self.menu(n, x, y); }
+            Act::Pick(i) => {
+                let a = match &self.over { Over::Menu { rows, .. } => rows.get(i).filter(|r| !r.dead).map(|r| r.act.clone()), Over::Pal { rows, .. } => rows.get(i).map(|r| r.act.clone()), _ => None };
+                let Some(a) = a.filter(|a| *a != Act::No) else { return };
+                if !matches!(a, Act::Menu(_)) { self.over = Over::None; if self.focus == Focus::Pal { self.focus = Focus::Page; } }
+                self.act(a);
+            }
+            Act::Field(f) => self.focus = f,
+            Act::Panel(p) => { self.set.panel = p; self.fields[Focus::Side as usize] = Field::default(); self.side_hits = None; self.rolls[0].top = 0; if p == 1 && self.set.folder.is_none() { self.run("open-folder"); } }
+            Act::Open(p) => { self.over = Over::None; self.open(&p); }
+            Act::Dir(p) => if !self.open_dirs.remove(&p) { self.open_dirs.insert(p); },
+            Act::Line(l) => { self.every.on = false; self.focus = Focus::Page; let d = self.d(); let p = d.buf.line_start(l.min(d.buf.lines() - 1)); d.sels = vec![Sel::at(p)]; self.reveal(true); }
+            Act::Opt(i) => { let o = &mut self.search.opt; match i { 0 => o.case = !o.case, 1 => o.word = !o.word, _ => o.regex = !o.regex } self.asked(); if self.every.on { self.search_all(); } }
+            Act::Scope(0) => { self.every.on = false; self.search.on = true; self.focus = Focus::Find; self.asked(); }
+            Act::Scope(s) => { self.every.scope = s - 1; self.every.on = true; self.focus = Focus::Find; self.every.hits.clear(); if !self.query().is_empty() { self.search_all(); } }
+            Act::Found(f, usize::MAX) => if !self.every.shut.remove(&f) { self.every.shut.insert(f); },
+            Act::Found(f, k) => self.go_found(f, k),
+            Act::Drop(f) => if f < self.every.hits.len() { self.every.hits.remove(f); self.every.shut = self.every.shut.iter().filter(|s| **s != f).map(|s| if *s > f { s - 1 } else { *s }).collect(); },
+            Act::Hush(n) => self.notices.retain(|x| x.n != n),
+            Act::Set(k) => self.switch(k),
+            Act::Theme(t) => { self.set.theme = t; self.cv.set_theme(t); self.view.forget(); self.after.push(After::Frame); self.save_set(); }
+            Act::Paper(p) => { self.set.paper = [Paper::Plain, Paper::Ruled, Paper::Grid][p as usize]; self.save_set(); }
+            Act::Size(note, by) => { let s = if note { &mut self.set.note_size } else { &mut self.set.size }; *s = (*s + by as f32).clamp(8.0, 40.0); self.view.forget(); self.save_set(); }
+            Act::Chapter(c) => { self.chapter = c; self.rolls[2].top = 0; self.catching = None; }
+            Act::Key(id) => self.catching = if self.catching == Some(id) { None } else { Some(id) },
+            Act::KeyBack(id) => { self.set.keys.retain(|k| k.0 != id); self.save_set(); }
+            Act::Preset(n) => { self.set.npp = n; self.save_set(); }
+            Act::Lang(l) => { let id = self.doc().id; let d = self.d(); d.set_lang(l); (d.auto, d.detected) = (false, false); self.hush("detect", id); self.rename(self.cur); self.after.push(After::Keep); }
+            Act::Enc(i, open) => {
+                let (e, k) = (enc::ENCODINGS[i].1, self.cur);
+                if open { if self.doc().dirty() { self.say("Save or undo your changes first"); } else if self.doc().path.is_some() { self.load(k, Some(e)); } }
+                else if self.doc().enc != e { let d = self.d(); d.enc = e; d.set_dirty(); d.rev += 1; self.say(format!("It will be saved as {}", e.name())); self.after.push(After::Keep); }
+            }
+            Act::Eol(i) => { let e = [Eol::Crlf, Eol::Lf, Eol::Cr][i as usize]; if self.doc().huge() { self.say("This file is too big for that"); } else { self.d().set_eol(e); self.after.push(After::Keep); } }
+            Act::Indent(i) => { let d = &mut self.tabs[self.cur].d; (d.spaces, d.tab) = INDENTS[i as usize]; (self.set.spaces, self.set.tab) = INDENTS[i as usize]; self.view.forget(); self.save_set(); }
+            Act::Clip(i) => if let Some(c) = self.clips.get(i).cloned() { self.paste(&c, false); },
+        }
+    }
+    fn switch(&mut self, k: &'static str) {
+        if k == "pin" { self.set.top = !self.set.top; self.after.push(After::Top(self.set.top)); return; }
+        let s = &mut self.set;
+        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "side" => &mut s.side, _ => return };
+        *v = !*v;
+        let on = *v;
+        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(move |_| crate::quick::helper(on)), "wrap" | "marks" => self.view.forget(), _ => {} }
+        self.save_set();
+    }
+    /// Replaces each selection, or the whole text, by what `f` makes of it.
+    fn turn(&mut self, f: impl Fn(&str) -> Option<String>) {
+        let d = self.d();
+        if d.locked || d.huge() { return; }
+        let r = if d.sels.iter().all(|s| s.empty()) { vec![0..d.buf.len()] } else { let mut v: Vec<_> = d.sels.iter().map(|s| s.range()).collect(); v.sort_by_key(|r| r.start); v };
+        match r.into_iter().map(|r| { let s = enc::with_eol(&f(&d.buf.slice(r.clone()))?, d.eol); Some((r, s)) }).collect::<Option<Vec<_>>>() { Some(e) => d.apply(e, Then::Select, Why::Other), None => self.say("This text cannot be read that way") }
+    }
+    /// Puts marks such as ** around the selected words, or takes them off.
+    fn around(&mut self, m: &str) {
+        let d = self.d();
+        let s = d.main();
+        let r = if s.empty() { d.word(s.h) } else { s.range() };
+        let (t, n) = (d.buf.slice(r.clone()), m.len());
+        let ends = |t: &str| t.len() >= 2 * n && t.starts_with(m) && t.ends_with(m);
+        let wide = d.buf.floor(r.start.saturating_sub(n))..d.buf.floor(r.end + n);
+        if ends(&t) && t.len() > 2 * n { let to = Sel::new(r.start, r.end - 2 * n); d.apply(vec![(r, t[n..t.len() - n].into())], Then::At(vec![to]), Why::Other); }
+        else if wide.len() == t.len() + 2 * n && ends(&d.buf.slice(wide.clone())) { d.apply(vec![(wide.clone(), t)], Then::At(vec![Sel::new(wide.start, wide.end - 2 * n)]), Why::Other); }
+        else { d.apply(vec![(r.clone(), format!("{m}{t}{m}"))], Then::At(vec![Sel::new(r.start + n, r.end + n)]), Why::Other); }
+    }
+    pub fn check_task(&mut self, l: usize) {
+        let d = self.d();
+        let (a, s) = (d.buf.line_start(l), d.buf.line(l));
+        let Some(i) = s.find('[').filter(|i| s.as_bytes().get(i + 2) == Some(&b']')) else { return };
+        let new = if s.as_bytes()[i + 1] == b' ' { "x" } else { " " };
+        d.apply(vec![(a + i + 1..a + i + 2, new.into())], Then::Stay, Why::Other);
+        self.after.push(After::Keep);
+    }
+    /// Goes to a note by its title, and makes it if there is none.
+    pub fn follow_link(&mut self, t: &str) {
+        let t = t.split(['|', '#']).next().unwrap_or(t).trim().to_string();
+        if t.is_empty() { return; }
+        let l = t.to_lowercase();
+        if let Some(id) = self.tabs.iter().find(|x| x.d.is_note() && x.d.name.to_lowercase() == l).map(|x| x.d.id) { return self.act(Act::Tab(id)); }
+        if let Some(p) = self.notes.iter().find(|n| n.title.to_lowercase() == l || n.path.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == l)).map(|n| n.path.clone()) { self.open(&p); return; }
+        let p = os::notes().join(format!("{}.md", store::file_name(&t)));
+        if p.is_file() { self.open(&p); return; }
+        self.blank();
+        let d = self.d();
+        d.auto = false;
+        d.insert(&format!("# {t}\r\n\r\n"), Why::Other);
+        let id = d.id;
+        self.touched(0, id);
+    }
+    fn match_lines(&mut self, others: bool) -> Vec<usize> {
+        if self.search.finder.is_none() { self.asked(); }
+        self.search.on = true;
+        self.seek();
+        let d = &self.tabs[self.cur].d;
+        let on: std::collections::BTreeSet<usize> = self.search.hits.iter().map(|r| d.buf.line_of(r.start)).collect();
+        if others { (0..d.buf.lines()).filter(|l| !on.contains(l)).collect() } else { on.into_iter().collect() }
+    }
+    fn whole_lines(&self) -> String { let d = self.doc(); d.lines().into_iter().map(|l| d.buf.line(l) + d.eol.str()).collect() }
+
+    pub fn run(&mut self, id: &'static str) {
+        // The small window only edits. Closing it puts the note in the inbox.
+        if self.quick && !QUICK.contains(&id) { if matches!(id, "close" | "quit" | "save") { self.after.push(After::Quit); } return; }
+        let (rev, doc, i) = (self.doc().rev, self.doc().id, self.cur);
+        match id {
+            "new" => self.blank(),
+            "open" => { let dir = self.doc().path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()); self.call(move |h| { let v = os::ask(h, os::Ask::Open, dir.as_deref()); crate::with(h, |a| for p in v { a.open(&p); }); }) }
+            "open-folder" => { let dir = self.set.folder.clone(); self.call(move |h| { let v = os::ask(h, os::Ask::Folder, dir.as_deref()); crate::with(h, |a| if let Some(p) = v.first() { a.open(p); a.save_set(); if a.every.on { a.search_all(); } } else if a.set.folder.is_none() { a.set.panel = 0; }); }) }
+            "go" => self.pal(Pal::Go, ""),
+            "commands" => self.pal(Pal::Go, ">"),
+            "line" => self.pal(Pal::Go, ":"),
+            "symbol" => self.pal(Pal::Go, "@"),
+            "save" => if self.save(i) { self.say("Saved"); },
+            "save-over" => if let Some(p) = self.doc().path.clone() { if self.write(i, &p) { self.say("Saved"); } },
+            "save-all" => { let mut n = 0; for k in 0..self.tabs.len() { if self.tabs[k].d.dirty() && self.tabs[k].d.path.is_some() && self.save(k) { n += 1; } } self.say(format!("{} saved", many(n, "file"))); }
+            "save-utf8" => { self.d().enc = enc::UTF8; if self.save(i) { self.say("Saved as UTF-8"); } }
+            "save-as" => {
+                let d = self.doc();
+                let name = match &d.path { Some(p) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(), None => format!("{}.{}", store::file_name(&d.name), LANGS[d.lang].ext.split(' ').find(|e| !e.is_empty() && !e.starts_with('/')).unwrap_or("txt")) };
+                let dir = d.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+                self.call(move |h| { let v = os::ask(h, os::Ask::Save(name), dir.as_deref()); crate::with(h, |a| if let (Some(p), Some(i)) = (v.into_iter().next(), a.find(doc)) { a.save_to(i, p); }); })
+            }
+            "save-admin" => {
+                // The administrator's start of Zakki writes exactly these bytes, or nothing.
+                let d = self.doc();
+                let (Some(p), Ok(b)) = (d.path.clone(), d.enc.encode(&if d.eol == Eol::Cr { d.buf.all().replace('\n', "\r") } else { d.buf.all() })) else { return };
+                let tmp = os::home().join(format!("save-{}.tmp", d.id));
+                let args = format!("--put {} \"{}\" \"{}\"", os::hex(&os::sha256(&b)), tmp.display(), p.display());
+                if std::fs::write(&tmp, &b).is_err() { return; }
+                self.call(move |h| { let ok = std::env::current_exe().ok().and_then(|e| os::run_wait(h, "runas", &e, &args)) == Some(0); let _ = std::fs::remove_file(&tmp); crate::with(h, |a| match a.find(doc) { Some(i) if ok => { let d = &mut a.tabs[i].d; (d.disk, d.gone) = (store::disk(&p), false); d.set_saved(); d.kept = d.rev; a.hush("save", doc); a.say("Saved"); } _ => a.say("Not saved") }); })
+            }
+            "close" => self.close(doc),
+            "close-lose" => { self.drop_tab(i); }
+            "close-others" | "close-right" | "close-saved" => { let v: Vec<u64> = self.tabs.iter().enumerate().filter(|(k, t)| !t.d.pinned && match id { "close-others" => t.d.id != doc, "close-right" => *k > i, _ => !t.d.dirty() && t.d.path.is_some() }).map(|t| t.1.d.id).collect(); for d in v { self.close(d); } }
+            "reopen" => self.reopen(),
+            "pin" => { let d = self.d(); d.pinned = !d.pinned; let on = d.pinned; let t = self.tabs.remove(i); let n = self.tabs.iter().filter(|t| t.d.pinned).count(); let at = if on { n } else { n.max(i.min(self.tabs.len())) }; self.tabs.insert(at, t); self.cur = at; if let Some(p) = self.tabs[at].d.path.clone().filter(|p| store::in_notes(p)) { self.set.pins.retain(|q| !find::same(q, &p)); if on { self.set.pins.push(p); } self.set.save(); } self.after.push(After::Keep); }
+            "reload" => if self.doc().dirty() { self.tell("changed", doc, true, "Loading the file drops the changes in this tab. Undo brings them back.", &[("Load the file", "load"), ("Keep mine", "keep-mine")]); } else { self.load(i, None); self.say("Loaded again"); },
+            "load" => self.load(i, None),
+            "keep-mine" => { let d = self.d(); d.disk = d.path.as_deref().and_then(store::disk); d.set_dirty(); d.rev += 1; self.hush("changed", doc); self.after.push(After::Keep); }
+            "keep-note" => { let d = self.d(); d.set_lang(lang::NOTE); (d.auto, d.detected) = (false, false); self.hush("detect", doc); self.rename(i); self.after.push(After::Keep); }
+            "reveal" => if let Some(p) = self.doc().path.clone() { self.call(move |h| os::reveal(h, &p)); },
+            "copy-path" => if let Some(p) = self.doc().path.clone() { self.copied(p.display().to_string()); self.say("Path copied"); },
+            "copy-name" => { let d = self.doc(); let n = d.path.as_ref().and_then(|p| p.file_name()).map_or(d.name.clone(), |n| n.to_string_lossy().into_owned()); self.copied(n); self.say("Name copied"); }
+            "delete-file" => if let Some(p) = self.doc().path.clone() { self.call(move |h| { let ok = os::recycle(&p); crate::with(h, |a| { if ok { a.notes.retain(|n| n.path != p); if let Some(i) = a.find(doc) { a.drop_tab(i); } } a.say(if ok { "Moved to the Recycle Bin" } else { "It could not be deleted" }); }); }) },
+            "print" => { let d = self.doc(); if d.buf.len() > 8 << 20 { self.say("This file is too big to print"); return; } let (t, n, tab, code) = (d.buf.all(), d.name.clone(), d.tab, !d.is_note()); self.call(move |h| crate::print::print(h, &t, &n, tab, code)) }
+            "tab-last" => { let (v, k) = self.walk.take().unwrap_or_else(|| (self.used.iter().rev().copied().collect(), 0)); let k = (k + 1) % v.len().max(1); let to = v.get(k).and_then(|d| self.find(*d)); self.walk = Some((v, k)); if let Some(t) = to { self.show(t); } }
+            "tab-next" => self.show((i + 1) % self.tabs.len()),
+            "tab-prev" => self.show((i + self.tabs.len() - 1) % self.tabs.len()),
+            "today" => { let t = date("d MMMM yyyy"); self.follow_link(&t); }
+            "inbox" => { let p = os::notes().join("Inbox.md"); if !p.exists() { let _ = std::fs::create_dir_all(os::notes()); let _ = std::fs::write(&p, "# Inbox\r\n"); } self.open(&p); }
+            "links" => { self.keep(false); self.pal(Pal::Links, ""); if matches!(&self.over, Over::Pal { rows, .. } if rows.is_empty()) { self.act(Act::Away); self.say("No note links here"); } }
+
+            "undo" | "redo" => if !self.d().undo(id == "undo") { self.say(if id == "undo" { "Nothing to undo" } else { "Nothing to redo" }); },
+            "cut" => { let s = self.doc().copy().0; self.copied(s); self.d().cut(); }
+            "copy" => { let s = self.doc().copy().0; self.copied(s); }
+            "copy-line" => { let s = self.whole_lines(); self.copied(s); }
+            "cut-line" => { let s = self.whole_lines(); self.copied(s); self.d().delete_lines(); }
+            "paste" | "paste-exact" => match os::clip_get(self.window as HWND) { Some(s) => return self.paste(&s, id == "paste-exact"), None => self.say("There is no text on the clipboard") },
+            "paste-old" => self.pal(Pal::Clips, ""),
+            "all" => { let d = self.d(); d.sels = vec![Sel::new(0, d.buf.len())]; return; }
+            "duplicate" => self.d().duplicate(),
+            "delete-line" => self.d().delete_lines(),
+            "line-up" => self.d().move_lines(false),
+            "line-down" => self.d().move_lines(true),
+            "swap-line" => { let d = self.d(); let l = d.buf.line_of(d.main().h); if l > 0 { let (a, b, e) = (d.buf.line(l - 1), d.buf.line(l), d.buf.slice(d.buf.line_end(l - 1)..d.buf.line_start(l))); d.apply(vec![(d.buf.line_start(l - 1)..d.buf.line_end(l), format!("{b}{e}{a}"))], Then::End, Why::Other); } }
+            "line-above" | "line-below" => { let d = self.d(); let l = d.buf.line_of(d.main().h); if id == "line-above" { let p = d.buf.line_start(l); let e = d.eol.str(); d.apply(vec![(p..p, e.into())], Then::At(vec![Sel::at(p)]), Why::Other); } else { d.sels = vec![Sel::at(d.buf.line_end(l))]; d.enter(); } }
+            "split" => self.turn(|s| Some(tools::split(s, 80))),
+            "comment" => if !self.d().comment() { self.say(format!("{} has no comments", LANGS[self.doc().lang].name)); },
+            "indent" => self.d().indent(false),
+            "unindent" => self.d().indent(true),
+            "same-next" | "same-all" => {
+                let d = self.d();
+                let m = d.main();
+                if m.empty() { let w = d.word(m.h); d.sels = vec![Sel::new(w.start, w.end)]; if id == "same-next" { return; } }
+                let r = d.main().range();
+                let w = d.buf.slice(r.clone());
+                if w.is_empty() || d.huge() { return; }
+                let t = d.buf.all();
+                if id == "same-all" { d.sels = t.match_indices(&w).take(10_000).map(|(i, _)| Sel::new(i, i + w.len())).collect(); }
+                else if let Some(p) = t[r.end..].find(&w).map(|i| r.end + i).or_else(|| t.find(&w)) { if !d.sels.iter().any(|s| s.range().start == p) { d.sels.push(Sel::new(p, p + w.len())); } }
+                d.tidy();
+                return self.reveal(true);
+            }
+            "caret-up" | "caret-down" => { let o = self.opts(); let d = &mut self.tabs[i].d; let m = d.main(); let n = self.view.vertical(&mut self.cv, d, Sel { a: m.h, ..m }, if id == "caret-up" { -1 } else { 1 }, &o); d.sels.push(Sel { a: n.h, ..n }); d.tidy(); return self.reveal(false); }
+            "bracket" => { let d = self.d(); if let Some((_, b)) = d.bracket(d.main().h) { d.sels = vec![Sel::at(b)]; self.reveal(true); } else { self.say("No bracket here"); } }
+            "overtype" => { let d = self.d(); d.over = !d.over; }
+            "upper" | "lower" | "title" | "sentence" | "swap" => self.d().run_letters(id),
+            "sort" | "sort-down" | "sort-number" | "sort-length" | "reverse" | "dedupe" | "no-empty" | "trim" | "trim-both" | "join" | "tabs-to-spaces" | "spaces-to-tabs" => {
+                if self.doc().huge() { self.say("This file is too big for that"); return; }
+                match self.d().run_lines(id) { Some((a, b)) if b < a && id != "join" => self.say(format!("{} removed", many(a - b, "line"))), Some((_, b)) if id != "join" => self.say(many(b, "line")), _ => {} }
+            }
+            "number" => { let d = self.d(); let v = d.lines(); let v = if v.len() > 1 { v } else { (0..d.buf.lines()).collect() }; let w = v.len().to_string().len(); let e = v.iter().enumerate().map(|(n, l)| { let p = d.buf.line_start(*l); (p..p, format!("{:>w$}. ", n + 1)) }).collect(); d.apply(e, Then::Stay, Why::Other); }
+            "hidden" => { let mut n = 0; let d = self.d(); if !d.huge() { let t = d.buf.all(); let e: Vec<_> = t.char_indices().filter(|(_, c)| enc::hidden(*c)).map(|(i, c)| (i..i + c.len_utf8(), String::new())).collect(); n = e.len(); d.apply(e, Then::Stay, Why::Other); } self.hush("paste", doc); self.say(format!("{} removed", many(n, "invisible character"))); }
+            "format" => {
+                let d = self.doc();
+                if d.buf.len() > 64 << 20 { self.say("This file is too big to format"); return; }
+                let (t, step, name) = (d.buf.all(), d.tab, LANGS[d.lang].id);
+                let name = if matches!(LANGS[d.lang].kind, Kind::Note | Kind::Text) { match t.trim_start().chars().next() { Some('{' | '[') => "json", Some('<') => "xml", _ => name } } else { name };
+                let r = match (name, LANGS[lang::by_id(name)].kind) { ("json", _) => tools::json(&t, step), (_, Kind::Markup) => tools::markup(&t, step, name != "xml"), (_, Kind::Css) => tools::css(&t, step), _ => { self.say("Zakki formats JSON, XML, HTML and CSS"); return } };
+                match r { Ok(s) => { if s != t.replace("\r\n", "\n") { self.d().rewrite(&s); } self.say("Formatted"); } Err(l) => { self.say(format!("Not formatted: there is a mistake on line {l}")); return self.act(Act::Line(l.saturating_sub(1))); } }
+            }
+            "bold" => self.around("**"),
+            "italic" => self.around("*"),
+            "highlight" => self.around("=="),
+            "task" => { let d = self.d(); let l = d.buf.line_of(d.main().h); let (p, s) = (d.buf.line_start(l), d.buf.line(l)); let lead = s.len() - s.trim_start().len(); match md::kind(&s, 0).0 { md::Line::Task(_) => self.check_task(l), md::Line::Item => d.apply(vec![(p + lead + 2..p + lead + 2, "[ ] ".into())], Then::Stay, Why::Other), _ => d.apply(vec![(p + lead..p + lead, "- [ ] ".into())], Then::Stay, Why::Other) } }
+            "date" => { let t = format!("{} {}", date("HH:mm"), date("")); self.d().insert(&t, Why::Other); }
+            "day" => { let t = date(""); self.d().insert(&t, Why::Other); }
+            "base64" => self.turn(|s| Some(tools::base64(s.as_bytes()))),
+            "unbase64" => self.turn(|s| String::from_utf8(tools::unbase64(s)?).ok()),
+            "url" => self.turn(|s| Some(tools::url(s))),
+            "unurl" => self.turn(tools::unurl),
+            "md5" | "sha1" | "sha256" => { let d = self.doc(); if d.huge() { return self.say("This file is too big for that"); } let m = d.main().range(); let t = if m.is_empty() { d.buf.all() } else { d.buf.slice(m) }; let s = os::hash(id, t.as_bytes()); self.copied(s.clone()); self.say(format!("Copied: {s}")); }
+
+            "find" => self.open_find(false),
+            "replace" => if self.search.on && self.search.replace && self.focus == Focus::Find { self.focus = Focus::With; } else { self.open_find(true); },
+            "find-off" => { self.search.on = false; self.search.replace = false; self.focus = Focus::Page; }
+            "with" => self.search.replace = !self.search.replace,
+            "next" => self.jump(true),
+            "prev" => self.jump(false),
+            "next-this" => { let d = self.doc(); let m = d.main(); let r = if m.empty() { d.word(m.h) } else { m.range() }; let s = d.buf.slice(r); self.fields[0].set(&s); self.asked(); self.jump(true); }
+            "swap-one" => self.swap(false),
+            "swap-every" => self.swap(true),
+            "swap-files" => self.swap_all(),
+            "everywhere" => { self.take_words(); if !self.every.on && self.every.scope == 0 { self.every.scope = if self.doc().is_note() || self.set.folder.is_none() { 1 } else { 2 }; } self.every.on = true; self.focus = Focus::Find; if !self.query().is_empty() { self.search_all(); } }
+            "every-off" => { self.every.on = false; self.focus = Focus::Page; }
+            "undo-files" => { let mut n = 0; for (p, b) in std::mem::take(&mut self.every.undo) { if os::write(&p, true, |w| w.write_all(&b)).is_ok() { n += 1; } if let Some(i) = self.has(&p) { self.check(i); } } self.hush("files", 0); self.say(format!("{} put back", many(n, "file"))); self.read_notes(); }
+            "match-all" => { if self.search.finder.is_none() { self.asked(); } self.seek(); let v: Vec<Sel> = self.search.hits.iter().take(10_000).map(|r| Sel::new(r.start, r.end)).collect(); if !v.is_empty() { self.d().sels = v; self.focus = Focus::Page; return self.reveal(true); } }
+            "match-mark" => { let v = self.match_lines(false); let n = v.len(); self.d().marks.extend(v); self.say(format!("{} bookmarked", many(n, "line"))); }
+            "match-copy" => { let v = self.match_lines(false); let d = self.doc(); let s: String = v.iter().map(|l| d.buf.line(*l) + d.eol.str()).collect(); self.copied(s); self.say(format!("{} copied", many(v.len(), "line"))); }
+            "match-cut" | "match-keep" => {
+                if self.query().is_empty() { return self.open_find(false); }
+                let v = self.match_lines(id == "match-keep");
+                if self.search.busy { return self.say("Still counting the matches. Try again in a moment."); }
+                let d = self.d();
+                let n = d.buf.lines();
+                if v.len() == n && id == "match-keep" { return self.say("No line has a match"); }
+                let mut e: Vec<(Range<usize>, String)> = vec![];
+                for l in &v { let r = d.buf.line_start(*l)..if l + 1 < n { d.buf.line_start(l + 1) } else { d.buf.len() }; match e.last_mut() { Some(p) if p.0.end == r.start => p.0.end = r.end, _ => e.push((r, String::new())) } }
+                d.apply(e, Then::Stay, Why::Other);
+                self.say(format!("{} removed", many(v.len(), "line")));
+            }
+            "bookmark" => { let d = self.d(); for l in d.lines() { if !d.marks.remove(&l) { d.marks.insert(l); } } self.after.push(After::Keep); }
+            "bookmark-next" | "bookmark-prev" => { let d = self.doc(); let l = d.buf.line_of(d.main().h); let to = if id == "bookmark-next" { d.marks.range(l + 1..).next().or(d.marks.first()) } else { d.marks.range(..l).next_back().or(d.marks.last()) }.copied(); match to { Some(l) => return self.act(Act::Line(l)), None => self.say("No bookmarks in this file") } }
+            "bookmark-clear" => self.d().marks.clear(),
+
+            "side" | "wrap" | "numbers" | "map" | "marks" => self.switch(id),
+            "notes" | "folder" | "outline" => { self.set.side = true; self.act(Act::Panel(match id { "notes" => 0, "folder" => 1, _ => 2 })); }
+            "bigger" => self.zoomed(1),
+            "smaller" => self.zoomed(-1),
+            "normal" => { self.zoom = 1.0; self.view.forget(); }
+            "fold" => { let d = self.d(); let mut l = d.buf.line_of(d.main().h); while l > 0 && d.fold_end(l).is_none() && !d.folds.iter().any(|f| f.0 == l) { l -= 1; } d.fold(l); self.reveal(false); }
+            "fold-all" => { self.d().fold_all(true); self.reveal(false); }
+            "unfold-all" => { self.d().fold_all(false); self.reveal(false); }
+            "top" => { self.set.top = !self.set.top; self.after.push(After::Top(self.set.top)); self.save_set(); }
+            "focus" => { self.calm = !self.calm; if self.calm { self.say("Shift+F11 brings everything back"); } }
+            "full" => { self.full = !self.full; self.after.push(After::Full(self.full)); }
+            "follow" => { self.follow = if self.follow == Some(doc) || self.doc().path.is_none() { None } else { let d = self.d(); d.sels = vec![Sel::at(d.buf.len())]; self.reveal(false); self.say("Following the end of this file"); Some(doc) }; self.after.push(After::Keep); }
+            "theme" => self.pal(Pal::Theme, ""),
+            "lang" => self.pal(Pal::Lang, ""),
+            "enc" => self.pal(Pal::Enc, ""),
+            "enc-open" => self.pal(Pal::EncOpen, ""),
+            "eol" => self.pal(Pal::Eol, ""),
+            "tabs" => self.pal(Pal::Indent, ""),
+            "record" => { self.recording = !self.recording; if self.recording { self.steps.clear(); self.say("Recording. The same keys stop it."); } else { let n = self.steps.len(); self.say(format!("{} recorded", many(n, "step"))); } }
+            "play" | "play-end" => self.play(id == "play-end"),
+            "quick" => self.call(|_| crate::quick::open()),
+            "settings" => { self.over = Over::Settings; self.ring = None; self.notepad = crate::setup::notepad_on(); }
+            "keys" => { self.run("settings"); self.act(Act::Chapter(4)); }
+            "update" => { self.run("settings"); self.act(Act::Chapter(3)); self.look(true); }
+            "update-now" => match self.up.clone() {
+                Up::Ready(p) => { self.keep(true); self.set.save(); if update::go(&p, true) { (self.offer, self.leaving) = (false, true); self.after.push(After::Quit); } else { self.up = Up::Failed("The setup did not start".into()); } }
+                Up::Getting(_) => self.eager = true,
+                _ => { (self.by_hand, self.eager) = (true, true); self.fetch(); }
+            },
+            "later" => self.offer = false,
+            "news" => { let u = self.release.as_ref().map_or(update::PAGE.into(), |r| r.page.clone()); self.call(move |h| { os::web(h, &u); }) }
+            "notepad" => { let on = !crate::setup::notepad_on(); self.call(move |h| { let m = crate::setup::ask_notepad(h, on); crate::with(h, |a| { a.notepad = crate::setup::notepad_on(); a.say(m); }); }) }
+            "default-apps" => self.call(|h| { os::run(h, "open", "ms-settings:defaultapps?registeredAppUser=Zakki", ""); }),
+            "notes-folder" => self.call(|h| { let _ = std::fs::create_dir_all(os::notes()); os::reveal(h, os::notes()); }),
+            "quit" => self.after.push(After::Quit),
+            _ => debug_assert!(false, "no command {id}"),
+        }
+        self.touched(rev, doc);
+    }
+    pub fn zoomed(&mut self, by: i32) { let k = (self.zoom * 10.0).round() as i32 + by; self.zoom = k.clamp(5, 50) as f32 / 10.0; self.view.forget(); }
+    fn play(&mut self, to_end: bool) {
+        if self.recording || self.steps.is_empty() || self.playing { return; }
+        let m = self.steps.clone();
+        self.playing = true;
+        let id = self.doc().id;
+        for _ in 0..if to_end { 100_000 } else { 1 } {
+            let left = self.doc().buf.len() - self.doc().main().h;
+            for r in &m { if self.doc().id != id { break; } match r { Rec::Key(k, c, s, a) => { self.key(*k, *c, *s, *a); } Rec::Type(t) => self.write_in(t) } }
+            // It stops when it no longer gets any further.
+            let d = self.doc();
+            if d.id != id || d.main().h >= d.buf.len() || d.buf.len() - d.main().h >= left { break; }
+        }
+        self.playing = false;
+    }
+}

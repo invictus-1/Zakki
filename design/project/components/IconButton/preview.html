@@ -1,0 +1,15 @@
+<!-- @dsCard group="Controls" height=70 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>IconButton</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var s=useState(true); return h('div',{className:'zk-row'}, h(Z.IconButton,{icon:'sidebar',label:'Sidebar (Ctrl+B)',active:s[0],onClick:function(){s[1](!s[0]);}}), h(Z.IconButton,{icon:'search',label:'Go to anything (Ctrl+P)'}), h(Z.IconButton,{text:'Aa',label:'Match case',active:false}), h(Z.IconButton,{icon:'settings',label:'Settings, update ready',dot:true}), h(Z.IconButton,{icon:'up',label:'Previous',disabled:true})); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Brand" height=90 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Logo</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h('div',{className:'zk-row',style:{gap:32}}, h(Z.Logo,{size:40}), h(Z.Logo,{variant:'kanji',size:26}), h(Z.Logo,{variant:'tile',size:32}), h(Z.Logo,{variant:'tile',size:16})); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

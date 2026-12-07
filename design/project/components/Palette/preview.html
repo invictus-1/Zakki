@@ -1,0 +1,15 @@
+<!-- @dsCard group="Finding" height=250 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Palette</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h(Z.Palette,{items:[{id:1,title:'Weekend',sub:'Note',icon:'note'},{id:2,title:'timer.rs',sub:'C:\\code\\away\\src',icon:'code'},{id:3,title:'Sort lines A to Z',icon:'sort',kind:'command'},{id:4,title:'Format JSON',icon:'braces',kind:'command'},{id:5,title:'Settings',icon:'settings',kbd:'Ctrl+,',kind:'command'}]}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Messages" height=120 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Notice</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h('div',{className:'zk-frame'}, h(Z.Notice,{tone:'warn',icon:'paste',actions:[{label:'Remove invisible'}],onClose:function(){}},'Removed 2 broken characters from the paste. The paste has 3 invisible characters.'), h(Z.Notice,{actions:[{label:'Keep as a note'}],onClose:function(){}},'This looks like Rust, so it is coloured as code.')); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

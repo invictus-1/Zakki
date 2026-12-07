@@ -1,0 +1,15 @@
+<!-- @dsCard group="Messages" height=220 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Dialog</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h(Z.Dialog,{inline:true,title:'Replace 214 matches in 12 files?',confirm:'Replace 214'},'“colour” becomes “color”. Ctrl+Z undoes all of it while Zakki is open.'); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

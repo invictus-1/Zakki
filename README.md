@@ -1,0 +1,53 @@
+<img src="docs/icon.png" width="96" alt="The Zakki icon: the character 記 on a red tile">
+
+# 雑記 Zakki
+
+> [!CAUTION]
+> **Zakki has no Windows code signature yet,** so Windows may warn you when you open it, and an antivirus may object. This is most likely when you turn on "Replace Notepad", because Zakki then changes which program Windows opens as Notepad. Never turn your antivirus off for Zakki. If you are unsure, wait for a signed release.
+
+**One light editor for notes, text and code on Windows, made to replace both Notepad and Notepad++.**
+
+![A note with a heading, a highlight, tasks, links and a piece of code](docs/note.png)
+
+**[Download Zakki](https://github.com/invictus-1/Zakki/releases/latest)** · free and open source · one 4 MB file
+
+A *zakki* (雑記) is a notebook for whatever comes to mind.
+
+## What it does
+
+- **Typing never eats your text.** The Insert key can't switch on overtype unless you allow it, and pasting removes the broken characters that upset other editors, and says so.
+- **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, saved as you type. Tasks, links between notes, tags, a note for today, and a quick note over any app with Ctrl+Alt+N.
+- **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
+- **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
+- **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps.
+- **Light.** On our test PC it is on screen in about 60 ms once it has run before, uses about 31 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
+
+Not in Zakki yet: split view, comparing files, word completion, a hex view, and languages of your own. Notepad++ plugins cannot run in it.
+
+![Rust code in colour, with line numbers and a document map](docs/code.png)
+
+## Eight themes
+
+![Zakki in all eight themes](docs/themes.png)
+
+## Installing
+
+Download `Zakki-Setup.exe` from the [latest release](https://github.com/invictus-1/Zakki/releases/latest) and open it. It needs no administrator, unless you turn on "Replace Notepad". That is off at first, and can be undone in Settings.
+
+| | |
+|---|---|
+| ![Setup at work: a pencil writes 雑記 on manuscript paper](docs/setup.png) | ![Setup finished: the 記 tile lands like a seal](docs/setup-ready.png) |
+
+To remove Zakki, use Windows' Installed apps. Your notes stay.
+
+## Updates and privacy
+
+Zakki looks for a new version when it starts and twice a day while it is open, and installs it when you close it. Both can be turned off in Settings. An update only runs if it matches GitHub's SHA-256 and is signed with Zakki's own key.
+
+That is all Zakki does on the network. Nothing about you, your PC or your files is sent.
+
+## Building
+
+Rust with the MSVC tools: `cargo build --release`. `tools/release.sh` makes a signed setup, and needs the secret key.
+
+MIT licence. The fonts have [their own](assets/fonts/LICENSES.txt).

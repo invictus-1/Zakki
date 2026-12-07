@@ -1,0 +1,61 @@
+# Features
+
+What Zakki has to do to take over from both programs. **1.0** is what makes it a full replacement for daily use, **Next** completes Notepad++, **Later** is extra.
+
+## Notes
+
+| Feature | When |
+|---|---|
+| Notes as plain `.md` files in Documents\Zakki, readable by any app, Obsidian included | 1.0 |
+| Markdown drawn as it is written; only the current line shows its marks | 1.0 |
+| Tasks, [[links]] between notes, #tags, highlights, code blocks | 1.0 |
+| Quick note over any app with Ctrl+Alt+N | 1.0 |
+| Search in all notes, pinned notes | 1.0 |
+| Today's note, list of notes that link here, pasted images | Next |
+| Always-on-top sticky notes | Next |
+
+## Code and text
+
+| Feature | When |
+|---|---|
+| Colours for the languages Notepad++ knows, with detection | 1.0 |
+| Folding, matching brackets, indent guides, auto-indent, comment toggle | 1.0 |
+| Several carets and column editing (Alt+drag) | 1.0 |
+| Changed-line marks, bookmarks, document map, outline (Notepad++'s Function list) | 1.0 |
+| Encodings, line endings, tabs or spaces, show invisible characters | 1.0 |
+| Format JSON, XML, HTML and CSS | 1.0 |
+| Files of several GB, read without loading them whole | 1.0 |
+| Split view, compare two files, completion from words in the file | Next |
+| Own languages (Notepad++'s UDL files work), hex view and editing, follow a log as it grows | Next |
+
+## Finding
+
+| Feature | When |
+|---|---|
+| Find and replace with case, whole word and regular expressions | 1.0 |
+| In this file, open tabs, all notes or a folder | 1.0 |
+| Replace in files with a preview and one undo | 1.0 |
+| Mark all matches, count, copy matching lines, remove matching lines | Next |
+
+## Lines and text tools
+
+| Feature | When |
+|---|---|
+| Sort, remove duplicates, join, split, move and duplicate lines; trim spaces | 1.0 |
+| Upper, lower, title and sentence case | 1.0 |
+| Macros: record, play, save, run to the end of the file | Next |
+| Numbered columns, Base64, URL encoding, MD5 and SHA checksums | Next |
+| Run the file or a command and see its output | Next |
+
+## Windows
+
+| Feature | When |
+|---|---|
+| Tabs, pinned tabs, every tab restored | 1.0 |
+| Replace Notepad, file types, right-click “Open with Zakki” | 1.0 |
+| Printing, zoom, word wrap, always on top, focus mode | 1.0 |
+| Change any key; Notepad++ keys as a preset | 1.0 |
+| Brings over Notepad++'s open files and recent files | Next |
+| Plug-ins | Later |
+
+Notepad++ plug-ins are tied to its editing engine and cannot run in Zakki. JSON and XML formatting is built in instead; compare and hex come next.

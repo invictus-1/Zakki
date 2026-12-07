@@ -1,0 +1,15 @@
+<!-- @dsCard group="Screens" height=660 page width=1080 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>NoteScreen</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h(Z.App,{height:620}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

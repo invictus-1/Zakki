@@ -1,0 +1,15 @@
+<!-- @dsCard group="Finding" height=150 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>FindBar</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var f=useState('gap'),r=useState(''),o=useState({}),s=useState('file'),a=useState(1); return h(Z.FindBar,{find:f[0],onFind:f[1],replace:r[0],onReplace:r[1],options:o[0],onOptions:o[1],scope:s[0],onScope:s[1],count:f[0]?5:0,at:a[0],onStep:function(n){a[1]((a[0]+n+5)%5);}}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

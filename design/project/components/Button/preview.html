@@ -1,0 +1,15 @@
+<!-- @dsCard group="Controls" height=80 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Button</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h('div',{className:'zk-row'}, h(Z.Button,{variant:'primary'},'Save'), h(Z.Button,{icon:'sort'},'Sort lines'), h(Z.Button,{variant:'ghost'},'Keep as a note'), h(Z.Button,{variant:'danger'},'Remove'), h(Z.Button,{size:'sm',kbd:'F3'},'Next'), h(Z.Button,{disabled:true},'Undo')); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

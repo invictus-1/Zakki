@@ -1,0 +1,15 @@
+<!-- @dsCard group="Controls" height=70 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Segmented</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var s=useState('ruled'); return h(Z.Segmented,{label:'Note paper',value:s[0],onChange:s[1],options:[{value:'plain',label:'Plain'},{value:'ruled',label:'Ruled'},{value:'grid',label:'Grid'}]}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

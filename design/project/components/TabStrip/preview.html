@@ -1,0 +1,15 @@
+<!-- @dsCard group="Window" height=80 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>TabStrip</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var s=useState('b'); return h(Z.TabStrip,{value:s[0],onChange:s[1],onNew:function(){},tabs:[{id:'a',name:'Weekend',lang:'note',pinned:true},{id:'b',name:'timer.rs',lang:'rust',dirty:true},{id:'c',name:'settings.json',lang:'json'},{id:'d',name:'log.txt',lang:'text'}]}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

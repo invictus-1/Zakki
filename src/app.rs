@@ -1,0 +1,740 @@
+//! Everything that is open: tabs, saving, finding, the palette. run.rs holds the commands, draw.rs shows it all, input.rs brings mouse and keys.
+use crate::{cmds::{self, CMDS}, doc::{Doc, Sel, Then, Why}, enc::{self, Eol}, find::{self, Finder, Found, News, Opt}, gfx::{Canvas, R}, lang::{self, Kind, LANGS}, md, os, path, store::{self, Note, Set, Wrong}, update, view::{Opts, View}, THEMES};
+use std::{collections::{HashMap, HashSet}, ops::Range, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc, Arc}, time::{Duration, Instant, SystemTime}};
+use unicode_segmentation::UnicodeSegmentation;
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+
+pub const WM_DATA: u32 = WM_APP + 1;
+
+/// Where the keyboard is. All but the page are fields of one line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Focus { Find, With, Side, Pal, Mask, Page }
+
+/// What a click on something does.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Act {
+    No, /** Outside of what is on top: closes it. */ Away, Do(&'static str), Min, Max, Close, Tab(u64), Shut(u64), Menu(&'static str), Pick(usize), Field(Focus),
+    Panel(u8), Open(PathBuf), Dir(PathBuf), Line(usize), Page, Bar, Map, Gutter, Roll(usize), Opt(u8), Scope(u8), /** A match in a file, or the file itself. */ Found(usize, usize), Drop(usize), Hush(usize),
+    Set(&'static str), Theme(usize), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
+}
+/// What the window has to do once the app is let go of, because Windows may call back.
+pub enum After { Command(u32), Frame, /** Write down what changed, in a moment. */ Keep, Top(bool), Full(bool), Quit, Call(Box<dyn FnOnce(HWND)>) }
+
+#[derive(Clone, Default, Debug)]
+pub struct Field { pub s: String, pub a: usize, pub h: usize, pub x: f32 }
+impl Field {
+    pub fn set(&mut self, s: &str) { self.s = s.into(); self.a = 0; self.h = s.len(); }
+    pub fn range(&self) -> Range<usize> { self.a.min(self.h)..self.a.max(self.h) }
+    pub fn put(&mut self, t: &str) { let r = self.range(); let t: String = t.chars().filter(|c| !c.is_control()).collect(); self.s.replace_range(r.clone(), &t); self.h = r.start + t.len(); self.a = self.h; }
+    fn step(&self, p: usize, on: bool, word: bool) -> usize {
+        if word { if on { self.s.split_word_bound_indices().filter(|w| !w.1.trim().is_empty()).map(|w| w.0 + w.1.len()).find(|e| *e > p).unwrap_or(self.s.len()) } else { self.s.split_word_bound_indices().filter(|w| w.0 < p && !w.1.trim().is_empty()).map(|w| w.0).last().unwrap_or(0) } }
+        else if on { self.s[p..].graphemes(true).next().map_or(p, |g| p + g.len()) } else { self.s[..p].graphemes(true).next_back().map_or(0, |g| p - g.len()) }
+    }
+    /// True if the key was for the field.
+    pub fn key(&mut self, k: u32, ctrl: bool, shift: bool) -> bool {
+        let r = self.range();
+        let to = match k {
+            0x25 => if !shift && !r.is_empty() { r.start } else { self.step(self.h, false, ctrl) },
+            0x27 => if !shift && !r.is_empty() { r.end } else { self.step(self.h, true, ctrl) },
+            0x24 => 0,
+            0x23 => self.s.len(),
+            0x41 if ctrl => { self.a = 0; self.h = self.s.len(); return true; }
+            8 => { if r.is_empty() { self.a = self.step(self.h, false, ctrl); } self.put(""); return true; }
+            0x2e if !shift => { if r.is_empty() { self.a = self.step(self.h, true, ctrl); } self.put(""); return true; }
+            _ => return false,
+        };
+        self.h = to;
+        if !shift { self.a = to; }
+        true
+    }
+}
+
+pub struct Tab { pub d: Doc, /** From the last session, and not read yet. True: its text is in a file of its own. */ pub asleep: Option<bool> }
+pub struct Item { pub title: String, pub key: String, pub act: Act, pub on: bool, pub dead: bool, /** A line above it. */ pub line: bool }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links }
+pub struct Choice { pub icon: &'static str, pub title: String, pub note: String, pub key: String, pub act: Act }
+pub enum Over { None, Menu { x: i32, y: i32, rows: Vec<Item>, sel: Option<usize>, name: &'static str }, Pal { kind: Pal, rows: Vec<Choice>, sel: usize }, Settings }
+pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn: bool, pub text: String, pub buttons: Vec<(&'static str, &'static str)> }
+#[derive(Default, Clone, Copy)]
+pub struct Roll { pub top: i32, pub all: i32, pub r: R, pub thumb: R }
+#[derive(Clone, PartialEq, Debug)]
+pub enum Drag { None, Text { word: Option<Range<usize>>, line: bool }, Column(usize, f32), Bar(i32), Map, Tab(u64), Field(Focus), Roll(usize, i32) }
+#[derive(Default)]
+pub struct Search { pub on: bool, pub replace: bool, pub opt: Opt, pub finder: Option<Finder>, pub bad: bool, pub hits: Vec<Range<usize>>, pub of: (u64, u64, u64), pub turn: u64, pub busy: bool, /** Go there when they are counted: which way. */ pub jump: Option<bool>, /** The same, for letters typed into the field. */ pub along: bool, /** The search that still counts. */ now: Arc<AtomicU64> }
+#[derive(Default)]
+pub struct Every { pub on: bool, /** Open tabs, notes, a folder. */ pub scope: u8, pub hits: Vec<Found>, pub shut: HashSet<usize>, pub get: Option<(mpsc::Receiver<News>, Arc<AtomicBool>)>, pub read: usize, pub many: bool, pub sel: usize, pub asked: String, pub undo: Vec<(PathBuf, Vec<u8>)> }
+#[derive(Clone, Debug)]
+pub enum Rec { Key(u32, bool, bool, bool), Type(String) }
+pub enum Msg { Notes(Vec<Note>), Files(PathBuf, Vec<PathBuf>), Hits((u64, u64, u64), Vec<Range<usize>>), Side(String, HashSet<PathBuf>), Update(update::News) }
+#[derive(Clone, PartialEq, Debug)]
+pub enum Up { Idle, Looking, Newest, Out, Getting(u32), Ready(PathBuf), Failed(String) }
+
+pub struct App {
+    pub window: isize, pub cv: Canvas, pub set: Set, pub keymap: HashMap<String, &'static str>,
+    pub tabs: Vec<Tab>, pub cur: usize, /** Tab ids, the last used one at the end. */ pub used: Vec<u64>, pub closed: Vec<(String, u64)>, pub walk: Option<(Vec<u64>, usize)>,
+    pub view: View, pub zoom: f32, pub focus: Focus, pub over: Over, pub active: bool, pub lit: bool, pub maximized: bool, pub full: bool, pub calm: bool,
+    pub hits: Vec<(R, Act)>, pub nodes: Vec<crate::access::Node>, /** The first hit of what lies on top. */ pub layer: usize, pub hover: (i32, i32), pub press: Option<Act>, pub drag: Drag, pub ring: Option<Act>, pub tab_x: i32, pub tab_show: bool,
+    pub fields: [Field; 5], pub field_at: [R; 5], pub search: Search, pub every: Every, pub notices: Vec<Notice>, pub said: Option<(String, Instant)>,
+    pub notes: Vec<Note>, pub side_hits: Option<(String, HashSet<PathBuf>)>, pub files: Vec<PathBuf>, pub open_dirs: HashSet<PathBuf>, pub outline: ((u64, u64), Vec<(usize, usize, String)>),
+    pub clips: Vec<String>, pub steps: Vec<Rec>, pub recording: bool, pub playing: bool, /** Sidebar, results, settings, palette. */ pub rolls: [Roll; 4], pub chapter: u8, pub catching: Option<&'static str>,
+    pub up: Up, pub release: Option<update::Release>, pub offer: bool, pub by_hand: bool, /** Install as soon as it is here. */ pub eager: bool, pub follow: Option<u64>, pub notepad: bool, pub comp_at: R,
+    pub tips: Vec<(R, String)>, pub tip_on: bool, pub last_sel: usize, pub counted: ((u64, u64), String), pub moved: bool, pub dirs: HashMap<PathBuf, Vec<(bool, PathBuf)>>,
+    /** The small note window. */ pub quick: bool, /** A second window, beside one that cannot be reached. */ pub alone: bool, /** Programs that wait for a tab to close. */ pub waits: Vec<(u64, String)>, /** The setup of an update is running already. */ pub leaving: bool,
+    pub after: Vec<After>, pub send: mpsc::Sender<Msg>, get: mpsc::Receiver<Msg>, count: usize, pub ready: bool,
+}
+
+pub fn now() -> u64 { SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs()) }
+pub fn wake(window: isize) -> impl Fn() + Send + Sync + Clone + 'static { move || unsafe { PostMessageW(window as HWND, WM_DATA, 0, 0); } }
+/// How well words fit a name. Higher is better.
+pub fn fit(q: &str, s: &str) -> Option<i32> {
+    let (q, l) = (q.trim().to_lowercase(), s.to_lowercase());
+    if q.is_empty() { return Some(0); }
+    if l.starts_with(&q) { return Some(100); }
+    if let Some(i) = l.find(&q) { return Some(if l[..i].ends_with(|c: char| !c.is_alphanumeric()) { 80 } else { 60 }); }
+    if q.contains(' ') && q.split_whitespace().all(|w| l.contains(w)) { return Some(50); }
+    let mut it = l.chars();
+    (q.chars().filter(|c| !c.is_whitespace()).all(|c| it.any(|x| x == c)) && q.chars().count() > 1).then_some(10)
+}
+
+impl App {
+    pub fn new(scale: f32, set: Set) -> App {
+        let (send, get) = mpsc::channel();
+        App {
+            window: 0, cv: Canvas::new(scale, set.theme), keymap: cmds::keymap(&set.keys, set.npp), tabs: vec![], cur: 0, used: vec![], closed: vec![], walk: None, view: View::default(), zoom: 1.0, focus: Focus::Page, over: Over::None, active: true, lit: true, maximized: false, full: false, calm: false,
+            hits: vec![], nodes: vec![], layer: 0, hover: (-1, -1), press: None, drag: Drag::None, ring: None, tab_x: 0, tab_show: true, fields: Default::default(), field_at: Default::default(), search: Search::default(), every: Every::default(), notices: vec![], said: None,
+            notes: vec![], side_hits: None, files: vec![], open_dirs: HashSet::new(), outline: Default::default(), clips: vec![], steps: vec![], recording: false, playing: false, rolls: Default::default(), chapter: 0, catching: None,
+            up: Up::Idle, release: None, offer: false, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, after: vec![], send, get, count: 0, ready: false, set,
+        }
+    }
+    pub fn d(&mut self) -> &mut Doc { &mut self.tabs[self.cur].d }
+    pub fn doc(&self) -> &Doc { &self.tabs[self.cur].d }
+    pub fn find(&self, id: u64) -> Option<usize> { self.tabs.iter().position(|t| t.d.id == id) }
+    pub fn opts(&self) -> Opts { let s = &self.set; Opts { zoom: self.zoom, wrap: s.wrap, marks: s.marks, numbers: s.numbers, map: s.map && !self.calm, paper: s.paper, size: s.size, note_size: s.note_size, focus: self.active && self.focus == Focus::Page && matches!(self.over, Over::None) && !self.every.on } }
+    pub fn say(&mut self, s: impl Into<String>) { self.said = Some((s.into(), Instant::now())); }
+    pub fn tell(&mut self, key: &'static str, doc: u64, warn: bool, text: impl Into<String>, buttons: &[(&'static str, &'static str)]) { self.hush(key, doc); self.count += 1; self.notices.push(Notice { n: self.count, doc, key, warn, text: text.into(), buttons: buttons.to_vec() }); }
+    pub fn hush(&mut self, key: &str, doc: u64) { self.notices.retain(|n| n.key != key || n.doc != doc); }
+    pub fn told(&self, key: &str, doc: u64) -> bool { self.notices.iter().any(|n| n.key == key && n.doc == doc) }
+    pub fn call(&mut self, f: impl FnOnce(HWND) + 'static) { self.after.push(After::Call(Box::new(f))); }
+    pub fn save_set(&mut self) { self.keymap = cmds::keymap(&self.set.keys, self.set.npp); self.set.save(); }
+
+    // ---- tabs ----
+
+    /// What a tab is called.
+    pub fn name(d: &Doc) -> String {
+        let head = || d.buf.slice(0..d.buf.floor(2000.min(d.buf.len())));
+        match &d.path {
+            Some(p) if !(d.is_note() && store::in_notes(p)) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            p if d.is_note() && d.buf.len() > 0 => store::about(&head(), p.as_deref().unwrap_or(Path::new("New note"))).0,
+            Some(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            None if d.is_note() => "New note".into(),
+            None => format!("New {}", LANGS[d.lang].name),
+        }
+    }
+    pub fn rename(&mut self, i: usize) { if self.tabs[i].asleep.is_none() { self.tabs[i].d.name = App::name(&self.tabs[i].d); } }
+    pub fn add(&mut self, d: Doc) { let at = (self.cur + 1).min(self.tabs.len()); let at = at.max(self.tabs.iter().filter(|t| t.d.pinned).count()); self.tabs.insert(at, Tab { d, asleep: None }); self.rename(at); self.show(at); self.after.push(After::Keep); }
+    pub fn blank(&mut self) { let mut d = Doc::new(""); (d.tab, d.spaces) = (self.set.tab, self.set.spaces); self.add(d); }
+    /// Reads a tab from the last session when it is first looked at.
+    pub fn rouse(&mut self, i: usize) {
+        let Some(own) = self.tabs[i].asleep.take() else { return };
+        let d = &mut self.tabs[i].d;
+        let was = d.disk;
+        let fine = store::wake(d, own);
+        let (id, name) = (d.id, d.name.clone());
+        if !fine {
+            let p = d.path.as_ref().map_or(name, |p| p.display().to_string());
+            self.tell("gone", id, true, format!("{p} is not there any more."), &[("Close the tab", "close")]);
+        } else if own && d.path.as_deref().and_then(store::disk).is_some_and(|n| Some(n) != was) { self.changed(id); }
+        self.rename(i);
+    }
+    pub fn changed(&mut self, id: u64) { self.tell("changed", id, true, "Another program changed this file, and this tab has changes too.", &[("Load the file", "load"), ("Keep mine", "keep-mine")]); }
+    pub fn show(&mut self, i: usize) {
+        if i >= self.tabs.len() { return; }
+        self.rouse(i);
+        self.commit();
+        self.cur = i;
+        self.tab_show = true;
+        let id = self.tabs[i].d.id;
+        if self.walk.is_none() { self.used.retain(|u| *u != id); self.used.push(id); }
+        self.every.on = false;
+        self.focus = Focus::Page;
+        self.check(i);
+    }
+    /// Takes a tab away, and shows the one that was used before it.
+    pub fn drop_tab(&mut self, i: usize) -> Tab {
+        let t = self.tabs.remove(i);
+        self.let_wait(Some(t.d.id));
+        self.notices.retain(|n| n.doc != t.d.id);
+        self.used.retain(|u| *u != t.d.id);
+        if self.tabs.is_empty() { self.cur = 0; self.blank(); }
+        else if i < self.cur { self.cur -= 1; }
+        else if i == self.cur { let to = self.used.last().and_then(|u| self.find(*u)).unwrap_or(i.min(self.tabs.len() - 1)); self.cur = to; self.show(to); }
+        self.after.push(After::Keep);
+        t
+    }
+    /// Tells a program that waits for this tab, or for all of them, to go on.
+    pub fn let_wait(&mut self, id: Option<u64>) {
+        use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE}};
+        self.waits.retain(|(d, name)| { if id.is_some_and(|i| i != *d) { return true; } if name.starts_with("Local\\ZakkiTab") { unsafe { let e = OpenEventW(EVENT_MODIFY_STATE, 0, os::wide(name).as_ptr()); if !e.is_null() { SetEvent(e); CloseHandle(e); } } } false });
+    }
+    /// Closing never asks. What is not in a file can come back.
+    pub fn close(&mut self, id: u64) {
+        let Some(i) = self.find(id) else { return };
+        self.keep_tab(i, false);
+        let t = &self.tabs[i];
+        let own = t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty());
+        if t.asleep.is_none() && own && !t.d.locked && t.d.buf.len() > 0 && !store::keep(&t.d) { self.tell("big", id, true, "This text is too big to keep without a file. Save it first.", &[("Save", "save"), ("Close without saving", "close-lose")]); return; }
+        self.shut(i, own);
+    }
+    pub fn shut(&mut self, i: usize, own: bool) {
+        let t = self.drop_tab(i);
+        if t.d.buf.len() == 0 && t.d.path.is_none() && t.asleep.is_none() { return; }
+        if t.asleep.is_none() { store::keep_steps(&t.d); }
+        if own { self.say(format!("{} is kept. Ctrl+Shift+T brings it back.", t.d.name)); }
+        if let Some(p) = &t.d.path { self.recent(p.clone()); }
+        self.closed.push((store::pack(&t.d, own), t.d.id));
+        if self.closed.len() > 30 { self.closed.remove(0); }
+    }
+    pub fn reopen(&mut self) {
+        let Some((l, _)) = self.closed.pop() else { self.say("No closed tab to bring back"); return };
+        let Some((d, own)) = store::unpack(&l) else { return };
+        if let Some(i) = d.path.as_ref().and_then(|p| self.has(p)) { self.show(i); return; }
+        let at = (self.cur + 1).min(self.tabs.len());
+        self.tabs.insert(at, Tab { d, asleep: Some(own) });
+        self.show(at);
+        self.after.push(After::Keep);
+    }
+    pub fn recent(&mut self, p: PathBuf) { self.set.recent.retain(|r| !find::same(r, &p)); self.set.recent.insert(0, p); self.set.recent.truncate(40); }
+    pub fn has(&self, p: &Path) -> Option<usize> { self.tabs.iter().position(|t| t.d.path.as_ref().is_some_and(|q| find::same(q, p))) }
+    /// Opens a file, or shows it if it is open already. A file that is not there yet is made when it is saved.
+    pub fn open(&mut self, p: &Path) -> bool {
+        let p = std::path::absolute(p).unwrap_or(p.into());
+        if p.is_dir() { self.set.folder = Some(p.clone()); self.files.clear(); self.open_dirs = HashSet::from([p]); (self.set.side, self.set.panel) = (true, 1); self.read_folder(); return true; }
+        if let Some(i) = self.has(&p) { self.show(i); return true; }
+        let d = match store::open(&p, None) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let mut d = Doc::new(""); d.lang = lang::by_file(&p.file_name().unwrap_or_default().to_string_lossy(), "").unwrap_or(lang::TEXT); d.auto = false; d.gone = true; d.path = Some(p.clone()); (d.tab, d.spaces) = (self.set.tab, self.set.spaces); d }
+            Err(e) => { self.tell("open", 0, true, format!("{} could not be opened: {}.", p.display(), why(&e)), &[]); return false; }
+        };
+        self.recent(p);
+        let (id, huge, paged, locked) = (d.id, d.huge(), d.buf.is_paged(), d.locked);
+        // An untouched new note makes room.
+        let spare = self.tabs.get(self.cur).filter(|t| t.asleep.is_none() && t.d.path.is_none() && t.d.buf.len() == 0 && !t.d.pinned).map(|t| t.d.id);
+        self.add(d);
+        if let Some(i) = spare.and_then(|s| self.find(s)) { self.drop_tab(i); }
+        if locked { self.tell("hex", id, false, "This file is not text. It is shown as numbers and cannot be changed here.", &[]); }
+        else if huge { self.tell("huge", id, false, "This file is very big, so the map and folding are off. Save often: unsaved changes to it are not kept.", &[]); }
+        else if paged { self.tell("huge", id, false, "This file is big. Save often: unsaved changes to it are not kept.", &[]); }
+        true
+    }
+
+    // ---- saving and keeping ----
+
+    /// Writes the tab to its file. Without one, asks where.
+    pub fn save(&mut self, i: usize) -> bool {
+        self.rouse(i);
+        let d = &mut self.tabs[i].d;
+        if d.locked { self.say("This file is shown as numbers and cannot be saved"); return false; }
+        let Some(p) = d.path.clone() else {
+            // A note saves itself. Anything else needs a name.
+            if d.is_note() { self.keep_tab(i, true); let ok = self.tabs[i].d.path.is_some(); self.say(if ok { "Saved in your notes" } else { "There is nothing to save yet" }); return false; }
+            self.show(i);
+            self.run("save-as");
+            return false;
+        };
+        if d.disk.is_some() && d.dirty() && !d.gone && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; self.tell("changed", id, true, "Another program changed this file after it was opened here.", &[("Load the file", "load"), ("Save mine over it", "save-over")]); return false; }
+        self.write(i, &p)
+    }
+    pub fn write(&mut self, i: usize, p: &Path) -> bool {
+        let d = &mut self.tabs[i].d;
+        let id = d.id;
+        match store::save(d, p) {
+            Ok(()) => { d.kept = d.rev; self.notices.retain(|n| n.doc != id || !matches!(n.key, "save" | "changed" | "gone" | "big")); self.note_changed(i); true }
+            Err(Wrong::Char(c)) => { let e = d.enc.name(); self.tell("save", id, true, format!("“{c}” does not exist in {e}. Nothing was saved yet."), &[("Save as UTF-8", "save-utf8")]); false }
+            Err(Wrong::Io(e)) => { let b: &[_] = if e.kind() == std::io::ErrorKind::PermissionDenied { &[("Save as administrator", "save-admin"), ("Save as", "save-as")] } else { &[("Try again", "save"), ("Save as", "save-as")] }; self.tell("save", id, true, format!("Not saved: {}.", why(&e)), b); false }
+        }
+    }
+    pub fn save_to(&mut self, i: usize, p: PathBuf) {
+        let d = &mut self.tabs[i].d;
+        let l = lang::by_file(&p.file_name().unwrap_or_default().to_string_lossy(), "");
+        let old = (d.path.replace(p.clone()), d.own_name);
+        d.own_name = false;
+        if self.write(i, &p) {
+            let d = &mut self.tabs[i].d;
+            match l { Some(l) if d.lang != l => { d.set_lang(l); d.detected = false; } None if d.is_note() => d.set_lang(lang::TEXT), _ => {} }
+            d.auto = false;
+            self.recent(p);
+            self.say("Saved");
+        } else { (self.tabs[i].d.path, self.tabs[i].d.own_name) = old; }
+        self.rename(i);
+    }
+    /// Puts a note's new title and time in the list.
+    fn note_changed(&mut self, i: usize) {
+        let d = &self.tabs[i].d;
+        let Some(p) = d.path.clone().filter(|p| store::in_notes(p)) else { return };
+        let (title, line) = store::about(&d.buf.slice(0..d.buf.floor(2000.min(d.buf.len()))), &p);
+        self.notes.retain(|n| !find::same(&n.path, &p));
+        self.notes.insert(0, Note { path: p, title, line, when: SystemTime::now() });
+    }
+    /// A note goes to its own file, named after its first line. Anything else that is not saved goes to a recovery file.
+    pub fn keep_tab(&mut self, i: usize, now: bool) {
+        let t = &mut self.tabs[i];
+        if t.asleep.is_some() || t.d.kept == t.d.rev && !now || t.d.locked { return; }
+        let d = &mut t.d;
+        let blank = d.buf.len() < 2000 && d.buf.all().trim().is_empty();
+        let title = md::title(&d.buf.slice(0..d.buf.floor(2000.min(d.buf.len()))));
+        if d.path.is_none() && d.is_note() && !blank {
+            let p = store::note_path(&title, None);
+            if store::save(d, &p).is_ok() { d.path = Some(p); d.own_name = true; d.kept = d.rev; self.note_changed(i); return; }
+        } else if let Some(p) = d.path.clone().filter(|p| store::in_notes(p) && d.enc == enc::UTF8 && !d.gone) {
+            if !d.dirty() { d.kept = d.rev; return; }
+            if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; store::keep(d); d.kept = d.rev; if !self.told("changed", id) { self.changed(id); } return; }
+            // An emptied note leaves no file behind.
+            if d.own_name && blank { let _ = std::fs::remove_file(&p); (d.path, d.disk, d.kept) = (None, None, d.rev); self.notes.retain(|n| !find::same(&n.path, &p)); return; }
+            let mut to = p.clone();
+            if d.own_name { to = store::note_path(&title, Some(&p)); if to != p && std::fs::rename(&p, &to).is_err() { to = p.clone(); } }
+            if to != p { d.path = Some(to.clone()); self.notes.retain(|n| !find::same(&n.path, &p)); }
+            if self.write(i, &to) { return; }
+        }
+        let d = &mut self.tabs[i].d;
+        if d.path.is_some() && !d.dirty() || store::keep(d) || d.buf.len() as u64 > enc::BIG { d.kept = d.rev; }
+    }
+    /// Writes down everything that changed. With `all`, also how to undo it.
+    pub fn keep(&mut self, all: bool) {
+        if self.quick { return crate::quick::keep(self); }
+        for i in 0..self.tabs.len() { self.keep_tab(i, false); if all && self.tabs[i].asleep.is_none() { store::keep_steps(&self.tabs[i].d); } }
+        let mut o = format!("cur\t{}\n", self.cur);
+        for t in &self.tabs { o += &format!("tab\t{}\n", store::pack(&t.d, t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty()))); }
+        for (l, _) in &self.closed { o += &format!("closed\t{l}\n"); }
+        store::save_session(&o, self.alone);
+    }
+    /// Brings back every tab of the last time. Only the one on top is read now.
+    pub fn restore(&mut self, text: &str) {
+        let mut cur = 0;
+        for l in text.lines() {
+            let Some((k, v)) = l.split_once('\t') else { continue };
+            match k {
+                "cur" => cur = v.parse().unwrap_or(0),
+                "tab" => if let Some((d, own)) = store::unpack(v) { if self.set.back || own || d.pinned { self.tabs.push(Tab { d, asleep: Some(own) }); } },
+                "closed" => if let Some((d, _)) = store::unpack(v) { self.closed.push((v.into(), d.id)); },
+                _ => {}
+            }
+        }
+        // A new note that nothing was written in has no text to bring back.
+        let keep = |t: &Tab| t.d.path.is_some() || store::has_text(t.d.id);
+        let before = self.tabs.iter().take(cur).filter(|t| !keep(t)).count();
+        self.tabs.retain(keep);
+        self.used = self.tabs.iter().map(|t| t.d.id).collect();
+        if self.tabs.is_empty() { self.blank(); } else { let n = self.tabs.len(); self.cur = 0; self.show((cur - before.min(cur)).min(n - 1)); }
+    }
+    /// Looks whether another program changed the file. Nothing unsaved is ever written over.
+    pub fn check(&mut self, i: usize) {
+        let t = &mut self.tabs[i];
+        let (Some(p), None) = (t.d.path.clone(), t.asleep) else { return };
+        let id = t.d.id;
+        match store::disk(&p) {
+            None => if t.d.disk.is_some() && !t.d.gone { t.d.gone = true; t.d.set_dirty(); t.d.rev += 1; self.after.push(After::Keep); self.tell("gone", id, true, "This file was moved or deleted. Saving makes it again.", &[("Save", "save"), ("Close the tab", "close")]); },
+            n if n == t.d.disk || t.d.disk.is_none() => {}
+            _ if t.d.dirty() => if !self.told("changed", id) { self.changed(id); },
+            _ => self.load(i, None),
+        }
+    }
+    /// Takes the file's text again, as one change that can be undone.
+    pub fn load(&mut self, i: usize, force: Option<enc::Enc>) {
+        let d = &mut self.tabs[i].d;
+        let Some(p) = d.path.clone() else { return };
+        match enc::open(&p, force.or(Some(d.enc).filter(|_| !d.locked))) {
+            Ok(o) => {
+                let end = d.main().h == d.buf.len() && d.buf.len() > 0;
+                (d.enc, d.disk, d.gone) = (o.enc, store::disk(&p), false);
+                if o.buf.is_paged() || d.buf.is_paged() || o.hex || d.locked {
+                    let m = d.main();
+                    let mut n = Doc::new("");
+                    (n.buf, n.enc, n.eol, n.disk, n.path, n.lang, n.locked, n.id, n.auto, n.pinned) = (o.buf, o.enc, o.eol, d.disk, d.path.clone(), d.lang, o.hex, d.id, false, d.pinned);
+                    n.sels = vec![Sel::new(n.buf.floor(m.a), n.buf.floor(m.h))];
+                    n.top = d.top.min(n.buf.lines() - 1);
+                    n.rev = d.rev + 1;
+                    *d = n;
+                } else {
+                    d.eol = o.eol;
+                    // Only the part that differs, so carets and folds stay.
+                    let (a, b) = (d.buf.all(), o.buf.all());
+                    let mut s = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+                    while !a.is_char_boundary(s) || !b.is_char_boundary(s) { s -= 1; }
+                    let mut e = a[s..].bytes().rev().zip(b[s..].bytes().rev()).take_while(|(x, y)| x == y).count();
+                    while !a.is_char_boundary(a.len() - e) || !b.is_char_boundary(b.len() - e) { e -= 1; }
+                    if a != b { d.apply(vec![(s..a.len() - e, b[s..b.len() - e].into())], Then::Stay, Why::Other); }
+                }
+                d.set_saved();
+                d.kept = d.rev;
+                let id = d.id;
+                if end && self.follow == Some(id) { d.sels = vec![Sel::at(d.buf.len())]; if i == self.cur { self.reveal(false); } }
+                self.notices.retain(|n| n.doc != id || !matches!(n.key, "changed" | "gone" | "save"));
+                self.rename(i);
+            }
+            Err(e) => self.say(format!("Could not load it: {}", why(&e))),
+        }
+    }
+
+    // ---- what happens beside the typing ----
+
+    /// The first things that can wait until the window is up.
+    pub fn settle(&mut self) {
+        self.ready = true;
+        self.read_notes();
+        if self.set.folder.is_some() { self.read_folder(); }
+        let ids: Vec<u64> = self.tabs.iter().map(|t| t.d.id).chain(self.closed.iter().map(|c| c.1)).collect();
+        let alone = self.alone;
+        std::thread::spawn(move || { if !alone { store::sweep(&ids); update::tidy(); } });
+        if self.set.look { self.look(false); }
+    }
+    pub fn look(&mut self, by_hand: bool) {
+        if matches!(self.up, Up::Looking | Up::Getting(_) | Up::Ready(_)) { self.by_hand |= by_hand; return; }
+        (self.up, self.by_hand) = (Up::Looking, by_hand);
+        let (s, w) = (self.send.clone(), wake(self.window));
+        update::look(move |n| { let _ = s.send(Msg::Update(n)); w(); });
+    }
+    pub fn fetch(&mut self) { let Some(r) = self.release.clone() else { return }; self.up = Up::Getting(0); let (s, w) = (self.send.clone(), wake(self.window)); update::get(r, move |n| { let _ = s.send(Msg::Update(n)); w(); }); }
+    pub fn read_notes(&mut self) { let (s, w, old) = (self.send.clone(), wake(self.window), self.notes.clone()); std::thread::spawn(move || { let _ = s.send(Msg::Notes(store::notes(&old))); w(); }); }
+    pub fn read_folder(&mut self) {
+        let Some(f) = self.set.folder.clone() else { return };
+        self.open_dirs.insert(f.clone());
+        let (s, w) = (self.send.clone(), wake(self.window));
+        std::thread::spawn(move || { let mut v = vec![]; let stop = AtomicBool::new(false); find::files(&f, "", &stop, |p| { v.push(p); if v.len() >= 30_000 { stop.store(true, Relaxed); } }); let _ = s.send(Msg::Files(f, v)); w(); });
+    }
+    /// Looks for words inside the notes as well as in their titles.
+    pub fn side_asked(&mut self) {
+        self.rolls[0].top = 0;
+        self.side_hits = None;
+        let q = self.fields[Focus::Side as usize].s.clone();
+        if self.set.panel != 0 || q.trim().len() < 2 { return; }
+        let Ok(f) = Finder::new(q.trim(), Opt::default()) else { return };
+        let (s, w) = (self.send.clone(), wake(self.window));
+        std::thread::spawn(move || { let (get, _) = find::start(f, os::notes().into(), "*.md;*.txt".into(), vec![], || {}); let v = get.into_iter().filter_map(|n| match n { News::File(f) => Some(f.path), _ => None }).collect(); let _ = s.send(Msg::Side(q, v)); w(); });
+    }
+    /// News from threads. True if something on screen is different.
+    pub fn receive(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(m) = self.get.try_recv() {
+            any = true;
+            match m {
+                Msg::Notes(v) => { self.notes = v; if matches!(&self.over, Over::Pal { kind: Pal::Go, sel: 0, .. }) { self.fill(); } }
+                Msg::Files(f, v) => if self.set.folder.as_ref() == Some(&f) { self.files = v; },
+                Msg::Hits(of, v) => if of == self.search.of { self.search.hits = v; self.search.busy = false; if let Some(on) = self.search.jump.take() { self.jump(on); } else if std::mem::take(&mut self.search.along) { self.go_along(); } },
+                Msg::Side(q, v) => if q == self.fields[Focus::Side as usize].s { self.side_hits = Some((q, v)); },
+                Msg::Update(n) => match n {
+                    update::News::Newest => { self.up = Up::Newest; self.set.looked = now(); self.set.save(); }
+                    update::News::Out(r) => { self.set.looked = now(); self.set.save(); self.release = Some(r); self.up = Up::Out; self.offer = true; if self.set.by_itself { self.fetch(); } }
+                    update::News::Part(p) => self.up = Up::Getting(p),
+                    update::News::Ready(p) => { self.up = Up::Ready(p); if std::mem::take(&mut self.eager) { self.run("update-now"); } }
+                    // Offline, Zakki stays quiet. Only a check by hand reports it.
+                    update::News::Failed(e) => { self.eager = false; self.up = if self.by_hand { Up::Failed(e) } else if self.release.is_some() { Up::Out } else { Up::Idle }; }
+                },
+            }
+        }
+        if let Some((get, _)) = &self.every.get {
+            let mut end = false;
+            for n in get.try_iter() { any = true; match n {
+                News::File(f) => { let at = self.every.hits.partition_point(|x| x.path < f.path); self.every.hits.insert(at, f); self.every.shut = self.every.shut.iter().map(|s| if *s >= at { s + 1 } else { *s }).collect(); }
+                News::End(n, many) => { (self.every.read, self.every.many, end) = (n, many, true); }
+            } }
+            if end { self.every.get = None; }
+        }
+        any
+    }
+    /// After anything that may have changed the text on top.
+    pub fn touched(&mut self, rev: u64, id: u64) {
+        let i = self.cur;
+        if self.tabs[i].d.id != id || self.tabs[i].d.rev == rev { return; }
+        self.reveal(false);
+        self.after.push(After::Keep);
+        self.rename(i);
+        self.hush("paste", id);
+    }
+    /// Colours a new note as code if it clearly is code.
+    pub fn detect(&mut self) {
+        let i = self.cur;
+        let d = &mut self.tabs[i].d;
+        if !self.set.detect || !d.auto || d.lang != lang::NOTE || d.buf.len() < 12 || d.buf.len() > 4 << 20 { return; }
+        let Some(l) = lang::detect(&d.buf.slice(0..d.buf.floor(20_000.min(d.buf.len())))).filter(|l| !matches!(LANGS[*l].kind, Kind::Note | Kind::Text)) else { return };
+        d.set_lang(l);
+        (d.auto, d.detected) = (false, true);
+        // The note it was for a moment leaves no file behind.
+        if d.own_name { if let Some(p) = d.path.take() { if store::disk(&p) == d.disk { let _ = std::fs::remove_file(&p); } self.notes.retain(|n| n.path != p); } (d.own_name, d.disk) = (false, None); d.set_dirty(); }
+        d.guess_indent();
+        let id = d.id;
+        self.tell("detect", id, false, format!("This looks like {}, so it is coloured that way.", LANGS[l].name), &[("Keep as a note", "keep-note")]);
+        self.rename(i);
+    }
+    pub fn paste(&mut self, raw: &str, exact: bool) {
+        let (rev, id) = { let d = self.doc(); (d.rev, d.id) };
+        let d = &mut self.tabs[self.cur].d;
+        if d.locked { self.say("This file cannot be changed here"); return; }
+        let p = enc::paste(raw, d.eol, self.set.tidy && !exact);
+        d.paste(if exact { raw } else { &p.text });
+        self.touched(rev, id);
+        self.detect();
+        if !exact && (p.broken > 0 && self.set.tidy || p.hidden > 0) {
+            let s = |n: usize, w: &str| format!("{n} {w} character{}", if n == 1 { "" } else { "s" });
+            let b: &[_] = if p.hidden > 0 { &[("Remove invisible", "hidden")] } else { &[] };
+            let text = match (if self.set.tidy { p.broken } else { 0 }, p.hidden) { (b, 0) => format!("{} removed from what you pasted.", s(b, "broken")), (0, h) => format!("What you pasted has {}, shown as small marks.", s(h, "invisible")), (b, h) => format!("{} removed. {} left, shown as small marks.", s(b, "broken"), s(h, "invisible")) };
+            self.tell("paste", id, false, text, b);
+        }
+    }
+    pub fn copied(&mut self, s: String) { if s.is_empty() { return; } if !os::clip_set(self.window as HWND, &s) { self.say("Another program is holding the clipboard. Try again."); } self.clips.retain(|c| *c != s); if s.len() < 1 << 20 { self.clips.insert(0, s); self.clips.truncate(20); } }
+
+    // ---- finding ----
+
+    pub fn query(&self) -> &str { &self.fields[Focus::Find as usize].s }
+    /// Finds the matches again if the text or the question is another.
+    pub fn seek(&mut self) {
+        let d = &self.tabs[self.cur].d;
+        let of = (d.id, d.rev, self.search.turn);
+        if self.search.of == of { return; }
+        (self.search.of, self.search.busy) = (of, false);
+        self.search.hits.clear();
+        let Some(f) = self.search.finder.clone() else { return };
+        if d.buf.len() < 1 << 20 { self.search.hits = f.all(&d.buf, || true); return; }
+        self.search.busy = true;
+        let (b, s, w) = (d.buf.clone(), self.send.clone(), wake(self.window));
+        let now = self.search.now.clone();
+        now.store(of.1 ^ of.2 << 40 ^ of.0, Relaxed);
+        // While letters are still coming in, each one ends the search before it.
+        std::thread::spawn(move || { let on = || now.load(Relaxed) == of.1 ^ of.2 << 40 ^ of.0; std::thread::sleep(Duration::from_millis(80)); if !on() { return; } let v = f.all(&b, on); if on() { let _ = s.send(Msg::Hits(of, v)); w(); } });
+    }
+    /// The question changed.
+    pub fn asked(&mut self) {
+        let q = self.query().to_string();
+        self.search.turn += 1;
+        (self.search.finder, self.search.bad) = if q.is_empty() { (None, false) } else { match Finder::new(&q, self.search.opt) { Ok(f) => (Some(f), false), Err(_) => (None, true) } };
+    }
+    /// The selected words become the question.
+    pub fn take_words(&mut self) {
+        let d = self.doc();
+        let m = d.main().range();
+        let s = if m.len() < 500 { d.buf.slice(m) } else { String::new() };
+        if !s.is_empty() && !s.contains('\n') { let s = if self.search.opt.regex { fancy_regex::escape(&s).into_owned() } else { s }; self.fields[0].set(&s); }
+        let f = &mut self.fields[0];
+        (f.a, f.h) = (0, f.s.len());
+    }
+    pub fn open_find(&mut self, replace: bool) { self.take_words(); self.every.on = false; self.search.on = true; self.search.replace |= replace; self.focus = Focus::Find; self.asked(); }
+    /// To the next or the previous match, from the caret. Around the end it goes on at the start.
+    pub fn jump(&mut self, on: bool) {
+        if self.query().is_empty() { self.open_find(false); return; }
+        if self.search.finder.is_none() { self.asked(); }
+        self.seek();
+        if self.search.busy { self.search.jump = Some(on); return; }
+        let m = self.doc().main().range();
+        let v = &self.search.hits;
+        let i = if on { v.partition_point(|r| r.start < m.end || *r == m) } else { v.partition_point(|r| r.start < m.start).wrapping_sub(1) };
+        let Some(r) = v.get(i).or(if on { v.first() } else { v.last() }).cloned() else { self.say(format!("No match for “{}”", self.query())); return };
+        if i >= v.len() { self.say(if on { "Went on from the start" } else { "Went on from the end" }); }
+        self.d().sels = vec![Sel::new(r.start, r.end)];
+        self.reveal(true);
+    }
+    /// To the first match from where the caret is, while the question is still being typed.
+    pub fn go_along(&mut self) {
+        if self.search.busy { self.search.along = true; return; }
+        let s = self.doc().main().range().start;
+        if let Some(r) = self.search.hits.get(self.search.hits.partition_point(|r| r.start < s)).or(self.search.hits.first()).cloned() { self.d().sels = vec![Sel::new(r.start, r.end)]; self.reveal(true); }
+    }
+    /// Scrolls to the caret. Far away, it ends up in the middle.
+    pub fn reveal(&mut self, far: bool) {
+        let o = self.opts();
+        let i = self.cur;
+        let l = { let d = &self.tabs[i].d; d.buf.line_of(d.main().h) };
+        let away = far && !self.view.seen.iter().any(|s| s.at.0 == l && s.y > self.view.area.y as f32 && s.y < (self.view.area.bottom() - self.cv.px(60.0)) as f32);
+        self.view.show(&mut self.cv, &mut self.tabs[i].d, &o, away);
+    }
+    pub fn swap(&mut self, all: bool) {
+        self.seek();
+        let Some(f) = self.search.finder.clone() else { return };
+        let with = crate::enc::with_eol(&self.fields[1].s, self.doc().eol);
+        let (rev, id) = (self.doc().rev, self.doc().id);
+        if self.doc().locked { return; }
+        if all {
+            if self.doc().huge() { self.say("This file is too big to replace everything at once"); return; }
+            let e = f.replace_all(&self.doc().buf.all(), &with);
+            let n = e.len();
+            self.d().apply(e, Then::Stay, Why::Other);
+            self.say(if n == 0 { "Nothing to replace".into() } else { format!("{n} replaced") });
+        } else {
+            let m = self.doc().main().range();
+            if !self.search.hits.contains(&m) { self.jump(true); return; }
+            let d = self.d();
+            let (a, b) = (d.buf.floor(m.start.saturating_sub(5000)), d.buf.floor(m.end + 5000));
+            let new = f.new_text(&d.buf.slice(a..b), &(m.start - a..m.end - a), &with);
+            d.apply(vec![(m, new)], Then::End, Why::Other);
+            self.jump(true);
+        }
+        self.touched(rev, id);
+    }
+    /// Looks in open tabs, in all notes or in a folder.
+    pub fn search_all(&mut self) {
+        if let Some((_, s)) = self.every.get.take() { s.store(true, Relaxed); }
+        self.asked();
+        self.every.hits.clear();
+        self.every.shut.clear();
+        (self.every.sel, self.every.read, self.every.many) = (0, 0, false);
+        self.every.asked = self.query().into();
+        self.rolls[1].top = 0;
+        let Some(f) = self.search.finder.clone() else { return };
+        if self.every.scope == 0 {
+            for i in 0..self.tabs.len() {
+                self.rouse(i);
+                let d = &self.tabs[i].d;
+                if d.huge() { continue; }
+                let (hits, total) = find::in_text(&f, &d.buf.all());
+                if total > 0 { let path = d.path.clone().unwrap_or_else(|| PathBuf::from(format!("\\\\tab\\{}", d.id))); self.every.hits.push(Found { path, hits, total }); }
+            }
+            self.every.read = self.tabs.len();
+            return;
+        }
+        let root = if self.every.scope == 1 { os::notes().to_path_buf() } else { match self.set.folder.clone() { Some(f) => f, None => { self.run("open-folder"); return; } } };
+        let open = self.tabs.iter().filter(|t| t.asleep.is_none() && !t.d.buf.is_paged() && !t.d.locked).filter_map(|t| Some((t.d.path.clone()?, t.d.buf.all()))).collect();
+        self.every.get = Some(find::start(f, root, self.fields[Focus::Mask as usize].s.clone(), open, wake(self.window)));
+    }
+    /// A tab without a file has a made-up path in the results.
+    pub fn tab_of(&self, p: &Path) -> Option<usize> { match p.to_str().and_then(|s| s.strip_prefix("\\\\tab\\")).and_then(|s| s.parse().ok()) { Some(id) => self.find(id), None => self.has(p) } }
+    pub fn go_found(&mut self, f: usize, k: usize) {
+        let Some(h) = self.every.hits.get(f).and_then(|x| x.hits.get(k)) else { return };
+        let (p, l, c, n) = (self.every.hits[f].path.clone(), h.line, h.col, h.len);
+        match self.tab_of(&p) { Some(i) => self.show(i), None => if !self.open(&p) { return; } }
+        let d = self.d();
+        let a = d.buf.floor(d.buf.line_start(l.min(d.buf.lines() - 1)) + c);
+        d.sels = vec![Sel::new(a, d.buf.floor(a + n))];
+        self.reveal(true);
+        self.search.on = true;
+    }
+    /// Replaces in every file of the list. What they held before is kept for one undo.
+    pub fn swap_all(&mut self) {
+        let Some(f) = self.search.finder.clone().filter(|_| self.every.asked == self.query() && self.every.get.is_none()) else { return };
+        let with = self.fields[1].s.clone();
+        let (mut files, mut n, mut failed, mut undo) = (0, 0, 0, vec![]);
+        for x in std::mem::take(&mut self.every.hits) {
+            if let Some(i) = self.tab_of(&x.path) {
+                self.rouse(i);
+                let d = &mut self.tabs[i].d;
+                if d.locked { failed += 1; continue; }
+                // A tab with nothing unsaved stays saved. One with changes only gets one more.
+                let before = if d.dirty() || d.path.is_none() { None } else { std::fs::read(&x.path).ok() };
+                let e = f.replace_all(&d.buf.all(), &enc::with_eol(&with, d.eol));
+                n += e.len();
+                files += 1;
+                d.apply(e, Then::Stay, Why::Other);
+                if let Some(b) = before { if self.write(i, &x.path) { undo.push((x.path, b)); } }
+                continue;
+            }
+            let done = (|| { let old = std::fs::read(&x.path).ok()?; let mut d = store::open(&x.path, None).ok()?; if d.locked { return None; } let e = f.replace_all(&d.buf.all(), &enc::with_eol(&with, d.eol)); let k = e.len(); d.apply(e, Then::Stay, Why::Other); store::save(&mut d, &x.path).ok()?; undo.push((x.path.clone(), old)); Some(k) })();
+            match done { Some(k) => { n += k; files += 1; } None => failed += 1 }
+        }
+        let some = !undo.is_empty();
+        self.every.undo = undo;
+        self.every.on = false;
+        self.focus = Focus::Page;
+        self.after.push(After::Keep);
+        self.tell("files", 0, failed > 0, format!("{n} replaced in {files} file{}.{}", if files == 1 { "" } else { "s" }, if failed > 0 { format!(" {failed} could not be changed.") } else { String::new() }), if some { &[("Undo in every file", "undo-files")] } else { &[] });
+        self.read_notes();
+    }
+
+    // ---- the palette and menus ----
+
+    pub fn pal(&mut self, kind: Pal, q: &str) { self.fields[Focus::Pal as usize].set(q); self.fields[Focus::Pal as usize].a = q.len(); self.over = Over::Pal { kind, rows: vec![], sel: 0 }; self.focus = Focus::Pal; self.fill(); }
+    /// Works out the palette's rows for what is typed.
+    pub fn fill(&mut self) {
+        let Over::Pal { kind, .. } = &self.over else { return };
+        let kind = *kind;
+        let q = self.fields[Focus::Pal as usize].s.clone();
+        if kind == Pal::Go && q.starts_with('@') { self.outlined(); }
+        let mut v: Vec<(i32, Choice)> = vec![];
+        let mut put = |q: &str, icon, title: String, note: String, key: &str, act| { if let Some(s) = fit(q, &title).or_else(|| fit(q, &note).filter(|s| *s > 10).map(|s| s / 4)) { v.push((s, Choice { icon, title, note, key: key.into(), act })); } };
+        let d = &self.tabs[self.cur].d;
+        let is = |on: bool| if on { "Now".to_string() } else { String::new() };
+        match kind {
+            Pal::Go if q.starts_with('>') => for c in CMDS { if c.id != "commands" { put(&q[1..], "", c.title.into(), String::new(), cmds::key_of(c, &self.set.keys, self.set.npp), Act::Do(c.id)); } },
+            Pal::Go if q.starts_with(':') => { let n = q[1..].trim().parse::<usize>().unwrap_or(0); let last = d.buf.lines(); let l = n.clamp(1, last); put("", path::RIGHT, if n == 0 { format!("Type a line number, 1 to {last}") } else { format!("Go to line {l}") }, String::new(), "", if n == 0 { Act::No } else { Act::Line(l - 1) }); }
+            Pal::Go if q.starts_with('@') => for (l, deep, name) in &self.outline.1 { put(&q[1..], path::OUTLINE, format!("{}{name}", "  ".repeat(*deep)), format!("Line {}", l + 1), "", Act::Line(*l)); },
+            Pal::Go => {
+                let mut seen = HashSet::new();
+                for t in self.used.iter().rev().filter_map(|u| self.tabs.iter().find(|t| t.d.id == *u)) {
+                    if let Some(p) = &t.d.path { seen.insert(p.to_string_lossy().to_lowercase()); }
+                    if t.d.id == d.id && q.is_empty() { continue; }
+                    put(&q, icon(t.d.lang), t.d.name.clone(), "Open".into(), "", Act::Tab(t.d.id));
+                }
+                for n in &self.notes { if seen.insert(n.path.to_string_lossy().to_lowercase()) { put(&q, path::NOTE, n.title.clone(), n.line.clone(), "", Act::Open(n.path.clone())); } }
+                for p in self.set.recent.iter().chain(&self.files).take(if q.is_empty() { 60 } else { usize::MAX }) { if seen.insert(p.to_string_lossy().to_lowercase()) { let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned(); put(&q, icon(lang::by_file(&n, "").unwrap_or(lang::TEXT)), n, p.parent().map_or(String::new(), |d| d.display().to_string()), "", Act::Open(p.clone())); } }
+            }
+            Pal::Lang => { let mut l: Vec<usize> = (0..LANGS.len()).collect(); l[2..].sort_by_key(|i| LANGS[*i].name.to_lowercase()); for i in l { put(&q, icon(i), LANGS[i].name.into(), is(i == d.lang), "", Act::Lang(i)); } }
+            Pal::Enc | Pal::EncOpen => for (i, e) in enc::ENCODINGS.iter().enumerate() { put(&q, "", e.0.into(), is(e.1 == d.enc), "", Act::Enc(i, kind == Pal::EncOpen)); },
+            Pal::Eol => for (i, (n, e)) in [("Windows (CRLF)", Eol::Crlf), ("Linux and macOS (LF)", Eol::Lf), ("Old Mac (CR)", Eol::Cr)].into_iter().enumerate() { put(&q, "", n.into(), is(e == d.eol), "", Act::Eol(i as u8)); },
+            Pal::Indent => for (i, n) in ["2 spaces", "3 spaces", "4 spaces", "8 spaces", "Tabs, 2 wide", "Tabs, 4 wide", "Tabs, 8 wide"].into_iter().enumerate() { put(&q, "", n.into(), is(INDENTS[i] == (d.spaces, d.tab)), "", Act::Indent(i as u8)); },
+            Pal::Theme => for (i, t) in THEMES.iter().enumerate() { put(&q, path::PALETTE, t.name.into(), crate::gfx::CHARS[i].line.into(), "", Act::Theme(i)); },
+            Pal::Clips => for (i, c) in self.clips.iter().enumerate() { put(&q, path::PASTE, c.split_whitespace().take(30).collect::<Vec<_>>().join(" ").chars().take(80).collect(), format!("{} letters", c.chars().count()), "", Act::Clip(i)); },
+            Pal::Links => { let me = format!("[[{}", d.name.to_lowercase()); for n in &self.notes { if n.title != d.name && std::fs::read_to_string(&n.path).is_ok_and(|t| t.to_lowercase().contains(&me)) { put(&q, path::NOTE, n.title.clone(), n.line.clone(), "", Act::Open(n.path.clone())); } } }
+        }
+        if !q.trim_matches(['>', '@']).is_empty() { v.sort_by_key(|r| -r.0); }
+        v.truncate(300);
+        let now = if q.is_empty() && kind != Pal::Go { v.iter().position(|r| r.1.note == "Now" || r.1.act == Act::Theme(self.set.theme)).unwrap_or(0) } else { 0 };
+        self.over = Over::Pal { kind, rows: v.into_iter().map(|r| r.1).collect(), sel: now };
+        self.rolls[3].top = (now as i32 - 3).max(0) * self.cv.px(34.0);
+    }
+    /// The headings or functions of the text on top.
+    pub fn outlined(&mut self) {
+        let d = &self.tabs[self.cur].d;
+        if self.outline.0 == (d.id, d.rev) { return; }
+        let mut v = vec![];
+        if !d.huge() && LANGS[d.lang].kind != Kind::Text {
+            let mut st = 0;
+            for l in 0..d.buf.lines().min(60_000) {
+                let a = d.buf.line_start(l);
+                if d.buf.line_end(l).saturating_sub(a) > 2000 { continue; }
+                let s = d.buf.line(l);
+                let inside = st != 0;
+                if d.is_note() { st = md::next(&s, st); if inside { continue; } }
+                if let Some((deep, n)) = lang::outline(d.lang, &s) { v.push((l, deep, n)); if v.len() > 5000 { break; } }
+            }
+        }
+        self.outline = ((d.id, d.rev), v);
+    }
+    fn item(&self, id: &str) -> Item {
+        let c = cmds::by(id).unwrap();
+        let d = self.doc();
+        let on = match id { "wrap" => self.set.wrap, "numbers" => self.set.numbers, "map" => self.set.map, "marks" => self.set.marks, "side" => self.set.side, "top" => self.set.top, "focus" => self.calm, "full" => self.full, "record" => self.recording, "follow" => self.follow == Some(d.id), "overtype" => d.over, "pin" => d.pinned, _ => false };
+        let dead = match id { "undo" => !d.can_undo().0, "redo" => !d.can_undo().1, "reveal" | "copy-path" | "reload" | "delete-file" | "follow" => d.path.is_none(), "reopen" => self.closed.is_empty(), "play" | "play-end" => self.steps.is_empty() || self.recording, "paste-old" => self.clips.is_empty(), _ => false };
+        Item { title: c.title.into(), key: cmds::key_of(c, &self.set.keys, self.set.npp).into(), act: Act::Do(c.id), on, dead, line: false }
+    }
+    pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
+        let ids: &[&str] = match name {
+            "File" => &["new", "open", "open-folder", "-", "save", "save-as", "save-all", "reload", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
+            "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "-", "record", "play", "play-end"],
+            "Lines" => &["duplicate", "join", "split", "line-up", "line-down", "delete-line", "comment", "-", "sort", "sort-down", "sort-number", "reverse", "dedupe", "no-empty", "trim", "number"],
+            "Text tools" => &["format", "upper", "lower", "title", "sentence", "-", "tabs-to-spaces", "spaces-to-tabs", "hidden", "-", "base64", "unbase64", "url", "unurl", "md5", "sha256"],
+            "Find" => &["find", "replace", "everywhere", "line", "symbol", "-", "match-all", "match-mark", "match-copy", "match-cut", "match-keep", "-", "bookmark", "bookmark-next", "bookmark-clear"],
+            "View" => &["side", "wrap", "numbers", "map", "marks", "-", "bigger", "smaller", "normal", "-", "fold-all", "unfold-all", "-", "focus", "full", "top", "follow", "theme"],
+            "tab" => &["close", "close-others", "close-right", "close-saved", "-", "pin", "copy-path", "reveal"],
+            "page" => &["cut", "copy", "paste", "all", "-", "comment", "format", "bookmark", "lang"],
+            "note" => &["cut", "copy", "paste", "all", "-", "bold", "italic", "highlight", "task", "-", "links", "print"],
+            _ => &[],
+        };
+        let mut rows = vec![];
+        if name == "main" {
+            for n in ["File", "Edit", "Find", "Lines", "Text tools", "View"] { rows.push(Item { title: n.into(), key: "›".into(), act: Act::Menu(n), on: false, dead: false, line: false }); }
+            for (i, id) in ["today", "go", "commands", "settings"].into_iter().enumerate() { let mut r = self.item(id); r.line = i == 0; rows.push(r); }
+        } else {
+            let mut line = false;
+            for id in ids { if *id == "-" { line = true; } else { let mut r = self.item(id); r.line = std::mem::take(&mut line); rows.push(r); } }
+        }
+        self.over = Over::Menu { x, y, rows, sel: None, name };
+    }
+}
+pub const INDENTS: [(bool, usize); 7] = [(true, 2), (true, 3), (true, 4), (true, 8), (false, 2), (false, 4), (false, 8)];
+pub fn icon(l: usize) -> &'static str { match LANGS[l].kind { Kind::Note => path::NOTE, Kind::Text => path::TEXT, _ => path::CODE } }
+pub fn why(e: &std::io::Error) -> &'static str { match e.raw_os_error() { Some(5) | Some(19) => "Windows does not allow it here", Some(32) | Some(33) => "another program is using the file", Some(39) | Some(112) => "the disk is full", Some(2) | Some(3) => "the file or its folder is not there", Some(21) | Some(53) | Some(67) => "the drive cannot be reached", _ if e.kind() == std::io::ErrorKind::PermissionDenied => "the file is read-only", _ => "Windows had a problem with the disk or the file" } }
+/// The time now, as Windows writes it. An empty pattern gives the person's own short date.
+pub fn date(p: &str) -> String {
+    use windows_sys::Win32::Globalization::*;
+    let (mut b, f, no) = ([0u16; 80], os::wide(p), std::ptr::null());
+    unsafe { if p.contains('H') { GetTimeFormatEx(no, 0, std::ptr::null(), f.as_ptr(), b.as_mut_ptr(), 80); } else { GetDateFormatEx(no, if p.is_empty() { DATE_SHORTDATE } else { 0 }, std::ptr::null(), if p.is_empty() { no } else { f.as_ptr() }, b.as_mut_ptr(), 80, no); } }
+    os::text(&b)
+}
+pub fn ago(t: SystemTime) -> String { let s = t.elapsed().unwrap_or(Duration::ZERO).as_secs(); match s { 0..60 => "Now".into(), 60..3600 => format!("{} min", s / 60), 3600..86_400 => format!("{} h", s / 3600), 86_400..172_800 => "Yesterday".into(), 172_800..2_592_000 => format!("{} days", s / 86_400), 2_592_000..31_536_000 => format!("{} mo", s / 2_592_000), _ => format!("{} y", s / 31_536_000) } }

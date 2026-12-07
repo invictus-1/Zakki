@@ -1,0 +1,274 @@
+//! What Zakki remembers: settings, every tab with its unsaved text, and the folder of notes.
+use crate::{doc::{Doc, Sel}, enc::{self, Enc, Eol}, find, lang::{self, LANGS}, md, os, view::Paper, THEMES};
+use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, PathBuf}, time::SystemTime};
+
+#[derive(Clone)]
+pub struct Set {
+    pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
+    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool,
+    pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
+    pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>,
+    pub rect: Option<[i32; 4]>, pub max: bool, pub top: bool, pub sign: (String, String),
+}
+impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Set {
+    fn file() -> PathBuf { os::home().join("settings.txt") }
+    /// At the very first start the theme follows Windows: light, dark or high contrast.
+    pub fn load() -> Set { match fs::read_to_string(Set::file()) { Ok(t) => Set::read(&t), Err(_) => { let mut s = Set::default(); let id = os::looks(); s.theme = THEMES.iter().position(|t| t.id == id).unwrap_or(0); s } } }
+    pub fn read(text: &str) -> Set {
+        let mut s = Set::default();
+        for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+            let on = v == "1";
+            match k {
+                "theme" => s.theme = THEMES.iter().position(|t| t.id == v).unwrap_or(0),
+                "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
+                "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
+                "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(2),
+                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on,
+                "look" => s.look = on, "by_itself" => s.by_itself = on, "looked" => s.looked = v.parse().unwrap_or(0), "spaces" => s.spaces = on, "tab" => s.tab = v.parse().unwrap_or(4).clamp(1, 16),
+                "npp" => s.npp = on, "max" => s.max = on, "top" => s.top = on,
+                "recent" => s.recent.push(v.into()), "pin" => s.pins.push(v.into()), "folder" => s.folder = Some(v.into()),
+                "sign_path" => s.sign.0 = v.into(), "sign_tag" => s.sign.1 = v.into(),
+                "rect" => { let n: Vec<i32> = v.split(',').filter_map(|n| n.parse().ok()).collect(); s.rect = n.try_into().ok(); }
+                _ => if let Some(id) = k.strip_prefix("key.") { s.keys.push((id.into(), v.into())); }
+            }
+        }
+        s
+    }
+    pub fn text(&self) -> String {
+        let b = |v: bool| v as u8;
+        let mut o = format!("theme={}\npaper={}\nsize={}\nnote_size={}\nwrap={}\nnumbers={}\nmap={}\nmarks={}\nside={}\npanel={}\ninsert={}\ntidy={}\ndetect={}\nquick={}\nback={}\nwords={}\nlook={}\nby_itself={}\nlooked={}\nspaces={}\ntab={}\nnpp={}\nmax={}\ntop={}\n",
+            THEMES[self.theme].id, match self.paper { Paper::Plain => "plain", Paper::Ruled => "ruled", Paper::Grid => "grid" }, self.size, self.note_size, b(self.wrap), b(self.numbers), b(self.map), b(self.marks), b(self.side), self.panel, b(self.insert), b(self.tidy), b(self.detect), b(self.quick), b(self.back), b(self.words), b(self.look), b(self.by_itself), self.looked, b(self.spaces), self.tab, b(self.npp), b(self.max), b(self.top));
+        if let Some(r) = self.rect { o += &format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]); }
+        if let Some(f) = &self.folder { o += &format!("folder={}\n", f.display()); }
+        for (k, v) in &self.keys { o += &format!("key.{k}={v}\n"); }
+        for p in &self.recent { o += &format!("recent={}\n", p.display()); }
+        for p in &self.pins { o += &format!("pin={}\n", p.display()); }
+        o
+    }
+    pub fn save(&self) { let t = self.text(); let _ = os::write(&Set::file(), false, |w| w.write_all(t.as_bytes())); }
+}
+
+// ---- files ----
+
+pub fn disk(p: &Path) -> Option<(SystemTime, u64)> { let m = fs::metadata(p).ok()?; Some((m.modified().ok()?, m.len())) }
+pub fn in_notes(p: &Path) -> bool { p.starts_with(os::notes()) }
+fn first(d: &Doc) -> String { d.buf.slice(0..d.buf.floor(400.min(d.buf.line_end(0)))) }
+
+/// Opens a file as a document. Its name decides the language first, its first line second, its contents last.
+pub fn open(p: &Path, force: Option<Enc>) -> io::Result<Doc> {
+    let disk = disk(p);
+    let o = enc::open(p, force)?;
+    let mut d = Doc::new("");
+    (d.buf, d.enc, d.eol, d.disk) = (o.buf, o.enc, o.eol, disk);
+    d.name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    d.path = Some(p.into());
+    d.locked = o.hex;
+    d.auto = false;
+    if o.hex { d.lang = lang::TEXT; return Ok(d); }
+    match lang::by_file(&d.name, &first(&d)) {
+        Some(l) => d.lang = l,
+        None => { let n = d.buf.floor(20_000.min(d.buf.len())); match lang::detect(&d.buf.slice(0..n)) { Some(l) => { d.lang = l; d.detected = true; } None => d.lang = lang::TEXT } }
+    }
+    d.guess_indent();
+    Ok(d)
+}
+pub enum Wrong { /** This character does not fit the file's encoding. */ Char(char), Io(io::Error) }
+/// Writes a document to its file, in its own encoding.
+pub fn save(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
+    // Find out first whether everything fits.
+    let mut bad = None;
+    if d.enc.e != encoding_rs::UTF_8 { d.buf.each(0..d.buf.len(), |s| if bad.is_none() { bad = d.enc.encode(s).err(); }); }
+    if let Some(c) = bad { return Err(Wrong::Char(c)); }
+    if let Some(dir) = p.parent() { let _ = fs::create_dir_all(dir); }
+    let (enc, buf) = (d.enc, d.buf.clone());
+    os::write(p, true, |w| {
+        let mut e = Ok(());
+        let mark = enc.encode("").unwrap_or_default();
+        w.write_all(&mark)?;
+        let old_mac = d.eol == Eol::Cr;
+        buf.each(0..buf.len(), |s| if e.is_ok() { e = if enc.e == encoding_rs::UTF_8 && !old_mac { w.write_all(s.as_bytes()) } else { let t = if old_mac { std::borrow::Cow::Owned(s.replace('\n', "\r")) } else { s.into() }; w.write_all(&Enc { bom: false, ..enc }.encode(&t).unwrap_or_default()) }; });
+        e?;
+        // A big file is read as it is written. If a page could not be read, the old file must stay.
+        if buf.broken() { return Err(io::ErrorKind::UnexpectedEof.into()); }
+        Ok(())
+    }).map_err(Wrong::Io)?;
+    d.disk = disk(p);
+    d.gone = false;
+    d.set_saved();
+    Ok(())
+}
+/// A name that Windows allows, made from a note's first line.
+pub fn file_name(title: &str) -> String {
+    let t: String = title.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() || enc::hidden(c) { ' ' } else { c }).collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t: String = t.chars().take(60).collect();
+    let t = t.trim_matches(['.', ' ']).to_string();
+    let stem = t.split('.').next().unwrap_or("").trim().to_uppercase();
+    let dev = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit());
+    if t.is_empty() { "Note".into() } else if dev { format!("{t} note") } else { t }
+}
+/// Where a note with this title goes. `now` is its file, which may keep its name.
+pub fn note_path(title: &str, now: Option<&Path>) -> PathBuf {
+    let n = file_name(title);
+    (1..).map(|i| os::notes().join(if i == 1 { format!("{n}.md") } else { format!("{n} {i}.md") })).find(|p| now.is_some_and(|q| find::same(p, q)) || !p.exists()).unwrap()
+}
+
+// ---- the session ----
+
+fn tabs() -> PathBuf { let d = os::home().join("tabs"); let _ = fs::create_dir_all(&d); d }
+fn kept(id: u64) -> PathBuf { tabs().join(format!("{id}.txt")) }
+fn steps(id: u64) -> PathBuf { tabs().join(format!("{id}.undo")) }
+/// A document as one line. Its text is in a file of its own, if it is not simply the file on the disk.
+pub fn pack(d: &Doc, own: bool) -> String {
+    let b = |v: bool| if v { "1" } else { "0" }.to_string();
+    let m = d.main();
+    let t = d.disk.and_then(|t| t.0.duration_since(SystemTime::UNIX_EPOCH).ok().map(|s| format!("{}.{}.{}", s.as_secs(), s.subsec_nanos(), t.1))).unwrap_or_default();
+    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t].join("\t")
+}
+/// The document again, still without its text.
+pub fn unpack(l: &str) -> Option<(Doc, bool)> {
+    let f: Vec<&str> = l.split('\t').collect();
+    if f.len() < 20 { return None; }
+    let on = |i: usize| f[i] == "1";
+    let n = |i: usize| f[i].parse::<usize>().unwrap_or(0);
+    let mut d = Doc::new("");
+    d.id = f[0].parse().ok()?;
+    d.path = (!f[1].is_empty()).then(|| f[1].into());
+    d.name = f[2].into();
+    d.lang = lang::by_id(f[3]);
+    (d.detected, d.auto, d.pinned, d.own_name) = (on(4), on(5), on(6), on(7));
+    d.enc = Enc::by_name(f[8]);
+    d.eol = match f[9] { "LF" => Eol::Lf, "CR" => Eol::Cr, _ => Eol::Crlf };
+    d.sels = vec![Sel::new(n(10), n(11))];
+    d.top = n(12);
+    d.off = f[13].parse().unwrap_or(0.0);
+    if on(14) { d.set_dirty(); }
+    d.tab = n(16).clamp(1, 16);
+    d.spaces = on(17);
+    d.marks = f[18].split(',').filter_map(|m| m.parse().ok()).collect::<BTreeSet<_>>();
+    let t: Vec<u64> = f[19].split('.').filter_map(|n| n.parse().ok()).collect();
+    if t.len() == 3 { d.disk = Some((SystemTime::UNIX_EPOCH + std::time::Duration::new(t[0], t[1] as u32 % 1_000_000_000), t[2])); }
+    Some((d, on(15)))
+}
+/// Gives a document from the session its text. False if there is none to be found any more.
+pub fn wake(d: &mut Doc, own: bool) -> bool {
+    let dirty = d.dirty();
+    let text = if own { fs::read_to_string(kept(d.id)).ok() } else { None };
+    match text {
+        Some(t) => { d.buf = crate::buf::Buf::new(&t); d.locked = false; }
+        None => {
+            let Some(p) = d.path.clone() else { return false };
+            let Ok(o) = enc::open(&p, Some(d.enc).filter(|_| !dirty)) else { d.gone = true; return false };
+            // The file itself is the text now.
+            (d.buf, d.locked, d.disk) = (o.buf, o.hex, disk(&p));
+            if o.hex { d.lang = lang::TEXT; } else { d.eol = o.eol; }
+            if dirty { d.enc = o.enc; }
+            d.set_saved();
+        }
+    }
+    let n = d.buf.len();
+    for s in &mut d.sels { s.a = d.buf.floor(s.a.min(n)); s.h = d.buf.floor(s.h.min(n)); }
+    let lines = d.buf.lines();
+    d.marks.retain(|m| *m < lines);
+    d.top = d.top.min(lines - 1);
+    if let Ok(b) = fs::read(steps(d.id)) { d.unpack(&b); }
+    d.rev += 1;
+    d.kept = d.rev;
+    true
+}
+/// Writes down the text of a document that is not simply its file. False if it is too big for that.
+pub fn keep(d: &Doc) -> bool {
+    let small = d.buf.len() as u64 <= enc::BIG;
+    if small { let b = d.buf.clone(); if os::write(&kept(d.id), false, |w| { let mut e = Ok(()); b.each(0..b.len(), |s| if e.is_ok() { e = w.write_all(s.as_bytes()); }); e }).is_err() { return false; } }
+    small
+}
+pub fn keep_steps(d: &Doc) { let b = d.pack(); if b.len() > 8 { let _ = fs::write(steps(d.id), b); } else { let _ = fs::remove_file(steps(d.id)); } }
+pub fn has_text(id: u64) -> bool { kept(id).is_file() }
+fn extras() -> Vec<(PathBuf, u32)> { fs::read_dir(os::home()).into_iter().flatten().flatten().filter_map(|f| { let n = f.file_name().to_string_lossy().into_owned(); Some((f.path(), n.strip_prefix("extra-")?.strip_suffix(".txt")?.parse().ok()?)) }).collect() }
+/// The last session, with what second windows left behind.
+pub fn session() -> String {
+    let mut t = fs::read_to_string(os::home().join("session.txt")).unwrap_or_default();
+    for (p, pid) in extras() { if !os::alive(pid) { t += &fs::read_to_string(&p).unwrap_or_default().lines().filter(|l| !l.starts_with("cur\t")).map(|l| format!("{l}\n")).collect::<String>(); let _ = fs::remove_file(p); } }
+    t
+}
+/// One line for each open tab and each closed one that can come back. Texts that belong to neither go.
+/// A second window must not write over the first one's.
+pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; let _ = os::write(&os::home().join(n), false, |w| w.write_all(text.as_bytes())); }
+pub fn sweep(ids: &[u64]) {
+    // Another window's texts are its own.
+    if !extras().is_empty() { return; }
+    for f in fs::read_dir(tabs()).into_iter().flatten().flatten() {
+        let n = f.file_name().to_string_lossy().into_owned();
+        // Never one that another window may just have made.
+        let old = f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 3600));
+        if old && n.split('.').next().and_then(|i| i.parse().ok()).is_some_and(|i: u64| !ids.contains(&i)) { let _ = fs::remove_file(f.path()); }
+    }
+}
+
+// ---- notes ----
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note { pub path: PathBuf, pub title: String, pub line: String, pub when: SystemTime }
+/// A note's title and the first words under it.
+pub fn about(text: &str, path: &Path) -> (String, String) {
+    let mut l = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("```"));
+    let stem = || path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let title = l.next().map(md::plain).filter(|t| !t.is_empty()).unwrap_or_else(stem);
+    (if in_notes(path) && path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("inbox")) { "Inbox".into() } else { title }, l.next().map(md::plain).unwrap_or_default())
+}
+/// Every note, newest first. Reads only the start of each.
+pub fn notes(old: &[Note]) -> Vec<Note> {
+    let known: HashMap<&Path, &Note> = old.iter().map(|n| (n.path.as_path(), n)).collect();
+    let mut v = vec![];
+    find::files(os::notes(), "*.md;*.txt", &false.into(), |p| {
+        let Some((when, _)) = disk(&p) else { return };
+        if let Some(n) = known.get(p.as_path()).filter(|n| n.when == when) { v.push((*n).clone()); return; }
+        let mut b = vec![0; 1200];
+        let n = enc::share(&p).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
+        let o = enc::read(&b[..n], None).buf.all();
+        let (title, line) = about(&o, &p);
+        v.push(Note { path: p, title, line, when });
+    });
+    v.sort_by(|a, b| b.when.cmp(&a.when));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_from_titles() {
+        assert_eq!(["Things: to try?", "con", "a/b\\c", "  ..", "日本語のノート", "COM1.x"].map(file_name), ["Things to try", "con note", "a b c", "Note", "日本語のノート", "COM1.x note"]);
+        assert!(file_name(&"x".repeat(500)).len() == 60);
+    }
+    #[test]
+    fn settings_come_back() {
+        let s = Set { theme: 3, wrap: true, size: 15.0, paper: Paper::Grid, keys: vec![("save".into(), "F9".into())], recent: vec!["C:\\a=b.txt".into()], rect: Some([1, -2, 3, 4]), ..Set::default() };
+        assert_eq!(Set::read(&s.text()).text(), s.text());
+        assert_eq!(Set::read("theme=gone\nsize=x\ntab=0\nrect=1,2").tab, 1);
+    }
+    #[test]
+    fn files_keep_their_encoding() {
+        let dir = std::env::temp_dir().join(format!("zakki store {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.txt");
+        for (bytes, put, want) in [(&b"\xff\xfea\0\r\0\n\0"[..], "é", &b"\xff\xfe\xe9\0a\0\r\0\n\0"[..]), (b"a\rb\r", "x", b"xa\rb\r"), (b"\xef\xbb\xbfa\n", "日", b"\xef\xbb\xbf\xe6\x97\xa5a\n"), (b"caf\xe9 au lait, caf\xe9 noir\r\n", "\u{e9}", b"\xe9caf\xe9 au lait, caf\xe9 noir\r\n")] {
+            fs::write(&p, bytes).unwrap();
+            let mut d = open(&p, None).ok().unwrap();
+            d.insert(put, crate::doc::Why::Other);
+            assert!(d.dirty() && save(&mut d, &p).is_ok() && !d.dirty());
+            assert_eq!(fs::read(&p).unwrap(), want);
+        }
+        let mut d = open(&p, None).ok().unwrap();
+        d.insert("日", crate::doc::Why::Other);
+        assert!(matches!(save(&mut d, &p), Err(Wrong::Char('日'))) && fs::read(&p).unwrap()[0] == 0xe9, "nothing is written that would lose a character");
+        d.marks.insert(1);
+        d.pinned = true;
+        let (b, own) = unpack(&pack(&d, true)).unwrap();
+        assert!(own && b.pinned && b.dirty() && b.disk == d.disk && b.enc == d.enc && b.main().h == d.main().h && b.marks == d.marks && b.path == d.path);
+        assert!(unpack("1\tx").is_none());
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(about("# Shopping\n\n- [ ] **milk** now\n", Path::new("x.md")), ("Shopping".into(), "milk now".into()));
+    }
+}

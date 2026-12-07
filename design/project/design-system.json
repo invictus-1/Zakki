@@ -1,0 +1,24 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": { "v": 1, "at": "2026-12-06T23:05:00Z" },
+  "title": "Zakki 雑記 Design System",
+  "namespace": "Zakki",
+  "libraries": [{ "name": "react", "version": "18" }, { "name": "react-dom", "version": "18" }],
+  "sections": {},
+  "groups": ["Logos"],
+  "assetGroups": {
+    "Logos": {
+      "name": "Logos", "tile": "l",
+      "order": ["zakki-app-icon.svg", "zakki-word-dark.svg", "zakki-word-light.svg"],
+      "files": {
+        "zakki-app-icon.svg": { "name": "zakki-app-icon.svg", "blob": "253578963b441786e4b4c930accd5042", "size": 1382, "type": "image/svg+xml" },
+        "zakki-word-dark.svg": { "name": "zakki-word-dark.svg", "blob": "b86c282e44e42875155ad4cc6a9aa998", "size": 3482, "type": "image/svg+xml" },
+        "zakki-word-light.svg": { "name": "zakki-word-light.svg", "blob": "c4c8699ab3c425a027aa850b0638030b", "size": 3482, "type": "image/svg+xml" }
+      }
+    }
+  },
+  "blobs": {},
+  "docs": { "sections": [] },
+  "lastChange": { "by": "Claude", "at": "2026-12-06T23:05:00Z", "via": "Claude Code", "note": "First version: eight themes, working editor and notes, animated setup, updates." }
+}

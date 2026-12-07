@@ -1,0 +1,15 @@
+<!-- @dsCard group="Window" height=250 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Menu</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h(Z.Menu,{label:'Lines',items:[{head:'Lines'},{label:'Sort lines A to Z',icon:'sort'},{label:'Remove duplicate lines',icon:'dedupe'},{label:'Format JSON',icon:'braces',disabled:true},{sep:true},{label:'Document map',checked:true},{label:'Find and replace',icon:'search',kbd:'Ctrl+F'}]}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Settings" height=260 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ThemePicker</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { var s=useState('sumi'); return h(Z.ThemePicker,{value:s[0],onChange:s[1]}); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<!-- @dsCard group="Writing" height=560 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>NotePage</title></head>
+<body style="margin:0">
+<div id="root" class="zk-root zk-pad"></div>
+<script>
+(function () {
+  var Z = window.Zakki, h = React.createElement, useState = React.useState;
+  function Demo() { return h('div',{className:'zk-frame',style:{display:'flex'}}, h(Z.NotePage,{value:Z.demo.weekend.text,height:520})); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Demo));
+})();
+</script>
+</body>
+</html>

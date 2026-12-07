@@ -1,0 +1,8 @@
+/target/
+design/.harness/
+.claude/
+/shots/
+/dist/
+*.log
+*.tmp
+*.key
