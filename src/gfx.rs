@@ -54,7 +54,7 @@ enum Shape { Ink(Mask), /** Emoji: layers with colours of their own, or the text
 
 pub struct Canvas {
     pub w: i32, pub h: i32, pub dc: gdi::HDC, bmp: gdi::HBITMAP, bits: *mut u32,
-    pub scale: f32, pub theme: usize, pub clip: R, /** Where the next text gets extra room, and how much. */ pub gaps: Vec<(u32, f32)>,
+    pub scale: f32, pub theme: usize, pub clip: R, /** Where the next text gets extra room, and how much. Below 0 it goes before the letter. */ pub gaps: Vec<(u32, f32)>,
     icons: HashMap<(*const u8, i32), Rc<Vec<u8>>>,
     dw: IDWriteFactory5, own: IDWriteFontCollection, mono: HSTRING, sub: bool,
     faces: Vec<(IDWriteFontFace, bool)>, shapes: HashMap<(u32, u16, u32, u8), Rc<Shape>>, weight: usize,
@@ -290,7 +290,7 @@ impl Canvas {
                 if l.font.italic != font.italic { let _ = layout.SetFontStyle(if l.font.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL }, r); }
             }
             // Room behind a letter, for the columns of a table.
-            if let Ok(l) = layout.cast::<IDWriteTextLayout1>() { for (p, w) in self.gaps.drain(..) { let _ = l.SetCharacterSpacing(0.0, w, 0.0, DWRITE_TEXT_RANGE { startPosition: p, length: 1 }); } }
+            if let Ok(l) = layout.cast::<IDWriteTextLayout1>() { for (p, w) in self.gaps.drain(..) { let _ = l.SetCharacterSpacing((-w).max(0.0), w.max(0.0), 0.0, DWRITE_TEXT_RANGE { startPosition: p, length: 1 }); } }
             TAKEN.with(|t| t.borrow_mut().clear());
             let take: IDWriteTextRenderer = Take.into();
             let _ = layout.Draw(None, &take, 0.0, 0.0);

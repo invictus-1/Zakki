@@ -5,12 +5,12 @@ use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, P
 #[derive(Clone)]
 pub struct Set {
     pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
-    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool, /** Earlier versions of files are kept. */ pub past: bool, /** Before a password is pasted into a note. */ pub warn: bool,
+    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool, /** Earlier versions of files are kept. */ pub past: bool, /** Before a password is pasted into a note. */ pub warn: bool, /** Marks for what changed since the last commit. */ pub git: bool, /** Table files with their columns lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool,
     pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
     pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>, /** Folders beside the first one. */ pub more: Vec<PathBuf>,
     /** What runs a file of each language. */ pub runs: Vec<(String, String)>, /** Notepad++'s tabs were offered. */ pub offered: bool, pub rect: Option<[i32; 4]>, pub max: bool, pub top: bool, pub sign: (String, String),
 }
-impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
@@ -24,7 +24,7 @@ impl Set {
                 "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
                 "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
                 "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(5),
-                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on, "pairs" => s.pairs = on, "hints" => s.hints = on, "spell" => s.spell = on, "tabs_side" => s.tabs_side = on, "past" => s.past = on, "warn" => s.warn = on,
+                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on, "pairs" => s.pairs = on, "hints" => s.hints = on, "spell" => s.spell = on, "tabs_side" => s.tabs_side = on, "past" => s.past = on, "warn" => s.warn = on, "git" => s.git = on, "sheet" => s.sheet = on, "swatch" => s.swatch = on,
                 "look" => s.look = on, "by_itself" => s.by_itself = on, "looked" => s.looked = v.parse().unwrap_or(0), "spaces" => s.spaces = on, "tab" => s.tab = v.parse().unwrap_or(4).clamp(1, 16),
                 "npp" => s.npp = on, "offered" => s.offered = on, "max" => s.max = on, "top" => s.top = on,
                 "recent" => s.recent.push(v.into()), "pin" => s.pins.push(v.into()), "folder" => s.folder = Some(v.into()), "more" => s.more.push(v.into()),
@@ -42,7 +42,7 @@ impl Set {
         if let Some(r) = self.rect { o += &format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]); }
         if let Some(f) = &self.folder { o += &format!("folder={}\n", f.display()); }
         for (k, v) in &self.keys { o += &format!("key.{k}={v}\n"); }
-        o += &format!("pairs={}\nhints={}\nspell={}\ntabs_side={}\npast={}\nwarn={}\n", b(self.pairs), b(self.hints), b(self.spell), b(self.tabs_side), b(self.past), b(self.warn));
+        o += &format!("pairs={}\nhints={}\nspell={}\ntabs_side={}\npast={}\nwarn={}\ngit={}\nsheet={}\nswatch={}\n", b(self.pairs), b(self.hints), b(self.spell), b(self.tabs_side), b(self.past), b(self.warn), b(self.git), b(self.sheet), b(self.swatch));
         for p in &self.more { o += &format!("more={}\n", p.display()); }
         if self.offered { o += "offered=1\n"; }
         for (k, v) in &self.runs { o += &format!("run.{k}={v}\n"); }

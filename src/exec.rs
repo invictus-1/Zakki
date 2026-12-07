@@ -93,7 +93,7 @@ impl App {
         if own { if shell("/K").creation_flags(NEW_WINDOW).spawn().is_err() { self.say("It could not be started"); } return; }
         self.stop_run();
         let Ok(mut c) = shell("/C").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return self.say("It could not be started") };
-        let (doc, n, waiting) = (self.output(), crate::doc::fresh_id(), Arc::new(AtomicUsize::new(0)));
+        let (doc, n, waiting) = (self.output(&dir), crate::doc::fresh_id(), Arc::new(AtomicUsize::new(0)));
         self.ran = Some((line.into(), own, id));
         self.run = Some(Run { n, pid: c.id(), doc, rest: vec![], waiting: waiting.clone(), when: Instant::now() });
         self.tell_out(&format!("> {text}\n"));
@@ -102,13 +102,14 @@ impl App {
         thread::spawn(move || { for t in v.into_iter().flatten() { let _ = t.join(); } let code = c.wait().ok().and_then(|c| c.code()); let _ = s.send(Msg::Ended(n, code)); w(); });
     }
     /// The tab for what programs say, in the lower half. It is emptied each time.
-    fn output(&mut self) -> u64 {
+    fn output(&mut self, dir: &Path) -> u64 {
         self.compare_off();
         let i = match self.tabs.iter().position(|t| t.d.brief && t.d.name == "Output") { Some(i) => i, None => { self.tabs.push(Tab { d: Doc::new(""), asleep: None }); self.tabs.len() - 1 } };
         let d = &mut self.tabs[i].d;
         let id = d.id;
         *d = Doc::new("");
-        (d.id, d.name, d.lang, d.auto, d.locked, d.brief, d.eol) = (id, "Output".into(), lang::TEXT, false, true, true, enc::Eol::Lf);
+        d.base = vec![dir.into()];
+        (d.id, d.name, d.lang, d.auto, d.locked, d.brief, d.eol) = (id, "Output".into(), lang::by_id("log"), false, true, true, enc::Eol::Lf);
         if self.doc().id != id { let new = self.split.is_none(); self.beside(i, true); if let (Some(s), true) = (&mut self.split, new) { (s.first, s.share) = (false, 0.68); } }
         id
     }

@@ -1,0 +1,258 @@
+>> fn | rust
+fn ${1:name}($2) {
+	$0
+}
+>> pfn | rust
+pub fn ${1:name}($2) {
+	$0
+}
+>> for | rust
+for ${1:x} in ${2:list} {
+	$0
+}
+>> if | rust, go, swift
+if ${1:something} {
+	$0
+}
+>> while | rust, swift
+while ${1:something} {
+	$0
+}
+>> match | rust
+match ${1:value} {
+	${2:_} => $0,
+}
+>> struct | rust
+struct ${1:Name} {
+	$0
+}
+>> enum | rust
+enum ${1:Name} {
+	$0
+}
+>> impl | rust
+impl ${1:Name} {
+	$0
+}
+>> test | rust
+#[test]
+fn ${1:works}() {
+	$0
+}
+>> pl | rust
+println!("{${1:x}}");$0
+>> fn | js, ts
+function ${1:name}($2) {
+	$0
+}
+>> af | js, ts
+const ${1:name} = ($2) => {
+	$0
+};
+>> for | js, ts
+for (const ${1:x} of ${2:list}) {
+	$0
+}
+>> fori | js, ts
+for (let ${1:i} = 0; ${1:i} < ${2:n}; ${1:i}++) {
+	$0
+}
+>> if | js, ts, c, cpp, csharp, java
+if (${1:something}) {
+	$0
+}
+>> while | js, ts, c, cpp, csharp, java
+while (${1:something}) {
+	$0
+}
+>> switch | js, ts, c, cpp, csharp, java
+switch (${1:value}) {
+	case ${2:one}:
+		$0
+		break;
+	default:
+}
+>> try | js, ts
+try {
+	$1
+} catch (${2:e}) {
+	$0
+}
+>> log | js, ts
+console.log($1);$0
+>> class | js, ts
+class ${1:Name} {
+	constructor($2) {
+		$0
+	}
+}
+>> imp | js, ts
+import { $2 } from "${1:module}";$0
+>> interface | ts
+interface ${1:Name} {
+	$0
+}
+>> def | python
+def ${1:name}($2):
+	$0
+>> class | python
+class ${1:Name}:
+	def __init__(self$2):
+		$0
+>> for | python
+for ${1:x} in ${2:list}:
+	$0
+>> if | python
+if ${1:something}:
+	$0
+>> while | python
+while ${1:something}:
+	$0
+>> try | python
+try:
+	$1
+except ${2:Exception} as ${3:e}:
+	$0
+>> with | python
+with open(${1:"file.txt"}, encoding="utf-8") as ${2:f}:
+	$0
+>> main | python
+if __name__ == "__main__":
+	$0
+>> main | c, cpp
+int main(int argc, char **argv) {
+	$0
+	return 0;
+}
+>> fori | c, cpp, csharp, java
+for (int ${1:i} = 0; ${1:i} < ${2:n}; ${1:i}++) {
+	$0
+}
+>> for | cpp
+for (auto &${1:x} : ${2:list}) {
+	$0
+}
+>> inc | c, cpp
+#include <${1:stdio.h}>$0
+>> struct | c, cpp
+struct ${1:Name} {
+	$0
+};
+>> foreach | csharp
+foreach (var ${1:x} in ${2:list}) {
+	$0
+}
+>> cw | csharp
+Console.WriteLine($1);$0
+>> prop | csharp
+public ${1:string} ${2:Name} { get; set; }$0
+>> try | csharp, java
+try {
+	$1
+} catch (${2:Exception} ${3:e}) {
+	$0
+}
+>> for | java
+for (${1:String} ${2:x} : ${3:list}) {
+	$0
+}
+>> sout | java
+System.out.println($1);$0
+>> main | java
+public static void main(String[] args) {
+	$0
+}
+>> func | go
+func ${1:name}($2) {
+	$0
+}
+>> for | go
+for ${1:i}, ${2:x} := range ${3:list} {
+	$0
+}
+>> iferr | go
+if err != nil {
+	return ${1:err}
+}$0
+>> html | html
+<!DOCTYPE html>
+<html lang="${1:en}">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>${2:Title}</title>
+</head>
+<body>
+	$0
+</body>
+</html>
+>> tag | html, xml
+<${1:div}>$0</${1:div}>
+>> link | html
+<link rel="stylesheet" href="${1:style.css}">$0
+>> script | html
+<script src="${1:main.js}"></script>$0
+>> img | html
+<img src="$1" alt="$2">$0
+>> media | css
+@media (max-width: ${1:700px}) {
+	$0
+}
+>> flex | css
+display: flex;
+align-items: ${1:center};
+justify-content: ${2:space-between};$0
+>> sel | sql
+SELECT ${1:*}
+FROM ${2:table}
+WHERE ${3:id = 1};$0
+>> ins | sql
+INSERT INTO ${1:table} (${2:names})
+VALUES (${3:values});$0
+>> upd | sql
+UPDATE ${1:table}
+SET ${2:name = 'x'}
+WHERE ${3:id = 1};$0
+>> if | bash
+if [[ ${1:something} ]]; then
+	$0
+fi
+>> for | bash
+for ${1:x} in ${2:*.txt}; do
+	$0
+done
+>> fn | powershell
+function ${1:Verb-Noun} {
+	param($2)
+	$0
+}
+>> foreach | powershell
+foreach (\$${1:x} in ${2:\$list}) {
+	$0
+}
+>> if | powershell
+if (${1:something}) {
+	$0
+}
+>> try | powershell
+try {
+	$1
+} catch {
+	$0
+}
+>> for | batch
+for %%${1:f} in (${2:*.txt}) do (
+	$0
+)
+>> if | lua
+if ${1:something} then
+	$0
+end
+>> for | lua
+for ${1:k}, ${2:v} in pairs(${3:list}) do
+	$0
+end
+>> fn | lua
+function ${1:name}($2)
+	$0
+end

@@ -50,6 +50,9 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Keys for saved macros, Notepad++'s macros, column editor, character table | 1.2 |
 | Numbered columns, Base64, URL encoding, MD5 and SHA checksums | 1.0 |
 | Run the file or a command and see its output | 1.1 |
+| Click an error in the output to go to its line, snippets, Git marks in the margin | 1.5 |
+| CSV in columns, JSON as a tree, logs in colour with a filter, colour swatches | 1.5 |
+| Compare two folders, try a regular expression and have it explained | 1.5 |
 
 ## Windows
 

@@ -24,7 +24,10 @@ struct Step { act: Act, before: Vec<Sel>, after: Vec<Sel>, why: Why, when: Insta
 pub enum Then { /** Behind each piece put in. */ End, /** Each piece put in is selected. */ Select, /** Where they were, moved along with the text. */ Stay, At(Vec<Sel>) }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mark { Changed, Added }
+pub enum Mark { Changed, Added, /** Lines are gone here. */ Gone }
+/// Which lines stay in sight.
+#[derive(Clone)]
+pub enum Sift { Errors, Warnings, Match(crate::find::Finder) }
 
 pub struct Doc {
     pub id: u64, pub path: Option<PathBuf>, pub name: String,
@@ -42,6 +45,8 @@ pub struct Doc {
     /** The person wants this tab left as it is. */ pub ro: bool, /** Its tab's colour, 0 for none. */ pub color: u8, /** Words that keep a colour, and which. */ pub paints: Vec<(String, u8)>,
     /** Its file is locked with this. */ pub key: Option<std::sync::Arc<crate::lock::Key>>, /** Locked, and the password is not known yet. */ pub shut: bool, /** The title that other notes link to. */ pub was: Option<String>,
     /** Closing brackets that Zakki put in. Only these are stepped over. */ closers: Vec<usize>,
+    /** The places of a snippet, and the number that is being filled in. */ pub stops: Vec<(u32, Range<usize>)>, pub stop: u32, /** The folder a program ran in, for the files that its output names. Two: what is compared. */ pub base: Vec<PathBuf>, /** What changed since the last commit. */ pub git: Option<crate::git::Marks>,
+    /** Only some lines are shown. */ pub sift: Option<Sift>, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
 }
 
 pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = AtomicU64::new(0); let t = SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64); t * 64 + N.fetch_add(1, Ordering::Relaxed) % 64 }
@@ -49,7 +54,7 @@ pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = Atomi
 impl Doc {
     pub fn new(text: &str) -> Doc {
         Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
-            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![] }
+            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, flat: false }
     }
     /// What the opened file says about being changed.
     pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }
@@ -146,6 +151,7 @@ impl Doc {
         ops.reverse();
         if many { let (a, b) = (self.buf.line_of(edits[0].0.start), edits.len()); self.changed = vec![(a, a + b.min(self.buf.lines() - a), Mark::Changed)]; }
         if !self.closers.is_empty() { self.closers = self.closers.iter().filter_map(|c| { let mut d = 0isize; for (r, s) in &edits { if *c >= r.end { d += s.len() as isize - r.len() as isize; } else if *c >= r.start { return None; } else { break; } } Some((*c as isize + d) as usize) }).collect(); }
+        self.move_stops(&edits);
         let mut d = 0isize;
         let places: Vec<Sel> = edits.iter().map(|(r, s)| { let a = (r.start as isize + d) as usize; d += s.len() as isize - r.len() as isize; Sel::new(a, a + s.len()) }).collect();
         self.sels = match then {
@@ -174,6 +180,7 @@ impl Doc {
     pub fn undo(&mut self, back: bool) -> bool {
         if self.ro || self.locked && (!self.hex || self.part) { return false; }
         self.closers.clear();
+        self.stops.clear();
         let Some(s) = (if back { self.undo.pop() } else { self.redo.pop() }) else { return false };
         match &s.act {
             Act::Whole(a, b) => { self.buf = if back { a } else { b }.clone(); self.lines_moved(0, usize::MAX, 0); }
@@ -256,7 +263,14 @@ impl Doc {
         put(l, l + 1, Mark::Changed);
         if got > lost { put(l + 1 + lost, l + 1 + got, Mark::Added); }
     }
-    pub fn mark_of(&self, l: usize) -> Option<Mark> { self.changed.iter().filter(|c| (c.0..c.1).contains(&l)).map(|c| c.2).max_by_key(|m| *m == Mark::Added) }
+    /// Lines were taken out above this one. Past the last line too.
+    pub fn gone_at(&self, l: usize) -> bool { self.git.as_ref().is_some_and(|g| g.iter().any(|m| m.2 == Mark::Gone && m.0 == l)) }
+    /// What a line starts inside of, if that was read already.
+    pub fn known(&self, l: usize) -> u32 { self.states.get(l).copied().unwrap_or(0) }
+    pub fn mark_of(&self, l: usize) -> Option<Mark> {
+        if let Some(g) = &self.git { return g.get(g.partition_point(|m| m.1 <= l)).filter(|m| m.0 <= l).map(|m| m.2); }
+        self.changed.iter().filter(|c| (c.0..c.1).contains(&l)).map(|c| c.2).max_by_key(|m| *m == Mark::Added)
+    }
     fn step(&self, i: usize, st: u32) -> u32 { let s = self.buf.slice(self.buf.line_start(i)..self.buf.line_end(i).min(self.buf.line_start(i) + 20_000)); if self.is_note() { md::next(&s, st) } else { lang::paint(self.lang, &s, st, &mut vec![]) } }
     /// What line `l` starts inside of. Far from anything known, it looks back a little and guesses.
     pub fn state(&mut self, l: usize) -> u32 {
@@ -446,6 +460,7 @@ impl Doc {
         self.folds.retain(|f| f.1 < a || f.0 > b || f.0 < a && f.1 > b);
         self.folds.push((a, b));
         self.folds.sort();
+        self.flat = false;
         self.sels = vec![Sel::at(self.buf.line_end(a))];
         true
     }
@@ -689,13 +704,39 @@ impl Doc {
         if let Some(e) = self.fold_end(l) {
             self.folds.push((l, e));
             self.folds.sort();
+            self.flat = false;
             let p = self.buf.line_end(l);
             for s in &mut self.sels { let k = self.buf.line_of(s.h); if k > l && k <= e { *s = Sel::at(p); } }
             self.tidy();
         }
     }
+    /// Hides every line that does not matter now. Gives how many stay, or nothing if it is too much to read. The very first line always stays.
+    pub fn sift_now(&mut self) -> Option<usize> {
+        if self.buf.len() > 64 << 20 || self.hex || self.buf.is_paged() { self.sift = None; return None; }
+        let what = self.sift.clone()?;
+        let t = self.buf.all();
+        let mut n = 0;
+        let mut v: Vec<(usize, usize)> = vec![];
+        let hits = if let Sift::Match(f) = &what { f.all(&self.buf, || true).iter().map(|r| self.buf.line_of(r.start)).collect::<BTreeSet<_>>() } else { BTreeSet::new() };
+        let (mut seen, mut under) = (0, false);
+        for (l, s) in t.split('\n').enumerate() {
+            let keep = match &what {
+                Sift::Match(_) => hits.contains(&l),
+                w => { use crate::code::{goes_on, level, Level}; match level(s) { None if under && goes_on(s) => true, k => k.is_some_and(|k| k == Level::Error || k == Level::Warn && matches!(w, Sift::Warnings)) } }
+            };
+            under = keep;
+            n += keep as usize;
+            if keep || l == 0 { seen = l; } else if let Some(f) = v.last_mut().filter(|f| f.0 == seen) { f.1 = l; } else { v.push((seen, l)); }
+        }
+        (self.folds, self.flat) = (v, true);
+        let v: Vec<Sel> = self.sels.iter().map(|s| { let k = self.buf.line_of(s.h); match self.hidden(k) { Some(f) => Sel::at(self.buf.line_end(f.0)), None => *s } }).collect();
+        self.sels = v;
+        self.tidy();
+        Some(n)
+    }
     pub fn fold_all(&mut self, on: bool) {
         self.folds.clear();
+        (self.sift, self.flat) = (None, true);
         if !on || self.huge() { return; }
         let mut l = 0;
         let n = self.buf.lines().min(200_000);
@@ -704,7 +745,12 @@ impl Doc {
         self.sels = v;
         self.tidy();
     }
-    pub fn hidden(&self, l: usize) -> Option<(usize, usize)> { self.folds.iter().find(|f| l > f.0 && l <= f.1).copied() }
+    /// The fold that starts at this line.
+    pub fn fold_at(&self, l: usize) -> Option<(usize, usize)> { self.folds.get(self.folds.partition_point(|f| f.0 < l)).filter(|f| f.0 == l).copied() }
+    pub fn hidden(&self, l: usize) -> Option<(usize, usize)> {
+        if self.flat { return self.folds.get(self.folds.partition_point(|f| f.1 < l)).filter(|f| l > f.0).copied(); }
+        self.folds.iter().find(|f| l > f.0 && l <= f.1).copied()
+    }
     pub fn unhide(&mut self) { if self.folds.is_empty() { return; } let v: Vec<usize> = self.sels.iter().map(|s| self.buf.line_of(s.h)).collect(); self.folds.retain(|f| !v.iter().any(|l| *l > f.0 && *l <= f.1)); }
     /// The next line that can be seen, after or before this one.
     pub fn down(&self, l: usize) -> Option<usize> { let mut n = l + 1; while let Some(f) = self.hidden(n) { n = f.1 + 1; } (n < self.buf.lines()).then_some(n) }

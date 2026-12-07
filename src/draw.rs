@@ -153,6 +153,7 @@ impl App {
         if self.set.side && !self.calm && all.w > self.cv.px(520.0) { let s = all.lead(self.cv.px(232.0)); self.draw_side(s); }
         let pane = all;
         self.compared();
+        for i in [Some(self.cur), self.split.as_ref().and_then(|s| self.find(s.id))].into_iter().flatten() { self.git_marks(i, false); let d = &self.tabs[i].d; let (id, off) = (d.id, d.sift.is_none()); if off { self.hush("sift", id); } }
         self.draw_notices(&mut all);
         if self.every.on { self.draw_every(all); } else {
             let (mut mine, other) = self.halves(all);
@@ -572,6 +573,7 @@ impl App {
                 if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, "No open tasks. Alt+T in a note makes one. Write @tomorrow 9:00 in it to be reminded."); }
             }
             5 => self.draw_days(q),
+            2 if LANGS[self.doc().lang].id == "json" => self.draw_tree(q),
             _ => {
                 self.outlined();
                 let v = self.outline.1.clone();
@@ -599,6 +601,41 @@ impl App {
         }
         self.roll_bar(0);
         self.cv.unclip(old);
+    }
+    /// JSON as a tree: the mark opens a part, the name goes to it.
+    fn draw_tree(&mut self, q: R) {
+        let t = self.cv.th();
+        self.treed();
+        let v = self.tree.1.clone();
+        let (p, h) = (self.doc().main().h, self.cv.px(24.0));
+        let (mut rows, mut shut) = (vec![], usize::MAX);
+        for (i, n) in v.iter().enumerate() { if n.deep > shut { continue; } shut = if n.more && !self.is_open(n) { n.deep } else { usize::MAX }; rows.push(i); }
+        let here = rows.iter().rposition(|i| v[*i].at <= p);
+        let y = self.roll(0, q, rows.len() as i32 * h);
+        for (k, i) in rows.iter().enumerate() {
+            let (n, b) = (&v[*i], R::new(q.x, y + k as i32 * h, q.w, h));
+            if b.bottom() < q.y || b.y > q.bottom() { continue; }
+            let (a, fold) = (Act::Spot(n.at), Act::Node(n.id));
+            let hot = self.put(b.and(q), a.clone(), Role::Row, &format!("{}: {}", n.key, n.value));
+            self.last().place = (0, 0, n.deep as i32 + 1);
+            self.row_back(b, here == Some(k), hot, t.second);
+            let mut x = b;
+            x.lead(self.cv.px(2.0 + n.deep.min(12) as f32 * 14.0));
+            let c = x.lead(self.cv.px(18.0));
+            if n.more {
+                let open = self.is_open(n);
+                let on = self.put(c.and(q), fold.clone(), Role::Button, &format!("{} {}", if open { "Close" } else { "Open" }, n.key));
+                let z = self.cv.px(12.0);
+                self.cv.icon(if open { path::DOWN } else { path::RIGHT }, c.x + (c.w - z) / 2, c.y + (h - z) / 2, z, if on { t.accent_ink } else { t.ink_muted });
+                self.ringed(c, &fold);
+            }
+            x.tail(self.cv.px(6.0));
+            let w = self.cv.text(BODY, x, if n.key.bytes().all(|c| c.is_ascii_digit()) { t.ink_muted } else { t.ink }, &n.key);
+            x.lead(w + self.cv.px(8.0));
+            if x.w > self.cv.px(16.0) { self.cv.text(CAPTION, x, if n.more || n.value.ends_with(" names") || n.value.ends_with(" items") { t.ink_faint } else { t.second }, &n.value); }
+            self.ringed(b, &a);
+        }
+        if rows.is_empty() { let s = if self.doc().buf.len() > 8 << 20 { "This file is too big to show as a tree." } else { "Nothing to show as a tree yet." }; self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, s); }
     }
     /// A month. Days with a note have a line under them, days with a reminder a dot.
     fn draw_days(&mut self, mut q: R) {
@@ -874,6 +911,7 @@ impl App {
         if !hex { right.push((enc.into(), "enc", "Change the encoding")); }
         if code && !hex && q.w > self.cv.px(560.0) { right.push((eol.into(), "eol", "Change the line endings")); right.push((indent, "tabs", "Change the indent")); }
         right.push((place, "line", "Go to line"));
+        if let Some((k, n)) = self.column() { right.push((if n.is_empty() { format!("Column {}", k + 1) } else { format!("Column {}: {n}", k + 1) }, "sheet-menu", "What can be done with this column")); }
         for (s, cmd, tip) in right { let w = self.cv.width(CAPTION, &s) + self.cv.px(16.0); let b = q.tail(w); let a = Act::Do(cmd); let hot = self.put(b, a.clone(), Role::Button, &format!("{tip}: {s}")); if hot { self.cv.fill(b, t.surface_raised); self.tips.push((b, tip.into())); } self.cv.text_c(CAPTION, b, t.ink_muted, &s); self.ringed(b, &a); }
         if over { let w = self.cv.width(CAP_STRONG, "Overtype") + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("overtype"), Role::Button, "Overtype is on. Turn it off"); self.cv.text_c(CAP_STRONG, b, t.warn, "Overtype"); }
         if self.recording { let w = self.cv.width(CAP_STRONG, "Recording") + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("record"), Role::Button, "Stop recording"); self.cv.text_c(CAP_STRONG, b, t.accent_ink, "Recording"); }
@@ -951,7 +989,7 @@ impl App {
         self.put(b, Act::No, Role::Dialog, "Go to anything");
         let mut q = b.inset(pad);
         let f = q.top(self.cv.px(38.0));
-        let hint = match kind { Pal::Go => "Open a note or file, or type > for commands", Pal::Lang => "Choose a language", Pal::Enc => "Save in which encoding?", Pal::EncOpen => "Read again in which encoding?", Pal::Eol => "Line endings", Pal::Indent => "Indent", Pal::Theme => "Choose a theme", Pal::Clips => "Paste something copied earlier", Pal::Links => "Notes that link here", Pal::Compare => "Compare this text with what?", Pal::Run => "Run a command on this file", Pal::Macros => "Play a macro", Pal::MacroDrop => "Delete a macro", Pal::MacroName => "A name for the macro", Pal::LangName => "A name for the language", Pal::Column => "Text or numbers for this column", Pal::Chars => "Find a character by name or code", Pal::Color => "A colour for this tab", Pal::SetName => "A name for this set of tabs", Pal::Sets(0) => "Open which tabs?", Pal::Sets(1) => "Open which tabs instead of these?", Pal::Sets(_) => "Delete which set? Its files stay", Pal::Folders => "Take which folder off the list?", Pal::Tags => "Notes with which tag?", Pal::Past => "How it was. Pick one to see it beside your text.", Pal::Lost => "Bring which note back?", Pal::Templates => "A new note from which template?", Pal::TemplateName => "A name for the template", Pal::Rename => "A new name", Pal::Lock(false) => "A password for this note", Pal::Lock(true) => "The same password once more", Pal::Unlock => "The password of this note" };
+        let hint = match kind { Pal::Go => "Open a note or file, or type > for commands", Pal::Lang => "Choose a language", Pal::Enc => "Save in which encoding?", Pal::EncOpen => "Read again in which encoding?", Pal::Eol => "Line endings", Pal::Indent => "Indent", Pal::Theme => "Choose a theme", Pal::Clips => "Paste something copied earlier", Pal::Links => "Notes that link here", Pal::Compare => "Compare this text with what?", Pal::Run => "Run a command on this file", Pal::Macros => "Play a macro", Pal::MacroDrop => "Delete a macro", Pal::MacroName => "A name for the macro", Pal::LangName => "A name for the language", Pal::Column => "Text or numbers for this column", Pal::Chars => "Find a character by name or code", Pal::Color => "A colour for this tab", Pal::SetName => "A name for this set of tabs", Pal::Sets(0) => "Open which tabs?", Pal::Sets(1) => "Open which tabs instead of these?", Pal::Sets(_) => "Delete which set? Its files stay", Pal::Folders => "Take which folder off the list?", Pal::Tags => "Notes with which tag?", Pal::Past => "How it was. Pick one to see it beside your text.", Pal::Lost => "Bring which note back?", Pal::Snips => "Insert which snippet?", Pal::Regex => "Write a pattern, such as \\d+", Pal::Templates => "A new note from which template?", Pal::TemplateName => "A name for the template", Pal::Rename => "A new name", Pal::Lock(false) => "A password for this note", Pal::Lock(true) => "The same password once more", Pal::Unlock => "The password of this note" };
         self.put(f, Act::Field(Focus::Pal), Role::Edit, hint);
         let v = self.fields[Focus::Pal as usize].s.clone();
         self.last().value = Some(if self.secret { String::new() } else { v.clone() });
@@ -1132,6 +1170,9 @@ impl App {
         self.toggle(q, "Word wrap", "Long lines of code go on below. Notes always do.", Act::Set("wrap"), s.wrap, false);
         self.toggle(q, "Line numbers", "", Act::Set("numbers"), s.numbers, false);
         self.toggle(q, "Document map", "A small picture of the whole file beside it.", Act::Set("map"), s.map, false);
+        self.toggle(q, "Line up the columns of CSV files", "Only on screen. Nothing in the file changes.", Act::Set("sheet"), s.sheet, false);
+        self.toggle(q, "Show colours beside their codes", "A small box before codes such as #ff6655.", Act::Set("swatch"), s.swatch, false);
+        self.toggle(q, "Mark what changed since the last commit", "For files in a Git repository. Off: only since the last save.", Act::Set("git"), s.git, false);
         self.toggle(q, "Tabs at the side", "A list in the sidebar takes the place of the tabs on top.", Act::Set("tabs_side"), s.tabs_side, false);
     }
     fn set_typing(&mut self, q: &mut R) {
@@ -1140,7 +1181,7 @@ impl App {
         self.toggle(q, "Remove broken characters when pasting", "The kind that cannot be shown and upset other editors. A notice says how many.", Act::Set("tidy"), s.tidy, false);
         self.toggle(q, "Ask before pasting a password into a note", "Notes are plain files that any program can read. Paste twice to put it in. Locked notes never ask.", Act::Set("warn"), s.warn, false);
         self.toggle(q, "Colour a new note as code when it is code", "A button beside the notice turns it back.", Act::Set("detect"), s.detect, false);
-        self.toggle(q, "Offer to finish words", "In code, and for links between notes. Only Tab takes one. Enter stays Enter, and nothing you typed is replaced.", Act::Set("words"), s.words, false);
+        self.toggle(q, "Offer to finish words", "In code, and for links between notes. Only Tab takes one, and Enter stays Enter. A snippet takes the place of its short word.", Act::Set("words"), s.words, false);
         self.toggle(q, "Close brackets and quotes", "In code, typing ( also writes the closing one. With words selected, brackets and quotes go around them.", Act::Set("pairs"), s.pairs, false);
         self.toggle(q, "Show what a function expects", "Above the line, while you write in its brackets.", Act::Set("hints"), s.hints, false);
         self.toggle(q, "Check the spelling in notes", "With the languages that Windows has. It only underlines. A right click shows other words.", Act::Set("spell"), s.spell, false);

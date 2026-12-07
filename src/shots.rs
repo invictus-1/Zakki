@@ -93,6 +93,34 @@ fn shots() {
         while a.d().undo(true) {}
         a.d().paints.clear();
         a.act(Act::Panel(0));
+        // A table file, a log that is sifted, JSON as a tree, the output of a program, and a pattern.
+        let text = |a: &mut App, t: &str, name: &str, l: &str| { let mut d = Doc::new(t); (d.lang, d.auto, d.path) = (lang::by_id(l), false, Some(PathBuf::from(format!("C:\\code\\away\\src\\{name}")))); d.set_saved(); a.add(d); };
+        text(&mut a, "day,place,who,cost,remark\n2026-03-13,Train,Aya and me,14200,\"Night train, upper beds\"\n2026-03-14,嵐山,Aya,3100,\n2026-03-15,Nowhere,,0,Slept\n2026-03-16,Nishiki market,me,5480,\"Knives, tea\"\n2026-03-17,Home,Aya and me,14200,Rain\n", "trip.csv", "csv");
+        a.d().sels = vec![Sel::at(60)];
+        a.d().git = Some(vec![(1, 3, crate::doc::Mark::Changed), (4, 4, crate::doc::Mark::Gone), (5, 6, crate::doc::Mark::Added)]);
+        snap(&mut a, "sheet");
+        a.drop_tab(a.cur);
+        let mut log = String::new();
+        for k in 0..60 { log += &format!("2026-12-07 10:{k:02}:07,412 {}\n", match k % 12 { 3 => "WARN  pool: slow answer, 812 ms", 7 => "ERROR save: the disk is full\n    at Store.write (store.js:88)\n    at run (main.js:12)", 5 | 6 => "DEBUG cache: kept 14 pages", _ => "INFO  web: GET /notes 200" }); }
+        text(&mut a, &log, "away.log", "log");
+        snap(&mut a, "log");
+        a.run("sift-warn");
+        snap(&mut a, "sift");
+        a.drop_tab(a.cur);
+        text(&mut a, "{\n  \"name\": \"away\",\n  \"pause\": { \"after\": 300, \"sound\": \"bell\", \"days\": [\"Mon\", \"Tue\"] },\n  \"colours\": [\"#ff6655\", \"#2a9d8f\", \"#e9c46a80\"],\n  \"on\": true\n}\n", "away.json", "json");
+        a.act(Act::Panel(2));
+        a.d().sels = vec![Sel::at(40)];
+        snap(&mut a, "tree");
+        a.act(Act::Panel(0));
+        a.drop_tab(a.cur);
+        text(&mut a, ".timer {\n    color: #ff6655;\n    background: rgb(42 157 143 / 60%);\n    border: 1px solid hsl(43, 74%, 66%);\n    outline: #fff;\n}\nfoo", "away.css", "css");
+        a.run("regex");
+        a.fields[Focus::Pal as usize].set(r"#([0-9a-f]{3,8})\b|rgb\(.*?\)");
+        a.field_changed();
+        snap(&mut a, "regex");
+        a.act(Act::Away);
+        snap(&mut a, "css");
+        a.drop_tab(a.cur);
         if i > 1 { continue; }
         a.run("find");
         a.fields[0].set("gap");

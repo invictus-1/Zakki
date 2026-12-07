@@ -6,7 +6,7 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// What changes the text, so a read-only tab says no to it.
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "bold", "italic", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
 const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
@@ -34,6 +34,10 @@ impl App {
             Act::Tag(t) => self.show_tag(&t),
             Act::Past(f) => self.show_past(&f),
             Act::Lost(f) => self.bring_back(&f),
+            Act::Node(id) => if !self.turned.remove(&id) { self.turned.insert(id); },
+            Act::Spot(p) => { self.every.on = false; self.focus = Focus::Page; let d = self.d(); let p = d.buf.floor(p); d.sels = vec![Sel::at(p)]; self.reveal(true); }
+            Act::Snip(w) => self.put_snippet(&w),
+            Act::Try(p) => { self.search.opt.regex = true; self.fields[0].set(&p); self.every.on = false; self.search.on = true; self.focus = Focus::Find; self.asked(); self.seek(); self.go_along(); }
             Act::Template(n) => self.use_template(&n),
             Act::NameTemplate(n) => self.name_template(&n),
             Act::Rename(n) => self.call_it(&n),
@@ -91,10 +95,10 @@ impl App {
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, _ => return };
+        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" => self.forget(), "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
+        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" | "sheet" | "swatch" => self.forget(), "git" => { self.git.clear(); for t in &mut self.tabs { t.d.git = None; } let i = self.cur; self.git_look(i, true); } "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -265,6 +269,27 @@ impl App {
             "tab-next" => self.show((i + 1) % self.tabs.len()),
             "tab-prev" => self.show((i + self.tabs.len() - 1) % self.tabs.len()),
             "today" => self.day_note(crate::day::today()),
+            "compare-git" => self.compare_git(),
+            "compare-folders" => self.ask_folders(),
+            "snippets" => self.edit_snippets(),
+            "snippet" => if crate::snip::list(self.doc().lang).is_empty() { self.say("No snippets for this language. “Edit your snippets” makes one."); } else { self.pal(Pal::Snips, ""); },
+            "error-next" => self.next_place(true),
+            "error-prev" => self.next_place(false),
+            "regex" => { let q = if self.search.opt.regex { self.query().to_string() } else { String::new() }; self.pal(Pal::Regex, &q); }
+            "sift-errors" => self.sift(crate::doc::Sift::Errors),
+            "sift-warn" => self.sift(crate::doc::Sift::Warnings),
+            "sift-match" => { if self.search.finder.is_none() { self.asked(); } match self.search.finder.clone() { Some(f) => self.sift(crate::doc::Sift::Match(f)), None => self.open_find(false) } }
+            "sift-off" => { self.d().fold_all(false); self.hush("sift", doc); self.reveal(true); }
+            "json-path" => { self.treed(); let at = self.doc().main().h; match crate::tree::way(&self.tree.1.clone(), at).filter(|_| LANGS[self.doc().lang].id == "json") { Some(w) => { self.say(format!("Copied: {w}")); self.copied(w); } None => self.say("That is for a value in JSON") } }
+            "sheet" => { self.switch(id); let on = self.set.sheet; self.say(if on { "CSV files are shown with their columns lined up" } else { "CSV files are shown as they are" }); }
+            "sheet-menu" => { let (x, y) = self.hover; self.menu("sheet", x, y); }
+            "sheet-sort" | "sheet-sort-down" => match self.column() {
+                Some((k, n)) if !self.doc().locked && self.doc().buf.len() < 64 << 20 => { let (t, head) = crate::code::sorted(&self.doc().buf.all(), lang::sep(self.doc().lang), k, id == "sheet-sort-down"); let was = self.doc().buf.line_of(self.doc().main().h); self.d().rewrite(&t);
+                    // The caret stays in its column, so that it can be sorted the other way round.
+                    let (a, sep, d) = (self.doc().buf.line_start(was), lang::sep(self.doc().lang), self.d()); let s = d.buf.line(was); if let Some(c) = crate::code::cells(&s, sep, 0).0.get(k) { d.sels = vec![Sel::at(a + c.start)]; }
+                    self.say(if head { format!("Sorted by {n}. The first line stayed on top.") } else { format!("Sorted by column {}", k + 1) }); }
+                _ => self.say("That is for CSV files"),
+            },
             "timeline" => self.timeline(),
             "past-take" => self.take_past(),
             "lost" => self.lost(),

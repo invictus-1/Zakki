@@ -19,7 +19,7 @@ pub enum Act {
     Set(&'static str), Theme(usize), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
     /** The other half of the window. */ Half, /** What is between the halves. */ Divide, /** Closes a half: this one, or the other. */ HalfShut(bool), With(u64), WithFile(PathBuf), RunLine(String, bool), Macro(String, bool), NameMacro(String), NameLang(String), Word(usize),
     /** Into a column: text, or numbers. */ Column(String, bool), Put(String), Color(u8), NameSet(String), /** A set of tabs: beside the others, instead of them, or away with it. */ Tabs(String, u8), DropFolder(PathBuf), /** The right word, or (true) a word to learn. */ Spell(String, bool),
-    /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Rename(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
+    /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Rename(String), /** Opens or closes a part of the tree. */ Node(u64), /** A place in this text. */ Spot(usize), Snip(String), /** A pattern to search with. */ Try(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
 }
 /// What the window has to do once the app is let go of, because Windows may call back.
 pub enum After { Command(u32), Frame, /** Write down what changed, in a moment. */ Keep, Top(bool), Full(bool), Quit, Call(Box<dyn FnOnce(HWND)>) }
@@ -56,7 +56,7 @@ impl Field {
 pub struct Tab { pub d: Doc, /** From the last session, and not read yet. True: its text is in a file of its own. */ pub asleep: Option<bool> }
 pub struct Item { pub title: String, pub key: String, pub act: Act, pub on: bool, pub dead: bool, /** A line above it. */ pub line: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, /** The first or (true) the second time. */ Lock(bool), Unlock }
+pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
 pub struct Choice { pub icon: &'static str, pub title: String, pub note: String, pub key: String, pub act: Act }
 pub enum Over { None, Menu { x: i32, y: i32, rows: Vec<Item>, sel: Option<usize>, name: &'static str }, Pal { kind: Pal, rows: Vec<Choice>, sel: usize }, Settings }
 pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn: bool, pub text: String, pub buttons: Vec<(&'static str, &'static str)> }
@@ -70,7 +70,7 @@ pub struct Search { pub on: bool, pub replace: bool, pub opt: Opt, pub finder: O
 pub struct Every { pub on: bool, /** Open tabs, notes, a folder. */ pub scope: u8, pub hits: Vec<Found>, pub shut: HashSet<usize>, pub get: Option<(mpsc::Receiver<News>, Arc<AtomicBool>)>, pub read: usize, pub many: bool, pub sel: usize, pub asked: String, pub undo: Vec<(PathBuf, Vec<u8>)> }
 #[derive(Clone, Debug)]
 pub enum Rec { Key(u32, bool, bool, bool), Type(String), /** A command, from a macro of Notepad++. */ Do(String) }
-pub enum Msg { Notes(Vec<Note>), Files(Vec<PathBuf>, Vec<PathBuf>), Spelled(Vec<(String, bool)>), Pic(crate::pic::Want, Arc<crate::pic::Pic>), Hits((u64, u64, u64), Vec<Range<usize>>), Side(String, HashSet<PathBuf>), Update(update::News), /** What a program that was run says, and how it ended. */ Out(u64, Vec<u8>), Ended(u64, Option<i32>) }
+pub enum Msg { Notes(Vec<Note>), Files(Vec<PathBuf>, Vec<PathBuf>), Spelled(Vec<(String, bool)>), Pic(crate::pic::Want, Arc<crate::pic::Pic>), Hits((u64, u64, u64), Vec<Range<usize>>), Side(String, HashSet<PathBuf>), Update(update::News), /** What a program that was run says, and how it ended. */ Out(u64, Vec<u8>), Ended(u64, Option<i32>), /** A file as it was committed. */ Git(u64, Option<Vec<u64>>), /** What differs between two folders. */ Folders(PathBuf, PathBuf, String) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Up { Idle, Looking, Newest, Out, Getting(u32), Ready(PathBuf), Failed(String) }
 
@@ -87,6 +87,7 @@ pub struct App {
     /** The small note window. */ pub quick: bool, /** A second window, beside one that cannot be reached. */ pub alone: bool, /** Programs that wait for a tab to close. */ pub waits: Vec<(u64, String)>, /** The setup of an update is running already. */ pub leaving: bool,
     pub split: Option<Split>, pub compare: Option<Compare>, pub words: Option<Words>, pub hint: Option<crate::more::Hint>, pub run: Option<Run>, /** The line that was run last, if it had its own window, and the tab. */ pub ran: Option<(String, bool, u64)>, pub macros: Vec<(String, Vec<Rec>)>,
     /** A note on the desktop, in this window. */ pub stick: Option<crate::stick::Stick>, pub due: Vec<crate::day::Due>, /** The month in the calendar, counted from year 0. 0 is this one. */ pub month: i64, /** What the list of earlier versions or deleted notes shows. */ pub past: Vec<(PathBuf, String, String)>, /** The version beside a tab. */ pub old: Option<(u64, PathBuf)>, /** A paste that was held back. */ pub held: Option<(u64, usize, String)>,
+    pub git: HashMap<u64, crate::git::Git>, /** The line of the output that was gone to last. */ pub spot: Option<(u64, usize)>, /** The JSON on top as a tree, and what was opened or closed in it. */ pub tree: ((u64, u64), std::rc::Rc<Vec<crate::tree::Node>>), pub turned: HashSet<u64>,
     /** A password typed once. */ pub pass: String, /** The field on top shows dots. */ pub secret: bool, /** The last key or click. */ pub used_at: Instant,
     pub after: Vec<After>, pub send: mpsc::Sender<Msg>, get: mpsc::Receiver<Msg>, count: usize, pub ready: bool,
 }
@@ -111,13 +112,13 @@ impl App {
             window: 0, cv: Canvas::new(scale, set.theme), keymap: cmds::keymap(&set.keys, set.npp), tabs: vec![], cur: 0, used: vec![], closed: vec![], walk: None, view: View::default(), zoom: 1.0, focus: Focus::Page, over: Over::None, active: true, lit: true, maximized: false, full: false, calm: false,
             hits: vec![], nodes: vec![], layer: 0, hover: (-1, -1), press: None, drag: Drag::None, ring: None, tab_x: 0, tab_show: true, fields: Default::default(), field_at: Default::default(), search: Search::default(), every: Every::default(), notices: vec![], said: None,
             notes: vec![], side_hits: None, files: vec![], open_dirs: HashSet::new(), outline: Default::default(), clips: vec![], steps: vec![], recording: false, playing: false, rolls: Default::default(), chapter: 0, catching: None,
-            up: Up::Idle, release: None, offer: false, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, past: vec![], old: None, held: None, pass: String::new(), secret: false, used_at: Instant::now(), after: vec![], send, get, count: 0, ready: false, set,
+            up: Up::Idle, release: None, offer: false, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, past: vec![], old: None, held: None, git: HashMap::new(), spot: None, tree: Default::default(), turned: HashSet::new(), pass: String::new(), secret: false, used_at: Instant::now(), after: vec![], send, get, count: 0, ready: false, set,
         }
     }
     pub fn d(&mut self) -> &mut Doc { &mut self.tabs[self.cur].d }
     pub fn doc(&self) -> &Doc { &self.tabs[self.cur].d }
     pub fn find(&self, id: u64) -> Option<usize> { self.tabs.iter().position(|t| t.d.id == id) }
-    pub fn opts(&self) -> Opts { let s = &self.set; Opts { zoom: self.zoom, wrap: s.wrap && self.compare.is_none(), marks: s.marks, numbers: s.numbers, map: s.map && !self.calm, paper: s.paper, size: s.size, note_size: s.note_size, spell: s.spell, focus: self.active && self.focus == Focus::Page && matches!(self.over, Over::None) && !self.every.on } }
+    pub fn opts(&self) -> Opts { let s = &self.set; Opts { zoom: self.zoom, wrap: s.wrap && self.compare.is_none(), marks: s.marks, numbers: s.numbers, map: s.map && !self.calm, paper: s.paper, size: s.size, note_size: s.note_size, spell: s.spell, sheet: s.sheet, swatch: s.swatch, focus: self.active && self.focus == Focus::Page && matches!(self.over, Over::None) && !self.every.on } }
     pub fn say(&mut self, s: impl Into<String>) { self.said = Some((s.into(), Instant::now())); }
     pub fn tell(&mut self, key: &'static str, doc: u64, warn: bool, text: impl Into<String>, buttons: &[(&'static str, &'static str)]) { self.hush(key, doc); self.count += 1; self.notices.push(Notice { n: self.count, doc, key, warn, text: text.into(), buttons: buttons.to_vec() }); }
     pub fn hush(&mut self, key: &str, doc: u64) { self.notices.retain(|n| n.key != key || n.doc != doc); }
@@ -169,6 +170,7 @@ impl App {
         self.every.on = false;
         self.focus = Focus::Page;
         self.check(i);
+        self.git_look(i, false);
         let d = &mut self.tabs[i].d;
         if d.was.is_none() && d.path.is_some() { d.was = Some(d.name.clone()); }
         if d.shut && !d.gone { if !self.told("shut", id) { self.told_shut(id); } if self.ready { self.pal(Pal::Unlock, ""); } }
@@ -182,6 +184,7 @@ impl App {
         if i == self.cur && other.is_some() && !self.used.iter().any(|u| *u != t.d.id && Some(*u) != other && self.find(*u).is_some()) { (self.split, other) = (None, None); }
         self.let_wait(Some(t.d.id));
         self.notices.retain(|n| n.doc != t.d.id);
+        self.git.remove(&t.d.id);
         self.used.retain(|u| *u != t.d.id);
         if self.tabs.is_empty() { self.cur = 0; self.blank(); }
         else if i < self.cur { self.cur -= 1; }
@@ -270,7 +273,7 @@ impl App {
         let d = &mut self.tabs[i].d;
         let id = d.id;
         match store::save(d, p) {
-            Ok(()) => { d.kept = d.rev; let own = p.starts_with(App::langs_dir()); if store::in_notes(p) { let w = self.window; crate::stick::tell(crate::stick::WM_SEEN, w); } self.notices.retain(|n| n.doc != id || !matches!(n.key, "save" | "changed" | "gone" | "big")); self.note_changed(i); if own { self.read_langs(); } true }
+            Ok(()) => { d.kept = d.rev; let (own, snips) = (p.starts_with(App::langs_dir()), find::same(p, &crate::snip::file())); if store::in_notes(p) { let w = self.window; crate::stick::tell(crate::stick::WM_SEEN, w); } self.notices.retain(|n| n.doc != id || !matches!(n.key, "save" | "changed" | "gone" | "big")); self.note_changed(i); if own { self.read_langs(); } if snips { let n = crate::snip::load(); self.say(format!("Saved. {n} snippet{} of your own.", if n == 1 { "" } else { "s" })); } self.git_look(i, false); true }
             Err(Wrong::Char(c)) => { let e = d.enc.name(); self.tell("save", id, true, format!("“{c}” does not exist in {e}. Nothing was saved yet."), &[("Save as UTF-8", "save-utf8")]); false }
             Err(Wrong::Io(e)) => { let b: &[_] = if e.kind() == std::io::ErrorKind::PermissionDenied { &[("Save as administrator", "save-admin"), ("Save as", "save-as")] } else { &[("Try again", "save"), ("Save as", "save-as")] }; self.tell("save", id, true, format!("Not saved: {}.", why(&e)), b); false }
         }
@@ -331,6 +334,7 @@ impl App {
         if self.stick.is_some() { return self.stick_keep(); }
         if self.quick { return crate::quick::keep(self); }
         if let Some(c) = &mut self.compare { c.due = true; }
+        for i in 0..self.tabs.len() { self.git_marks(i, true); }
         for i in 0..self.tabs.len() { self.keep_tab(i, false); if all && self.tabs[i].asleep.is_none() && !self.tabs[i].d.brief { store::keep_steps(&self.tabs[i].d); } }
         let mut o = format!("cur\t{}\n", self.tabs[..self.cur].iter().filter(|t| !t.d.brief).count());
         if let Some(s) = self.split.as_ref().filter(|s| self.compare.is_none() && self.find(s.id).is_some_and(|i| !self.tabs[i].d.brief)) { o += &format!("split\t{} {} {} {} {}\n", s.id, s.first as u8, s.down as u8, s.share, s.both as u8); }
@@ -421,6 +425,8 @@ impl App {
             Err(e) => self.say(format!("Could not load it: {}", why(&e))),
         }
         self.tabs[i].d.ro = ro;
+        self.git_look(i, false);
+        if self.tabs[i].d.sift.is_some() { self.sift_again(i); }
     }
 
     // ---- what happens beside the typing ----
@@ -479,6 +485,8 @@ impl App {
                 Msg::Hits(of, v) => if of == self.search.of { self.search.hits = v; self.search.busy = false; if let Some(on) = self.search.jump.take() { self.jump(on); } else if std::mem::take(&mut self.search.along) { self.go_along(); } },
                 Msg::Out(n, b) => self.heard(n, &b),
                 Msg::Ended(n, c) => self.ended(n, c),
+                Msg::Git(id, v) => self.git_came(id, v),
+                Msg::Folders(a, b, t) => self.folders_came(a, b, t),
                 Msg::Side(q, v) => if q == self.fields[Focus::Side as usize].s { self.side_hits = Some((q, v)); },
                 Msg::Update(n) => match n {
                     update::News::Newest => { self.up = Up::Newest; self.set.looked = now(); self.set.save(); }
@@ -729,6 +737,7 @@ impl App {
             Pal::Compare => {
                 put(&q, path::FOLDER, "Choose a file".into(), String::new(), "", Act::Do("compare-file"));
                 put(&q, path::TEXT, "The saved file".into(), "What this tab changed".into(), "", Act::Do("compare-saved"));
+                if d.git.is_some() { put(&q, path::DAYS, "The last commit".into(), "Git".into(), "", Act::Do("compare-git")); }
                 put(&q, path::PASTE, "What was copied".into(), "The clipboard".into(), "", Act::Do("compare-clip"));
                 let mut seen = HashSet::new();
                 for t in self.used.iter().rev().filter_map(|u| self.tabs.iter().find(|t| t.d.id == *u)) { if let Some(p) = &t.d.path { seen.insert(p.to_string_lossy().to_lowercase()); } if t.d.id != d.id { put(&q, icon(t.d.lang), t.d.name.clone(), "Open".into(), "", Act::With(t.d.id)); } }
@@ -751,6 +760,18 @@ impl App {
             Pal::SetName => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else { put("", path::CHECK, format!("Keep these tabs as “{}”", q.trim()), if App::sets().iter().any(|s| s.eq_ignore_ascii_case(&store::file_name(&q))) { "Takes the place of the old one".into() } else { String::new() }, "", Act::NameSet(q.clone())); },
             Pal::Sets(k) => for n in App::sets() { put(&q, path::FOLDER, n.clone(), String::new(), "", Act::Tabs(n, k)); },
             Pal::Tags => for (t, n) in self.tags() { put(q.trim_start_matches('#'), path::TAG, t.clone(), format!("{n} note{}", if n == 1 { "" } else { "s" }), "", Act::Tag(t)); },
+            Pal::Snips => for s in crate::snip::list(d.lang) { let a = s.about(); put(&q, path::CODE, s.word.clone(), a, if s.own { "Yours" } else { "" }, Act::Snip(s.word)); },
+            Pal::Regex => {
+                if q.is_empty() { for (p, w) in [(r"\d+", "Numbers"), (r"\b\w+@\w+\.\w+", "E-mail addresses, more or less"), (r"^\s*$", "Empty lines"), (r"(\w+) \1", "The same word twice")] { put("", "", w.into(), String::new(), p, Act::Try(p.into())); } }
+                else {
+                    let n = d.buf.floor(d.buf.len().min(512 << 10));
+                    match Finder::new(&q, Opt { regex: true, word: false, case: self.search.opt.case }) {
+                        Err(e) => put("", path::WARN, e, String::new(), "", Act::No),
+                        Ok(f) => { let t = d.buf.slice(0..n); let v = f.ranges(&t); let few: Vec<String> = v.iter().take(4).map(|r| format!("“{}”", t[r.clone()].split_whitespace().collect::<Vec<_>>().join(" ").chars().take(24).collect::<String>())).collect(); put("", path::SEARCH, format!("{} in {}", match v.len() { 0 => "No match".into(), 1 => "1 match".into(), k => format!("{k} matches") }, if n < d.buf.len() { "the first part of this text" } else { "this text" }), few.join(", "), "", Act::Try(q.clone())); }
+                    }
+                    for (p, w, deep) in crate::tree::explain(&q) { put("", "", format!("{}{w}", "      ".repeat(deep)), String::new(), &p.replace(' ', "␣"), Act::No); }
+                }
+            }
             Pal::Past => for (f, t, n) in &self.past { put(&q, path::DAYS, t.clone(), n.clone(), "", Act::Past(f.clone())); },
             Pal::Lost => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Lost(f.clone())); },
             Pal::Templates => for (n, own) in crate::notes::templates() { put(&q, path::NOTE, n.clone(), if own { "Yours".into() } else { String::new() }, "", Act::Template(n)); },
@@ -764,7 +785,7 @@ impl App {
             Pal::Clips => for (i, c) in self.clips.iter().enumerate() { put(&q, path::PASTE, c.split_whitespace().take(30).collect::<Vec<_>>().join(" ").chars().take(80).collect(), format!("{} letters", c.chars().count()), "", Act::Clip(i)); },
             Pal::Links => { let me = format!("[[{}", d.name.to_lowercase()); for n in &self.notes { if n.title != d.name && std::fs::read_to_string(&n.path).is_ok_and(|t| t.to_lowercase().contains(&me)) { put(&q, path::NOTE, n.title.clone(), n.line.clone(), "", Act::Open(n.path.clone())); } } }
         }
-        if !q.trim_matches(['>', '@']).is_empty() && !matches!(kind, Pal::Run | Pal::Column | Pal::Lock(_) | Pal::Unlock) { v.sort_by_key(|r| -r.0); }
+        if !q.trim_matches(['>', '@']).is_empty() && !matches!(kind, Pal::Run | Pal::Regex | Pal::Column | Pal::Lock(_) | Pal::Unlock) { v.sort_by_key(|r| -r.0); }
         v.truncate(300);
         let now = if q.is_empty() && kind != Pal::Go { v.iter().position(|r| r.1.note == "Now" || r.1.act == Act::Theme(self.set.theme)).unwrap_or(0) } else { 0 };
         self.over = Over::Pal { kind, rows: v.into_iter().map(|r| r.1).collect(), sel: now };
@@ -788,27 +809,63 @@ impl App {
         }
         self.outline = ((d.id, d.rev), v);
     }
+    /// The JSON on top as a tree. A long one is read again when the typing stops.
+    pub fn treed(&mut self) {
+        let d = &self.tabs[self.cur].d;
+        if self.tree.0 == (d.id, d.rev) || self.tree.0 .0 == d.id && d.buf.len() > 512 << 10 && d.touched.elapsed() < Duration::from_millis(300) { return; }
+        if self.tree.0 .0 != d.id { self.turned.clear(); }
+        self.tree = ((d.id, d.rev), if d.buf.len() > 8 << 20 { Default::default() } else { crate::tree::json(&d.buf.all()).into() });
+    }
+    /// Whether a part of the tree is open. Small ones are, as far as they can be seen at once.
+    pub fn is_open(&self, n: &crate::tree::Node) -> bool { let all = self.tree.1.len(); (all <= 40 || n.deep == 0 && all <= 400) != self.turned.contains(&n.id) }
+    /// Shows only the lines that matter, and says how many.
+    pub fn sift(&mut self, what: crate::doc::Sift) { let i = self.cur; self.compare_off(); self.d().sift = Some(what); self.sift_again(i); if i == self.cur { self.reveal(false); } }
+    pub fn sift_again(&mut self, i: usize) {
+        use crate::doc::Sift;
+        let d = &mut self.tabs[i].d;
+        let (id, end) = (d.id, d.main().h == d.buf.len());
+        let all = d.buf.lines() - (d.buf.len() > 0 && d.buf.byte(d.buf.len() - 1) == b'\n') as usize;
+        let name = match &d.sift { Some(Sift::Errors) => "errors", Some(Sift::Warnings) => "errors and warnings", _ => "lines with a match" };
+        let Some(n) = d.sift_now() else { self.hush("sift", id); return self.say("This file is too big for that") };
+        // A log that is followed stays at its end.
+        if end && self.follow == Some(id) { let l = d.buf.lines() - 1; let l = d.hidden(l).map_or(l, |f| f.0); d.sels = vec![Sel::at(d.buf.line_end(l))]; }
+        self.tell("sift", id, false, if n == 0 { format!("There are no {name} here.") } else { format!("Only {name}: {n} of {all} lines.") }, &[("Errors", "sift-errors"), ("Errors and warnings", "sift-warn"), ("Show every line", "sift-off")]);
+    }
+    /// The column of a table file that the caret is in: its number from 0, and its name.
+    pub fn column(&self) -> Option<(usize, String)> {
+        let d = self.doc();
+        if LANGS[d.lang].kind != Kind::Csv || d.hex { return None; }
+        let (p, sep) = (d.main().h, lang::sep(d.lang));
+        let l = d.buf.line_of(p);
+        let a = d.buf.line_start(l);
+        if d.buf.line_end(l).saturating_sub(a) > 100_000 || d.buf.line_end(0) > 100_000 { return None; }
+        let st = d.known(l);
+        let k = crate::code::first(st) + crate::code::cells(&d.buf.line(l), sep, st).0.iter().position(|c| p - a <= c.end)?;
+        let s = d.buf.line(0);
+        Some((k, crate::code::cells(&s, sep, 0).0.get(k).map_or(String::new(), |c| crate::code::cell(&s[c.clone()]).chars().take(30).collect())))
+    }
     fn item(&self, id: &str) -> Item {
         let c = cmds::by(id).unwrap();
         let d = self.doc();
-        let on = match id { "wrap" => self.set.wrap, "numbers" => self.set.numbers, "map" => self.set.map, "marks" => self.set.marks, "side" => self.set.side, "top" => self.set.top, "focus" => self.calm, "full" => self.full, "record" => self.recording, "follow" => self.follow == Some(d.id), "overtype" => d.over, "pin" => d.pinned, "split-right" => self.split.as_ref().is_some_and(|s| !s.down), "split-down" => self.split.as_ref().is_some_and(|s| s.down), "split-both" => self.split.as_ref().is_some_and(|s| s.both), "hex" => d.hex, "ro" => d.ro, "spell" => self.set.spell, "stick" => d.path.as_deref().and_then(crate::stick::of).is_some(), "tabs-side" => self.set.tabs_side, _ => false };
-        let dead = match id { "undo" => !d.can_undo().0, "redo" => !d.can_undo().1, "reveal" | "copy-path" | "reload" | "delete-file" | "timeline" | "follow" => d.path.is_none(), "reopen" => self.closed.is_empty(), "play" | "play-end" | "macro-save" => self.steps.is_empty() || self.recording, "macros" | "macro-delete" => self.macros.is_empty(), "split-go" | "split-both" => self.split.is_none(), "diff-next" | "diff-prev" | "diff-take" | "diff-spaces" | "compare-off" => self.compare.is_none(), "compare-saved" | "hex" => d.path.is_none(), "run-again" => self.ran.is_none(), "run-stop" => !self.running(), "paste-old" => self.clips.is_empty(), "paint-off" => d.paints.is_empty(), "hex-add" | "hex-cut" => !d.hex || d.part, "lock" => d.key.is_some() || d.shut || !d.is_note(), "unlock" => !d.shut, "lock-off" => d.key.is_none(), "lock-now" => self.tabs.iter().all(|t| t.d.key.is_none()), "stick" | "template-keep" => !d.is_note() || d.shut, _ => false };
+        let on = match id { "wrap" => self.set.wrap, "numbers" => self.set.numbers, "map" => self.set.map, "marks" => self.set.marks, "side" => self.set.side, "top" => self.set.top, "focus" => self.calm, "full" => self.full, "record" => self.recording, "follow" => self.follow == Some(d.id), "overtype" => d.over, "pin" => d.pinned, "split-right" => self.split.as_ref().is_some_and(|s| !s.down), "split-down" => self.split.as_ref().is_some_and(|s| s.down), "split-both" => self.split.as_ref().is_some_and(|s| s.both), "hex" => d.hex, "ro" => d.ro, "spell" => self.set.spell, "stick" => d.path.as_deref().and_then(crate::stick::of).is_some(), "tabs-side" => self.set.tabs_side, "sheet" => self.set.sheet, _ => false };
+        let dead = match id { "undo" => !d.can_undo().0, "redo" => !d.can_undo().1, "reveal" | "copy-path" | "reload" | "delete-file" | "timeline" | "follow" => d.path.is_none(), "reopen" => self.closed.is_empty(), "play" | "play-end" | "macro-save" => self.steps.is_empty() || self.recording, "macros" | "macro-delete" => self.macros.is_empty(), "split-go" | "split-both" => self.split.is_none(), "diff-next" | "diff-prev" | "diff-take" | "diff-spaces" | "compare-off" => self.compare.is_none(), "compare-saved" | "hex" => d.path.is_none(), "run-again" => self.ran.is_none(), "error-next" => self.tabs.iter().all(|t| t.d.base.len() != 1), "sheet-sort" | "sheet-sort-down" => LANGS[d.lang].kind != Kind::Csv, "json-path" => LANGS[d.lang].id != "json", "sift-off" => d.sift.is_none(), "sift-match" => self.query().is_empty(), "compare-git" => d.git.is_none(), "run-stop" => !self.running(), "paste-old" => self.clips.is_empty(), "paint-off" => d.paints.is_empty(), "hex-add" | "hex-cut" => !d.hex || d.part, "lock" => d.key.is_some() || d.shut || !d.is_note(), "unlock" => !d.shut, "lock-off" => d.key.is_none(), "lock-now" => self.tabs.iter().all(|t| t.d.key.is_none()), "stick" | "template-keep" => !d.is_note() || d.shut, _ => false };
         Item { title: c.title.into(), key: cmds::key_of(c, &self.set.keys, self.set.npp).into(), act: Act::Do(c.id), on, dead, line: false }
     }
     pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
         let ids: &[&str] = match name {
             "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost"],
             "File" => &["new", "open", "open-folder", "add-folder", "-", "save", "save-as", "save-all", "reload", "rename", "timeline", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
-            "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "words", "hint", "chars"],
+            "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "words", "snippet", "snippets", "hint", "chars"],
             "Lines" => &["duplicate", "join", "split", "line-up", "line-down", "delete-line", "comment", "-", "sort", "sort-down", "sort-number", "reverse", "dedupe", "no-empty", "trim", "number", "column", "hide"],
-            "Text tools" => &["format", "upper", "lower", "title", "sentence", "-", "tabs-to-spaces", "spaces-to-tabs", "hidden", "-", "base64", "unbase64", "url", "unurl", "md5", "sha256"],
-            "Find" => &["find", "replace", "everywhere", "line", "symbol", "-", "match-all", "match-mark", "match-copy", "match-cut", "match-keep", "-", "bookmark", "bookmark-next", "bookmark-clear"],
+            "Text tools" => &["format", "upper", "lower", "title", "sentence", "-", "tabs-to-spaces", "spaces-to-tabs", "hidden", "-", "base64", "unbase64", "url", "unurl", "md5", "sha256", "-", "json-path", "sheet", "sheet-sort", "sheet-sort-down"],
+            "Find" => &["find", "replace", "everywhere", "line", "symbol", "regex", "-", "sift-errors", "sift-warn", "sift-match", "sift-off", "-", "match-all", "match-mark", "match-copy", "match-cut", "match-keep", "-", "bookmark", "bookmark-next", "bookmark-clear"],
             "View" => &["side", "wrap", "numbers", "map", "marks", "-", "bigger", "smaller", "normal", "-", "fold-all", "unfold-all", "-", "focus", "full", "top", "follow", "hex", "spell", "theme"],
-            "Split and compare" => &["split-right", "split-down", "split-go", "split-move", "split-both", "-", "compare", "compare-saved", "compare-clip", "-", "diff-next", "diff-prev", "diff-take", "diff-spaces", "compare-off"],
-            "Run and macros" => &["run", "run-again", "run-stop", "-", "record", "play", "play-end", "macro-save", "macros", "macro-delete"],
+            "Split and compare" => &["split-right", "split-down", "split-go", "split-move", "split-both", "-", "compare", "compare-saved", "compare-clip", "compare-git", "compare-folders", "-", "diff-next", "diff-prev", "diff-take", "diff-spaces", "compare-off"],
+            "Run and macros" => &["run", "run-again", "run-stop", "error-next", "-", "record", "play", "play-end", "macro-save", "macros", "macro-delete"],
             "Tabs" => &["tab-color", "pin", "ro", "-", "tab-list", "tabs-side", "-", "set-keep", "sets", "sets-only", "set-drop"],
             "Colours" => &["paint1", "paint2", "paint3", "paint4", "paint5", "paint-off", "-", "copy-rich", "export"],
             "tab" => &["close", "close-others", "close-right", "close-saved", "-", "pin", "tab-color", "ro", "split-move", "compare", "copy-path", "reveal"],
+            "sheet" => &["sheet-sort", "sheet-sort-down", "-", "sheet"],
             "stick" => &["cut", "copy", "paste", "all", "-", "bold", "italic", "highlight", "task"],
             "page" => &["cut", "copy", "paste", "all", "-", "comment", "format", "bookmark", "copy-rich", "lang"],
             "note" => &["cut", "copy", "paste", "all", "-", "bold", "italic", "highlight", "task", "-", "links", "stick", "copy-rich", "print"],

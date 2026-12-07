@@ -51,7 +51,7 @@ impl App {
         let d = self.doc();
         let (p, on) = self.view.hit(d, self.hover.0, self.hover.1);
         let here = self.opts().focus && d.sels.iter().any(|s| d.buf.line_of(s.h) == d.buf.line_of(p));
-        match on { On::Check(_) | On::Unfold(_) => IDC_HAND, On::Picture(_) if ctrl => IDC_HAND, On::Link(_) | On::Url(_) | On::Tag(_) if ctrl || !here => IDC_HAND, _ => IDC_IBEAM }
+        match on { On::Check(_) | On::Unfold(_) | On::Place(..) => IDC_HAND, On::Picture(_) if ctrl => IDC_HAND, On::Link(_) | On::Url(_) | On::Tag(_) if ctrl || !here => IDC_HAND, _ => IDC_IBEAM }
     }
     /// Scrolls on while a selection is pulled past the edge.
     pub fn pulling(&mut self) -> bool { let (a, y) = (self.view.area, self.hover.1); matches!(self.drag, Drag::Text { .. }) && (y < a.y || y > a.bottom()) }
@@ -74,6 +74,8 @@ impl App {
                 match on {
                     On::Check(l) => { let (rev, id) = (d.rev, d.id); self.check_task(l); let _ = (rev, id); self.rename(i); return; }
                     On::Unfold(l) => { d.fold(l); return; }
+                    // A file that the output of a program names, or one that differs between two folders.
+                    On::Place(f, l, c) if clicks == 1 && !ctrl && !shift && !alt => { let at = d.buf.line_of(p); d.sels = vec![Sel::at(p)]; if d.base.len() == 2 { self.go_pair(&f); } else { self.spot = Some((d.id, at)); self.go_place(&f, l, c); } return; }
                     // A link opens, unless its line is being written on.
                     On::Link(t) if clicks == 1 && !shift && !alt && (ctrl || !here) => { self.follow_link(&t); return; }
                     On::Tag(t) if clicks == 1 && !shift && !alt && (ctrl || !here) && !self.quick => { self.show_tag(&t); return; }
@@ -249,6 +251,7 @@ impl App {
             if !alt { let was = self.fields[f].s.clone(); if self.fields[f].key(k, ctrl, shift) { if was != self.fields[f].s { self.field_changed(); } return true; } }
         }
         if self.word_key(k, ctrl, shift, alt) { return true; }
+        if k == 27 && !ctrl && !shift && !alt { self.d().stops.clear(); }
         if k == 27 && !ctrl && !shift && !alt && self.hint_on() { self.hint = None; return true; }
         if let Some(id) = chord.as_ref().and_then(|c| self.keymap.get(c).copied()) {
             if self.recording && id != "record" { self.steps.push(Rec::Key(k, ctrl, shift, alt)); }
@@ -328,7 +331,7 @@ impl App {
             8 if ctrl && shift => { let l = d.buf.line_start(d.buf.line_of(d.main().h)); let h = d.main().h; d.sels = vec![Sel::new(l, h)]; d.back(false); }
             8 => { d.back(ctrl); self.touched(rev, id); if self.words.is_some() { self.suggest(false); } if self.hint.is_some() { self.hint(false); } return true; }
             46 => d.delete(ctrl),
-            9 if !ctrl => if !d.next_cell(shift) { d.tab(shift); },
+            9 if !ctrl => if !d.next_stop(shift) && !d.next_cell(shift) { d.tab(shift); },
             13 => { if shift || !d.new_row() { d.enter(); } self.touched(rev, id); self.detect(); return true; }
             45 if !ctrl && !shift => { if self.set.insert { d.over = !d.over; } return true; }
             27 => { if d.sels.len() > 1 { d.sels = vec![d.main()]; } else if !d.main().empty() { let h = d.main().h; d.sels = vec![Sel::at(h)]; } else if self.search.on { self.search.on = false; self.search.replace = false; } else if self.calm { self.calm = false; } else if self.full { self.run("full"); } else if let Some(n) = self.notices.iter().position(|n| n.doc == id || n.doc == 0) { self.notices.remove(n); } return true; }

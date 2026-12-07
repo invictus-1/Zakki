@@ -11,9 +11,13 @@ pub const FUN: u8 = 5;
 pub const TYPE: u8 = 6;
 pub const PROP: u8 = 7;
 pub const PRE: u8 = 8;
+/// For logs: an error, a warning, and what hardly matters.
+pub const BAD: u8 = 9;
+pub const WARN: u8 = 10;
+pub const DIM: u8 = 11;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Text, Note, Code, Markup, Css, Diff, Tex }
+pub enum Kind { Text, Note, Code, Markup, Css, Diff, Tex, Log, /** Cells with a sign between them. */ Csv }
 
 // What a language does besides words, strings and comments.
 const NOCASE: u32 = 1;
@@ -87,7 +91,7 @@ const LISP_KW: &str = "and begin block car case catch cdr cond cons declare defi
 
 static BUILT: &[Lang] = &[
     Lang { id: "note", name: "Note", ext: "md markdown mdown mkd", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "", m: &[], kind: Kind::Note, flags: 0, own: None },
-    Lang { id: "text", name: "Plain text", ext: "txt log text nfo", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Text, flags: 0, own: None },
+    Lang { id: "text", name: "Plain text", ext: "txt text nfo", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Text, flags: 0, own: None },
     l("actionscript", "ActionScript", "as mx", "as break case catch class const continue default delete do dynamic each else extends final finally for function get if implements import in include instanceof interface internal intrinsic is namespace native new override package private protected public return set static super switch this throw try typeof use var while with", "int uint Number String Boolean Array Object void", TLF, C1, CB, "\"'", &[], 0),
     l("ada", "Ada", "ada ads adb", "abort abs abstract accept access aliased all and array at begin body case constant declare delay delta digits do else elsif end entry exception exit for function generic goto if in interface is limited loop mod new not null of or others out overriding package pragma private procedure protected raise range record rem renames requeue return reverse select separate some subtype synchronized tagged task terminate then type until use when while with xor", "Integer Float Boolean Character String Natural Positive", "True False", &["--"], &[], "\"", &[], NOCASE | DOUBLED | PRIME),
     l("asm", "Assembly", "asm s nasm inc", "mov lea push pop call ret jmp je jne jz jnz jg jge jl jle ja jae jb jbe cmp test add sub mul imul div idiv inc dec and or xor not neg shl shr sal sar rol ror int syscall nop rep movsb movsd movzx movsx stosb lodsb cld std section segment global extern db dw dd dq resb resw resd resq equ times bits org proc endp end assume offset ptr byte word dword qword ldr str bl b bx mrs msr svc adr adrp stp ldp cbz cbnz", "eax ebx ecx edx esi edi esp ebp eip rax rbx rcx rdx rsi rdi rsp rbp rip r8 r9 r10 r11 r12 r13 r14 r15 ax bx cx dx al ah bl bh cl ch dl dh cs ds es fs gs ss xmm0 xmm1 xmm2 xmm3 x0 x1 x2 x3 x29 x30 sp lr pc", "", &[";", "//"], CB, "\"'", &[], NOCASE | PCT),
@@ -114,6 +118,11 @@ static BUILT: &[Lang] = &[
     Lang { id: "scss", name: "SCSS", ext: "scss sass less styl", kw: "", ty: "", lit: "", line: C1, block: CB, q: "\"'", m: &[], kind: Kind::Css, flags: 0, own: None },
     l("d", "D", "d di", "abstract alias align asm assert auto body break case cast catch class const continue debug default delegate delete deprecated do else enum export extern final finally for foreach foreach_reverse function goto if immutable import in inout interface invariant is lazy macro mixin module new nothrow out override package pragma private protected public pure ref return scope shared static struct super switch synchronized template this throw try typeid typeof union unittest version while with", "bool byte char creal dchar double float int long real short string ubyte uint ulong ushort void wchar wstring size_t", TLF, C1, &[("/*", "*/"), ("/+", "+/")], "\"'", &[("`", "\x01`")], AT),
     l("dart", "Dart", "dart", "abstract as assert async await base break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory final finally for get hide if implements import in interface is late library mixin new on operator part required rethrow return sealed set show static super switch sync this throw try typedef var when while with yield", "int double num bool String List Map Set Object void Future Stream", TLF, C1, CB, "\"'", &[("'''", "'''"), ("\"\"\"", "\"\"\"")], AT),
+    Lang { id: "log", name: "Log", ext: "log", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Log, flags: 0, own: None },
+    Lang { id: "csv", name: "CSV", ext: "csv", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Csv, flags: 0, own: None },
+    Lang { id: "csv2", name: "CSV with semicolons", ext: "", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Csv, flags: 0, own: None },
+    Lang { id: "tsv", name: "TSV (tabs)", ext: "tsv tab", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Csv, flags: 0, own: None },
+    Lang { id: "psv", name: "CSV with bars", ext: "psv", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Csv, flags: 0, own: None },
     Lang { id: "diff", name: "Diff", ext: "diff patch", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Diff, flags: 0, own: None },
     l("docker", "Dockerfile", "dockerfile containerfile /Dockerfile /Containerfile", "add arg as cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stopsignal user volume workdir", "", "", H1, &[], "\"'", &[], NOCASE | VAR | DASH),
     l("elixir", "Elixir", "ex exs", "after alias and case catch cond def defdelegate defexception defguard defimpl defmacro defmodule defp defprotocol defstruct do else end fn for if import in not or quote raise receive require rescue super throw try unless unquote use when with", "", "true false nil", H1, &[], "\"'", &[("\"\"\"", "\"\"\"")], AT | SYM),
@@ -134,7 +143,7 @@ static BUILT: &[Lang] = &[
     l("inno", "Inno Setup", "iss isl", PAS_KW, "", "true false yes no", &[";", "//"], &[("{*", "*}")], "\"'", &[], NOCASE | SECTION | HASH | EQ | DOUBLED),
     l("java", "Java", "java jav", "abstract assert break case catch class const continue default do else enum exports extends final finally for goto if implements import instanceof interface module native new non-sealed package permits private protected public record requires return sealed static strictfp super switch synchronized this throw throws transient try var volatile when while yield", "boolean byte char double float int long short void String", TLF, C1, CB, "\"'", &[("\"\"\"", "\"\"\"")], AT),
     l("js", "JavaScript", "js mjs cjs jsx es6", JS_KW, "", "true false null undefined NaN Infinity", C1, CB, "\"'", &[("`", "`")], AT | REGEX),
-    l("json", "JSON", "json jsonc json5 webmanifest geojson ipynb har code-workspace /.babelrc /.eslintrc /.prettierrc /composer.lock", "", "", "true false null", C1, CB, "\"'", &[], KEYS),
+    l("json", "JSON", "json jsonl ndjson jsonc json5 webmanifest geojson ipynb har code-workspace /.babelrc /.eslintrc /.prettierrc /composer.lock", "", "", "true false null", C1, CB, "\"'", &[], KEYS),
     l("julia", "Julia", "jl", "abstract baremodule begin break catch const continue do else elseif end export finally for function global if import in isa let local macro module mutable primitive quote return struct try type using where while", "Int Int64 Float64 String Bool Char Array Vector Matrix Any Nothing", "true false nothing missing", H1, &[("#=", "=#")], "\"", &[("\"\"\"", "\"\"\"")], AT | PRIME | SYM),
     l("kix", "KIXtart", "kix", "and break call case cd cls color continue copy debug del dim display do else endif endfunction endselect exit for function get global gosub goto if loop md move next not or password play quit rd redim return run select set setl settime shell sleep step to until use while", "", "", &[";"], CB, "\"'", &[], NOCASE | VAR | AT),
     l("kotlin", "Kotlin", "kt kts", "abstract actual annotation as break by catch class companion const constructor continue crossinline data do else enum expect external final finally for fun get if import in infix init inline inner interface internal is lateinit noinline object open operator out override package private protected public reified return sealed set super suspend tailrec this throw try typealias val value var vararg when where while", "Any Boolean Byte Char Double Float Int Long Nothing Short String Unit List Map Set Array", TLF, C1, CB, "\"'", &[("\"\"\"", "\"\"\"")], AT | NEST),
@@ -224,6 +233,9 @@ pub fn load_own(dir: &std::path::Path) -> usize {
 pub fn quotes(i: usize) -> String { let l = &LANGS[i]; l.q.chars().filter(|c| *c != '\'' || l.flags & (RUST | PRIME) == 0).collect() }
 pub fn known(i: usize) -> Vec<&'static str> { words(i).keys().copied().collect() }
 pub fn by_id(id: &str) -> usize { LANGS.iter().position(|l| l.id == id).unwrap_or(1) }
+/// What stands between the cells of a table file.
+pub fn sep(i: usize) -> u8 { match LANGS[i].id { "csv2" => b';', "tsv" => b'\t', "psv" => b'|', _ => b',' } }
+fn by_sep(c: u8) -> usize { by_id(match c { b';' => "csv2", b'\t' => "tsv", b'|' => "psv", _ => "csv" }) }
 pub const NOTE: usize = 0;
 pub const TEXT: usize = 1;
 /// From a fence in a note: an id, a name or a file ending.
@@ -240,7 +252,10 @@ pub fn by_file(name: &str, first: &str) -> Option<usize> {
         let e = e.to_lowercase();
         // Two languages use .m; the first line tells them apart.
         if e == "m" && (first.starts_with('#') || first.starts_with("//") || first.starts_with('@')) { return Some(by_id("objc")); }
+        if e == "csv" && !first.is_empty() { return Some(by_sep(crate::code::separator(first))); }
         if let Some(i) = LANGS.iter().position(|l| l.ext.split(' ').any(|x| x == e)) { return Some(i); }
+        // app.log.1
+        if e.bytes().all(|c| c.is_ascii_digit()) && stem.to_lowercase().ends_with(".log") { return Some(by_id("log")); }
         if matches!(e.as_str(), "bak" | "old" | "orig" | "tmp" | "new" | "sample" | "example" | "template") { return by_file(stem, first); }
     }
     let f = first.trim_start_matches('\u{feff}');
@@ -323,6 +338,22 @@ pub fn paint(lang: usize, s: &str, st: u32, out: &mut Runs) -> u32 {
         Kind::Css => css(l, b, 0, st, out),
         Kind::Diff => { push(out, b.len(), match b { [b'+', ..] => STR, [b'-', ..] => KEY, [b'@', ..] => PROP, [b'd', b'i', b'f', b'f', ..] | [b'i', b'n', b'd', b'e', b'x', ..] => PRE, _ => PLAIN }); 0 }
         Kind::Tex => { tex(b, out); 0 }
+        Kind::Log => {
+            use crate::code::{goes_on, level, stamp, Level::*};
+            // What is under an error belongs to it.
+            let on = goes_on(s);
+            let c = match level(s) { Some(Error) => BAD, Some(Warn) => WARN, Some(Quiet) => DIM, Some(Info) => PLAIN, None if on => st as u8, None => PLAIN };
+            let n = if on { 0 } else { stamp(&s[..b.len()]) };
+            push(out, n, DIM);
+            push(out, b.len(), c);
+            c as u32
+        }
+        Kind::Csv => {
+            let (v, next) = crate::code::cells(&s[..crate::buf::floor(s, b.len())], sep(lang), st);
+            let k = crate::code::first(st);
+            for (i, c) in v.iter().enumerate() { push(out, c.start, DIM); push(out, c.end, [PLAIN, STR, TYPE, FUN, NUM][(i + k) % 5]); }
+            next
+        }
     };
     push(out, s.len(), PLAIN);
     end

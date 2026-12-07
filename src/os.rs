@@ -97,7 +97,7 @@ pub fn clip_rich(h: HWND, s: &str, html: &[u8], rtf: Option<&str>) -> bool {
 
 // ---- file boxes ----
 
-pub enum Ask { Open, Folder, Save(String) }
+pub enum Ask { Open, Folder, /** A folder, and what it is for. */ Named(&'static str), Save(String) }
 pub fn com() { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } }
 /// Windows' own box. Nothing chosen gives nothing.
 pub fn ask(h: HWND, what: Ask, dir: Option<&Path>) -> Vec<PathBuf> {
@@ -107,9 +107,10 @@ pub fn ask(h: HWND, what: Ask, dir: Option<&Path>) -> Vec<PathBuf> {
         unsafe {
             let d: IFileDialog = match &what { Ask::Save(_) => CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?.cast()?, _ => CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?.cast()? };
             let o = d.GetOptions()? | FOS_FORCEFILESYSTEM;
-            d.SetOptions(match &what { Ask::Open => o | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST, Ask::Folder => o | FOS_PICKFOLDERS, Ask::Save(_) => o | FOS_OVERWRITEPROMPT | FOS_NOTESTFILECREATE })?;
+            d.SetOptions(match &what { Ask::Open => o | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST, Ask::Folder | Ask::Named(_) => o | FOS_PICKFOLDERS, Ask::Save(_) => o | FOS_OVERWRITEPROMPT | FOS_NOTESTFILECREATE })?;
             if let Some(f) = dir.and_then(|d| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(d.as_os_str()), None).ok()) { d.SetFolder(&f)?; }
-            if !matches!(what, Ask::Folder) {
+            if let Ask::Named(n) = &what { d.SetTitle(&HSTRING::from(*n))?; }
+            if !matches!(what, Ask::Folder | Ask::Named(_)) {
                 let spec = |n: PCWSTR, s: PCWSTR| COMDLG_FILTERSPEC { pszName: n, pszSpec: s };
                 d.SetFileTypes(&[spec(windows_core::w!("All files"), windows_core::w!("*.*")), spec(windows_core::w!("Text files"), windows_core::w!("*.txt")), spec(windows_core::w!("Notes"), windows_core::w!("*.md"))])?;
             }

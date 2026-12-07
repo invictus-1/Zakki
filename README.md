@@ -37,6 +37,20 @@ For notes:
 
 ![A note with a table, tags and a picture, beside the list of open tasks](docs/tasks.png)
 
+For code and files:
+
+- **Errors you can click.** When a program you run names a file and a line, click it to go there. F4 goes to the next one.
+- **Snippets.** Type a short word such as `def` and press Tab for the whole block. Add your own with “My snippets”.
+- **Tables.** CSV files line up in columns, and can be sorted by one. The file itself only changes when you sort or type.
+- **JSON as a tree.** The outline shows JSON as a tree to fold, and can copy the path to a value.
+- **Logs.** Errors and warnings stand out. Show only those, or only the lines with a word.
+- **Colours.** A small swatch stands beside codes such as `#ff6655`.
+- **Git.** The margin marks what changed since the last commit, and you can compare with it. Zakki only reads the repository, and needs Git to be installed.
+- **Compare two folders.** See which files differ, and click one to see how.
+- **Try a regular expression.** It shows what matches as you type, and explains each part in plain words.
+
+![A log showing only its errors and warnings](docs/log.png)
+
 Also from Notepad++:
 
 - **Split view.** `Ctrl+\` puts two tabs side by side, `Ctrl+Shift+\` one above the other. F8 goes to the other half.

@@ -1,10 +1,11 @@
 //! Finishing words. Only ever adds the letters that are missing: nothing that was typed is replaced, and Enter stays Enter.
-use crate::{app::*, doc::{Doc, Why}, lang::{self, Kind, LANGS}};
+//! Only a snippet takes the place of its word. It is in the list first, and needs Tab.
+use crate::{app::*, doc::{Doc, Why}, lang::{self, Kind, LANGS}, snip};
 use std::{collections::HashMap, time::Instant};
 
 pub struct Words {
     id: u64, rev: u64, caret: usize, /** Where the word starts. */ start: usize, /** What was typed when the words were looked for. */ from: String, all: Vec<String>,
-    pub list: Vec<String>, pub sel: usize, /** The arrows chose one, so Enter takes it. */ pub moved: bool, /** Titles of notes. */ link: bool,
+    pub list: Vec<String>, pub sel: usize, /** The arrows chose one, so Enter takes it. */ pub moved: bool, /** Titles of notes. */ link: bool, /** The first one of the list is this. */ snip: Option<snip::Snip>,
 }
 /// How far from the caret words are looked for, each way.
 const FAR: usize = 512 << 10;
@@ -38,22 +39,23 @@ impl App {
                 for t in self.notes.iter().map(|n| &n.title).chain(self.tabs.iter().filter(|t| t.d.is_note()).map(|t| &t.d.name)) {
                     if list.len() < 50 && t.to_lowercase().starts_with(&low) && t.chars().count() > n && t.to_lowercase() != me && !list.contains(t) && !t.contains(['[', ']', '|', '#']) { list.push(t.clone()); }
                 }
-                self.words = Some(Words { id, rev, caret: h, start: a + k + 2, from, all: vec![], list, sel: 0, moved: false, link: true });
+                self.words = Some(Words { id, rev, caret: h, start: a + k + 2, from, all: vec![], list, sel: 0, moved: false, link: true, snip: None });
                 return;
             }
-            if !asked { return; }
         }
         let from = &line[line.char_indices().rev().take_while(|c| ident(c.1)).last().map_or(line.len(), |c| c.0)..];
         let start = h - from.len();
-        if from.chars().count() < if asked { 1 } else { 3 } || from.starts_with(|c: char| c.is_ascii_digit()) || kind == Kind::Text && !asked { return; }
         // In the middle of a word there is nothing to finish.
-        if d.buf.slice(h..d.buf.floor((h + 4).min(d.buf.len())).max(h)).starts_with(ident) { return; }
+        if from.is_empty() || d.buf.slice(h..d.buf.floor((h + 4).min(d.buf.len())).max(h)).starts_with(ident) { return; }
         // Comments and strings are for people. There the list stays away unless it is asked for.
-        if !asked && a == d.buf.line_start(l) { let st = d.state(l); let mut runs = vec![]; lang::paint(d.lang, &line, st, &mut runs); if runs.last().is_some_and(|r| matches!(r.1, lang::COM | lang::STR)) { return; } }
-        let (first, all) = match old { Some(w) if w.id == id && w.start == start && !w.link && from.starts_with(&w.from) => (w.from, w.all), _ => (from.to_string(), near(d, start, from)) };
-        let list: Vec<String> = all.iter().filter(|w| w.len() > from.len() && w.starts_with(from)).take(50).cloned().collect();
+        if !asked && !matches!(kind, Kind::Note | Kind::Text) && a == d.buf.line_start(l) { let st = d.state(l); let mut runs = vec![]; lang::paint(d.lang, &line, st, &mut runs); if runs.last().is_some_and(|r| matches!(r.1, lang::COM | lang::STR)) { return; } }
+        let snip = snip::offered(d.lang, from);
+        let none = from.chars().count() < if asked { 1 } else { 3 } || from.starts_with(|c: char| c.is_ascii_digit()) || matches!(kind, Kind::Text | Kind::Note) && !asked;
+        if none && snip.is_none() { return; }
+        let (first, all) = match old { _ if none => (from.to_string(), vec![]), Some(w) if w.id == id && w.start == start && !w.link && !w.all.is_empty() && from.starts_with(&w.from) => (w.from, w.all), _ => (from.to_string(), near(d, start, from)) };
+        let list: Vec<String> = snip.iter().map(|s| format!("{from}   {}", s.about())).chain(all.iter().filter(|w| w.len() > from.len() && w.starts_with(from)).take(50).cloned()).collect();
         if asked && list.is_empty() { self.said = Some((format!("No other word starts with “{from}”"), Instant::now())); }
-        self.words = Some(Words { id, rev, caret: h, start, from: first, all, list, sel: 0, moved: false, link: false });
+        self.words = Some(Words { id, rev, caret: h, start, from: first, all, list, sel: 0, moved: false, link: false, snip });
     }
     pub fn take_word(&mut self, k: usize) {
         if !self.words_on() { return; }
@@ -61,6 +63,7 @@ impl App {
         let Some(t) = w.list.get(k) else { return };
         let (rev, id) = (self.doc().rev, self.doc().id);
         let d = self.d();
+        if let Some(s) = w.snip.filter(|_| k == 0) { d.put_snippet(w.start..w.caret, &s.body); return self.touched(rev, id); }
         let n = d.buf.slice(w.start..w.caret).chars().count();
         let mut rest: String = t.chars().skip(n).collect();
         if w.link && !d.buf.slice(w.caret..d.buf.floor((w.caret + 2).min(d.buf.len())).max(w.caret)).starts_with("]]") { rest += "]]"; }

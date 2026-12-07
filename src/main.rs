@@ -5,6 +5,7 @@ mod access;
 mod app;
 mod buf;
 mod cmds;
+mod code;
 mod day;
 mod diff;
 mod doc;
@@ -13,6 +14,7 @@ mod enc;
 mod exec;
 mod find;
 mod gfx;
+mod git;
 mod glyphs;
 mod input;
 mod lang;
@@ -34,10 +36,12 @@ mod scene;
 mod setup;
 #[cfg(test)]
 mod shots;
+mod snip;
 mod spell;
 mod stick;
 mod store;
 mod tools;
+mod tree;
 mod update;
 mod view;
 mod word;
@@ -212,7 +216,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_SETCURSOR if lp as u32 & 0xffff == HTCLIENT => {
-            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => IDC_IBEAM, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
+            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => match a.split.as_ref().and_then(|s| Some(s.view.hit(&a.tabs[a.find(s.id)?].d, a.hover.0, a.hover.1).1)) { Some(view::On::Place(..)) => IDC_HAND, _ => IDC_IBEAM }, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
             SetCursor(LoadCursorW(null_mut(), c));
             return 1;
         }
@@ -257,7 +261,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_IME_REQUEST => {}
         WM_ACTIVATE => {
             let on = wp & 0xffff != 0;
-            with(h, |a| { a.active = on; if on && a.stick.is_some() { a.check(0); } if on && a.ready && !a.quick { let i = a.cur; a.check(i); if let Some(o) = a.split.as_ref().and_then(|s| a.find(s.id)).filter(|o| *o != a.cur) { a.check(o); } a.read_notes(); a.dirs.clear(); } if !on { a.let_go(); a.tip_on = false; } });
+            with(h, |a| { a.active = on; if on && a.stick.is_some() { a.check(0); } if on && a.ready && !a.quick { let i = a.cur; a.check(i); a.git_look(i, false); if let Some(o) = a.split.as_ref().and_then(|s| a.find(s.id)).filter(|o| *o != a.cur) { a.check(o); } a.read_notes(); a.dirs.clear(); } if !on { a.let_go(); a.tip_on = false; } });
             if !on { SetTimer(h, KEEP, 10, None); }
             busy(h);
         }
@@ -462,7 +466,7 @@ fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
         let scale = GetDpiForSystem() as f32 / 96.0;
         past::ON.store(set.past, Relaxed);
         let mut a = App::new(scale, set);
-        if !quick { lang::load_own(&App::langs_dir()); }
+        if !quick { lang::load_own(&App::langs_dir()); snip::load(); }
         (a.quick, a.alone) = (quick, alone);
         let stuck = stick.clone();
         if let Some(s) = stick { a.active = false; if !a.stick_up(s) { return; } } else if quick { quick::begin(&mut a); } else { let s = if alone { String::new() } else { store::session() }; a.restore(&s); open_all(&mut a, &want); }
