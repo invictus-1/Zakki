@@ -9,7 +9,7 @@ mod cmds;
 mod code;
 mod day;
 mod diff;
-mod doc; mod dress;
+mod doc; mod dress; mod grip; mod peek; mod ring; mod zip;
 mod draw;
 mod enc;
 mod exec;
@@ -185,7 +185,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if with(h, |a| { if a.hover != (x, y) { a.tip_on = false; } a.mouse_move(x, y) }) == Some(true) { redraw(h); SetTimer(h, TIP, 550, None); }
             if with(h, |a| a.pulling()) == Some(true) { SetTimer(h, PULL, 30, None); }
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | if m == WM_MOUSEMOVE { 0 } else { TME_NONCLIENT }, hwndTrack: h, dwHoverTime: 0 };
-            TrackMouseEvent(&mut t);
+            if !(cfg!(debug_assertions) && std::env::var_os("ZAKKI_HOLD").is_some()) { TrackMouseEvent(&mut t); }
             if m == WM_MOUSEMOVE { return 0; }
         }
         // Windows 11 shows its snap menu over the maximize button, so clicks on it arrive here.
@@ -220,7 +220,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_SETCURSOR if lp as u32 & 0xffff == HTCLIENT => {
-            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Side(_)) => IDC_SIZEWE, Some(Act::Edge) if a.drag == Drag::None => IDC_SIZEWE, _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => match a.split.as_ref().and_then(|s| Some(s.view.hit(&a.tabs[a.find(s.id)?].d, a.hover.0, a.hover.1).1)) { Some(view::On::Place(..)) => IDC_HAND, _ => IDC_IBEAM }, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
+            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Side(_)) => IDC_SIZEWE, _ if matches!(a.drag, Drag::Line(..)) => IDC_SIZENS, Some(Act::Grip(_)) if a.drag == Drag::None => IDC_SIZEALL, Some(Act::Edge) if a.drag == Drag::None => IDC_SIZEWE, _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => match a.split.as_ref().and_then(|s| Some(s.view.hit(&a.tabs[a.find(s.id)?].d, a.hover.0, a.hover.1).1)) { Some(view::On::Place(..)) => IDC_HAND, _ => IDC_IBEAM }, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
             SetCursor(LoadCursorW(null_mut(), c));
             return 1;
         }
@@ -284,11 +284,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 // After a while without a key the caret stays lit, and nothing runs at all.
                 BLINK => { let n = BLINKS.fetch_add(1, Relaxed); let on = with(h, |a| { a.lit = !a.lit || n > 18; a.active }) == Some(true); if n > 18 || !on { KillTimer(h, BLINK); } if let Some(v) = with(h, |a| a.view.carets.clone()) { for r in v.iter().take(50) { InvalidateRect(h, &RECT { left: r.x - 1, top: r.y - 1, right: r.right() + 1, bottom: r.bottom() + 1 }, 0); } } }
                 KEEP => { KillTimer(h, KEEP); with(h, |a| if a.drag == Drag::None { a.keep(false) } else { a.after.push(After::Keep) }); redraw(h); }
-                TIP => { KillTimer(h, TIP); with(h, |a| a.tip_on = true); redraw(h); }
+                TIP => { KillTimer(h, TIP); with(h, |a| { a.tip_on = true; a.peek_up(); }); redraw(h); }
                 PULL => { if with(h, |a| { let p = a.pulling(); if p { let (x, y) = a.hover; a.mouse_move(x, y); } p }) != Some(true) { KillTimer(h, PULL); } redraw(h); }
                 FOLLOW => { if with(h, |a| { let i = a.follow.and_then(|f| a.find(f)); if let Some(i) = i { a.check(i); } i.is_some() }) != Some(true) { KillTimer(h, FOLLOW); } redraw(h); }
                 GUARD => { if with(h, |a| a.watch()) != Some(true) { KillTimer(h, GUARD); } redraw(h); }
-                HOURS => { with(h, |a| if a.set.look { a.look(false) }); }
+                HOURS => { with(h, |a| { if a.set.look { a.look(false) } a.back_up(true); }); }
                 SAID => { KillTimer(h, SAID); redraw(h); }
                 _ => {}
             }
@@ -433,6 +433,7 @@ fn main() {
     if let Some(c) = update::from_args(&args).or_else(|| setup::from_args(&args)) { std::process::exit(c); }
     if has("--find-notes") { return place::print(&args[2..].join(" ")); }
     if has("--stay") { return quick::stay(); }
+    if has("--remind") { return ring::run(); }
     let raw = unsafe { let p = GetCommandLineW(); let mut n = 0; while *p.add(n) != 0 { n += 1; } String::from_utf16_lossy(std::slice::from_raw_parts(p, n)) };
     let (rest, notepad) = setup::after_me(&raw);
     if setup::hand_over(&raw) { return; }

@@ -161,6 +161,7 @@ impl App {
     }
     /// Ticks a task in the list. If its line is another by now, nothing happens.
     pub fn tick(&mut self, p: &Path, line: usize, text: &str) {
+        if self.comes_again(text) { return; }
         let done = self.change(p, |t| {
             let mut at = 0;
             for (i, s) in t.split_inclusive('\n').enumerate() { if i == line { return match s.find("[ ]").filter(|_| s.trim() == text) { Some(k) => vec![(at + k + 1..at + k + 2, "x".into())], None => vec![] }; } at += s.len(); }
@@ -168,6 +169,12 @@ impl App {
         });
         match done { Some((1, _)) => { for n in &mut self.notes { if find::same(&n.path, p) { std::sync::Arc::make_mut(&mut n.scan).tasks.retain(|x| x.0 != line); } } self.say("Done"); } _ => self.say("That task is not there any more") }
         self.read_notes();
+    }
+    /// A task that comes again stays open for the next time. True if this is one.
+    pub fn comes_again(&mut self, s: &str) -> bool {
+        let Some(a) = day::again(s) else { return false };
+        self.say(format!("Done. This comes again {}. To end it, take out the @every part.", day::say(a.next(day::now()), day::now())));
+        true
     }
     /// Opens a note at one of its lines.
     pub fn open_at(&mut self, p: &Path, line: usize) { self.over = Over::None; if self.open(p) { self.act(Act::Line(line)); } }

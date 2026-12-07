@@ -1,6 +1,6 @@
 //! The quick note: a small window over any app, opened by Ctrl+Alt+N. What is written goes to Inbox.md.
 //! A tiny helper waits for the keys, tells of reminders, and puts the sticky notes back when Windows starts.
-use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, setup, stick, store};
+use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, ring, setup, stick, store};
 use std::{fs, path::PathBuf, ptr::{null, null_mut}, sync::{Mutex, OnceLock}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Shell::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
@@ -96,7 +96,7 @@ pub fn keys() -> &'static str { if typed() { "Ctrl+Alt+Shift+N" } else { "Ctrl+A
 fn there() -> HWND { unsafe { FindWindowW(HELPER, null()) } }
 pub fn stop() { unsafe { let h = there(); if !h.is_null() { PostMessageW(h, WM_CLOSE, 0, 0); } } }
 /// Whether there is something for the helper to do.
-pub fn wanted() -> bool { store::Set::load().quick || day::next().is_some() || stick::any() }
+pub fn wanted() -> bool { store::Set::load().quick || day::next().is_some() || stick::any() || ring::any() }
 /// Only an installed Zakki starts with Windows.
 pub fn ensure() {
     let Some(e) = setup::is_installed() else { return };
@@ -128,12 +128,14 @@ fn hide(h: HWND) -> Option<String> { let s = SHOWN.lock().unwrap().take(); if s.
 fn look(h: HWND) {
     os::notes_again();
     let v = day::due();
-    if let Some(d) = v.first() {
+    ring::add(&v);
+    // On the whole screen a game or a film comes first: then only Windows tells of it, as quietly as it likes.
+    let waits = ring::any() && ring::busy();
+    if ring::any() && !waits { hide(h); if !v.is_empty() || !ring::open() { ring::show(); } }
+    if let Some(d) = v.first().filter(|_| waits) {
         let text = v.iter().map(|d| day::without(&d.line)).collect::<Vec<_>>().join("\n");
-        // Where the line stands in its note now.
-        let line = fs::read_to_string(&d.path).ok().and_then(|t| t.lines().position(|l| l.contains(&d.line))).unwrap_or(0);
         hide(h);
-        *SHOWN.lock().unwrap() = Some(if v.len() == 1 { format!("\"{}\" -n{}", d.path.display(), line + 1) } else { "--tasks".into() });
+        *SHOWN.lock().unwrap() = Some(if v.len() == 1 { day::place(d) } else { "--tasks".into() });
         tray(h, NIM_ADD, &if v.len() == 1 { "Reminder".to_string() } else { format!("{} reminders", v.len()) }, &text);
     }
     unsafe {
@@ -144,9 +146,12 @@ fn look(h: HWND) {
         match next {
             // A second past the minute, and never long, because a clock can be changed.
             Some(t) => { let mut s: SYSTEMTIME = std::mem::zeroed(); windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut s); SetTimer(h, 1, (((t - day::now()).clamp(1, 10) * 60 - s.wSecond as i64).max(1) * 1000 + 500) as u32, None); }
+            None if ring::any() => {}
             None => { KillTimer(h, 1); }
         }
-        if !on && next.is_none() && !stick::any() && SHOWN.lock().unwrap().is_none() { if setup::is_installed().is_some() { setup::Place::real().stay(false); } DestroyWindow(h); }
+        // A card that waits for a film to end, or that was closed without an answer.
+        if ring::any() { SetTimer(h, 1, 60_000.min(next.map_or(60_000, |t| ((t - day::now()).clamp(1, 10) * 60_000) as u32)), None); }
+        if !on && next.is_none() && !stick::any() && !ring::any() && SHOWN.lock().unwrap().is_none() { if setup::is_installed().is_some() { setup::Place::real().stay(false); } DestroyWindow(h); }
     }
     small();
 }
@@ -157,7 +162,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         // A click opens the note. One with the right button only takes the icon away.
         WM_TRAY => {
             let e = lp as u32 & 0xffff;
-            if matches!(e, NIN_BALLOONUSERCLICK | WM_LBUTTONUP | WM_RBUTTONUP) { if let Some(s) = hide(h) { if e != WM_RBUTTONUP { if let Some(p) = std::env::current_exe().ok().and_then(|x| os::start(&x, &s)) { AllowSetForegroundWindow(p); } } look(h); } }
+            if matches!(e, NIN_BALLOONUSERCLICK | WM_LBUTTONUP | WM_RBUTTONUP) { if let Some(s) = hide(h) { ring::clear(); if e != WM_RBUTTONUP { if let Some(p) = std::env::current_exe().ok().and_then(|x| os::start(&x, &s)) { AllowSetForegroundWindow(p); } } look(h); } }
             0
         }
         WM_DESTROY => { hide(h); PostQuitMessage(0); 0 }

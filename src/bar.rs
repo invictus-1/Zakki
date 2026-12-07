@@ -16,7 +16,7 @@ impl Doc {
 pub fn start(s: &str, txt: bool) -> (md::Line, usize) { let k = md::kind(s, 0); if !txt || matches!(k.0, md::Line::Task(_) | md::Line::Item | md::Line::Number) { k } else { (md::Line::Text, 0) } }
 
 const BAR: &[(&str, &str, &str, bool)] = &[
-    ("bold", path::BOLD, "Bold", true), ("italic", path::ITALIC, "Italic", true), ("underline", path::UNDER, "Underline", true), ("strike", path::STRIKE, "Cross out", true), ("highlight", path::MARKER, "Highlight", true), ("", "", "", true),
+    ("bold", path::BOLD, "Bold", true), ("italic", path::ITALIC, "Italic", true), ("underline", path::UNDER, "Underline", true), ("strike", path::STRIKE, "Cross out", true), ("mark-menu", path::MARKER, "Highlight", true), ("", "", "", true),
     ("heading", path::HEADING, "Heading: big, middle, small, none", false), ("list", path::LIST, "List", true), ("task", path::TASK, "Task", true), ("", "", "", true),
     ("link-web", path::LINK, "Make a link", false), ("mono", path::CODE, "Code", false), ("table", path::TABLE, "Table", false), ("remind", path::BELL, "Remind me of this line", false), ("date", path::DAYS, "Time and date", true), ("", "", "", true),
     ("text-more", path::MORE, "More for text", true),
@@ -41,7 +41,7 @@ impl App {
         let mut x = r.x + (r.w - wide(&v)) / 2;
         for (id, icon, name, _) in v {
             if id.is_empty() { self.cv.fill(R::new(x + gap / 2, r.y + self.cv.px(9.0), 1, r.h - self.cv.px(18.0)), t.line_strong); x += gap; continue; }
-            let k = self.keys_of(id);
+            let k = self.keys_of(if *id == "mark-menu" { "highlight" } else { id });
             let name = if k.is_empty() { name.to_string() } else { format!("{name} ({k})") };
             self.icon_btn(R::new(x, r.y + (r.h - b) / 2, b, b), icon, 15.0, &name, Act::Do(id), on.contains(id), false);
             x += b;
@@ -58,7 +58,7 @@ impl App {
         if txt && !d.styled { return vec![]; }
         let (k, n) = start(&s, txt);
         let mut v = match k { md::Line::Head(_) => vec!["heading"], md::Line::Task(_) => vec!["task"], md::Line::Item => vec!["list"], md::Line::Code | md::Line::Fence(_) => return vec![], _ => vec![] };
-        for p in if txt { md::spans_txt(&s) } else { md::spans(&s, n) } { if p.a <= m.start - a && m.end - a <= p.d && (p.b <= m.start - a && m.end - a <= p.c || !m.is_empty()) { match p.style { Style::Bold => v.push("bold"), Style::Italic => v.push("italic"), Style::Both => v.extend(["bold", "italic"]), Style::Under => v.push("underline"), Style::Strike => v.push("strike"), Style::Mark => v.push("highlight"), Style::Code => v.push("mono"), Style::Url => v.push("link-web"), _ => {} } } }
+        for p in if txt { md::spans_txt(&s) } else { md::spans(&s, n) } { if p.a <= m.start - a && m.end - a <= p.d && (p.b <= m.start - a && m.end - a <= p.c || !m.is_empty()) { match p.style { Style::Bold => v.push("bold"), Style::Italic => v.push("italic"), Style::Both => v.extend(["bold", "italic"]), Style::Under => v.push("underline"), Style::Strike => v.push("strike"), Style::Mark => v.push("mark-menu"), Style::Code => v.push("mono"), Style::Url => v.push("link-web"), _ => {} } } }
         v
     }
     /// This text file shows its bold words and lists from now on. Nothing in the file says so; Zakki remembers it.
@@ -128,16 +128,24 @@ impl App {
         if (today + 2..today + 7).contains(&monday) { v.push(("Next Monday".into(), monday * day::DAY + 9 * 60)); }
         v.push(("In a week".into(), (today + 7) * day::DAY + 9 * 60));
         let mut rows: Vec<Item> = v.into_iter().map(|(t, at)| Item { title: t, key: day::say(at, now), act: Act::Remind(at), on: false, dead: false, line: false }).collect();
+        // The same time of day as the line has already, if it has one.
+        let t = day::clock(day::find(&l).and_then(|r| day::read(&l[r.start + 1..], now)).map_or(9 * 60, |r| r.1));
+        let d = day::date(today).2;
+        let week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][day::weekday(today) as usize];
+        let nth = format!("{d}{}", match (d % 10, d / 10) { (1, 0 | 2 | 3) => "st", (2, 0 | 2) => "nd", (3, 0 | 2) => "rd", _ => "th" });
+        for (i, w) in ["day".to_string(), week.into(), nth].into_iter().enumerate() { rows.push(Item { title: if i == 2 { "Every month".into() } else { format!("Every {w}") }, key: if i == 2 { format!("{w}, {t}") } else { t.clone() }, act: Act::Again(format!("@every {} {t}", w.to_lowercase())), on: false, dead: false, line: i == 0 }); }
         rows.push(Item { title: "Choose a day".into(), key: String::new(), act: Act::Do("calendar"), on: false, dead: false, line: true });
         let (x, y) = self.hits.iter().find(|h| h.1 == Act::Do("remind")).map_or((self.cv.w / 2, self.cv.px(60.0)), |h| (h.0.x, h.0.bottom() + 2));
         self.over = Over::Menu { x, y, rows, sel: None, name: "remind" };
     }
     /// Writes the time behind the line. One that is there already is changed.
-    pub fn remind_at(&mut self, at: i64) {
+    pub fn remind_at(&mut self, at: i64) { self.remind_with(&stamp(at), at); }
+    pub fn remind_as(&mut self, s: &str) { if let Some((_, at, _)) = day::read(&s[1..], day::now()) { self.remind_with(s, at); } }
+    fn remind_with(&mut self, put: &str, at: i64) {
         let d = self.d();
         let l = d.buf.line_of(d.main().h);
         let (a, s) = (d.buf.line_start(l), d.buf.line(l));
-        let e = match day::find(&s) { Some(r) => (a + r.start..a + r.end, stamp(at)), None => { let n = s.trim_end().len(); (a + n..a + s.len(), format!(" {}", stamp(at))) } };
+        let e = match day::find(&s) { Some(r) => (a + r.start..a + r.end, put.to_string()), None => { let n = s.trim_end().len(); (a + n..a + s.len(), format!(" {put}")) } };
         let end = e.0.start + e.1.len() + a + s.len() - e.0.end;
         d.apply(vec![e], Then::At(vec![Sel::at(end)]), Why::Other);
         self.after.push(After::Keep);

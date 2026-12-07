@@ -671,7 +671,7 @@ impl Doc {
 
     // ---- folds ----
 
-    fn depth(&self, l: usize) -> Option<usize> {
+    pub fn depth(&self, l: usize) -> Option<usize> {
         let a = self.buf.line_start(l);
         let s = self.buf.slice(a..self.buf.line_end(l).min(self.buf.floor(a + 400)).max(a));
         if s.trim().is_empty() { return None; }
@@ -683,8 +683,11 @@ impl Doc {
         if self.huge() || l + 1 >= n { return None; }
         let end = n.min(l + 50_000);
         if self.is_note() {
-            let (d, _) = lang::outline(self.lang, &self.buf.line(l))?;
-            let e = (l + 1..end).find(|i| lang::outline(self.lang, &self.buf.line(*i)).is_some_and(|o| o.0 <= d)).unwrap_or(end) - 1;
+            // What looks like a heading inside a block of code is none.
+            let mut st = self.known(l);
+            let head = |i: usize, st: &mut u32| { let s = self.buf.line(i); let in_code = *st != 0; *st = crate::md::next(&s, *st); if in_code { None } else { lang::outline(self.lang, &s) } };
+            let (d, _) = head(l, &mut st)?;
+            let e = (l + 1..end).find(|i| head(*i, &mut st).is_some_and(|o| o.0 <= d)).unwrap_or(end) - 1;
             return (e > l).then_some(e);
         }
         let d = self.depth(l)?;
@@ -695,12 +698,13 @@ impl Doc {
     /// Quick to answer for every line on screen.
     pub fn can_fold(&self, l: usize) -> bool {
         if self.huge() { return false; }
-        if self.is_note() { return lang::outline(self.lang, &self.buf.line(l)).is_some(); }
+        if self.is_note() { return self.known(l) == 0 && lang::outline(self.lang, &self.buf.line(l)).is_some(); }
         let Some(d) = self.depth(l) else { return false };
         (l + 1..self.buf.lines().min(l + 20)).find_map(|i| self.depth(i)).is_some_and(|k| k > d)
     }
     pub fn fold(&mut self, l: usize) {
         if let Some(i) = self.folds.iter().position(|f| f.0 == l) { self.folds.remove(i); return; }
+        if self.is_note() { self.state(l); }
         if let Some(e) = self.fold_end(l) {
             self.folds.push((l, e));
             self.folds.sort();
@@ -738,6 +742,7 @@ impl Doc {
         self.folds.clear();
         (self.sift, self.flat) = (None, true);
         if !on || self.huge() { return; }
+        if self.is_note() { self.state(self.buf.lines() - 1); }
         let mut l = 0;
         let n = self.buf.lines().min(200_000);
         while l < n { match if self.can_fold(l) { self.fold_end(l) } else { None } { Some(e) => { self.folds.push((l, e)); l = e + 1; } None => l += 1 } }

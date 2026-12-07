@@ -42,7 +42,7 @@ fn inside(p: &Path) -> PathBuf {
     let notes = v.iter().filter(|e| e.path().is_file() && e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("md"))).count();
     if p.parent().is_some() && (v.is_empty() || p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("zakki")) || notes > 0 && notes * 2 >= files) { p.into() } else { p.join("Zakki") }
 }
-fn within(a: &Path, b: &Path) -> bool { let f = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase()); f(a).starts_with(f(b)) }
+pub fn within(a: &Path, b: &Path) -> bool { let f = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase()); f(a).starts_with(f(b)) }
 /// The note that this file is another version of, if a program that syncs made it.
 pub fn twin(p: &Path) -> Option<PathBuf> {
     let (stem, pc) = (p.file_stem()?.to_string_lossy().into_owned(), std::env::var("COMPUTERNAME").unwrap_or_default());

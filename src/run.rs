@@ -6,7 +6,7 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// What changes the text, so a read-only tab says no to it.
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "mark-menu", "remind", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
 const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "list", "heading", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
@@ -44,12 +44,15 @@ impl App {
             Act::Day(n) => self.day_note(n),
             Act::Month(by) => { let (y, m, _) = crate::day::date(crate::day::today()); let now = y * 12 + m - 1; let to = if self.month == 0 { now } else { self.month } + by; self.month = if by == 0 || to == now { 0 } else { to }; }
             Act::Password => {} // Picked in the palette, below.
-            Act::Divide | Act::Edge | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
+            Act::Divide | Act::Edge | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Grip(_) | Act::Roll(_) => {}
             Act::Away => { self.over = Over::None; self.catching = None; self.ring = None; self.focus = if self.every.on { Focus::Find } else { Focus::Page }; }
             Act::Do(id) => self.run(id),
             Act::Min => self.after.push(After::Command(SC_MINIMIZE)),
             Act::Max => self.after.push(After::Command(if self.maximized { SC_RESTORE } else { SC_MAXIMIZE })),
             Act::Close => self.leave(),
+            Act::Again(s) => { self.over = Over::None; self.remind_as(&s); }
+            Act::Mark(k) => { self.over = Over::None; self.highlight(k); }
+            Act::Fold(l) => { self.d().fold(l); }
             Act::Remind(t) => { self.over = Over::None; self.remind_at(t); }
             Act::DayAsk(n, w) => self.pal(Pal::Day(n, w), ""),
             Act::DayPut(n, w, q) => self.day_put(n, w, &q),
@@ -99,10 +102,10 @@ impl App {
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "tint" => &mut s.tint, "bar" => &mut s.bar, "ask" => &mut s.ask, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
+        let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "tint" => &mut s.tint, "peek" => &mut s.peek, "backup" => &mut s.backup, "bar" => &mut s.bar, "ask" => &mut s.ask, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "follow" => if on { match os::looks() { "sumi" => self.set.night = self.set.theme, "genko" => self.set.day = self.set.theme, _ => {} } }, "middle" => self.reveal(false), "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" | "sheet" | "swatch" | "tint" => self.forget(), "git" => { self.git.clear(); for t in &mut self.tabs { t.d.git = None; } let i = self.cur; self.git_look(i, true); } "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
+        match k { "backup" => self.back_up(true), "follow" => if on { match os::looks() { "sumi" => self.set.night = self.set.theme, "genko" => self.set.day = self.set.theme, _ => {} } }, "middle" => self.reveal(false), "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" | "sheet" | "swatch" | "tint" => self.forget(), "git" => { self.git.clear(); for t in &mut self.tabs { t.d.git = None; } let i = self.cur; self.git_look(i, true); } "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -117,6 +120,8 @@ impl App {
         let (a, s) = (d.buf.line_start(l), d.buf.line(l));
         let Some(i) = s.find('[').filter(|i| s.as_bytes().get(i + 2) == Some(&b']')) else { return };
         let new = if s.as_bytes()[i + 1] == b' ' { "x" } else { " " };
+        if new == "x" && self.comes_again(&s) { return; }
+        let d = self.d();
         d.apply(vec![(a + i + 1..a + i + 2, new.into())], Then::Stay, Why::Other);
         self.after.push(After::Keep);
     }
@@ -361,7 +366,8 @@ impl App {
             }
             "bold" => self.dress(md::Style::Bold),
             "italic" => self.dress(md::Style::Italic),
-            "highlight" => self.dress(md::Style::Mark),
+            "highlight" => { let k = self.set.hue; self.highlight(k); }
+            "mark-menu" => self.mark_menu(),
             "underline" => self.dress(md::Style::Under),
             "strike" => self.dress(md::Style::Strike),
             "mono" => self.dress(md::Style::Code),
@@ -450,6 +456,10 @@ impl App {
             "news" => { let u = self.release.as_ref().map_or(update::PAGE.into(), |r| r.page.clone()); self.call(move |h| { os::web(h, &u); }) }
             "notepad-back" => self.call(|h| { let m = crate::setup::notepad_back(h); crate::with(h, |a| { a.notepad = crate::setup::notepad_on(); a.say(m); }); }),
             "notepad" | "default-apps" => self.call(crate::setup::choose_types),
+            "backup" => self.back_up(false),
+            "backup-weekly" => { self.hush("backup", 0); self.set.backup = !self.set.backup; self.save_set(); self.say(if self.set.backup { "Your notes are backed up once a week now" } else { "No more weekly backups" }); self.back_up(true); }
+            "backup-show" => { let p = self.backups(); self.call(move |h| { let _ = std::fs::create_dir_all(&p); os::reveal(h, &p); }); }
+            "backup-place" => { let dir = self.backups(); self.call(move |h| { let v = os::ask(h, os::Ask::Named("Where to keep backups of your notes"), dir.parent()); crate::with(h, |a| if let Some(p) = v.into_iter().next() { if crate::place::within(&p, os::notes()) { a.say("Choose a folder that is not inside your notes"); } else { a.say(format!("Backups go to {} now", p.display())); a.set.backup_to = Some(p); a.save_set(); } }); }) }
             "notes-folder" => self.call(|h| { let _ = std::fs::create_dir_all(os::notes()); os::reveal(h, os::notes()); }),
             "quit" => self.leave(),
             _ => debug_assert!(false, "no command {id}"),

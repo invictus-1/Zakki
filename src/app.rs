@@ -17,7 +17,7 @@ pub enum Act {
     No, /** Outside of what is on top: closes it. */ Away, Do(&'static str), Min, Max, Close, Tab(u64), Shut(u64), Menu(&'static str), Pick(usize), Field(Focus),
     Panel(u8), Open(PathBuf), Dir(PathBuf), Line(usize), Page, Bar, Map, Gutter, Roll(usize), Opt(u8), Scope(u8), /** A match in a file, or the file itself. */ Found(usize, usize), Drop(usize), Hush(usize),
     Set(&'static str), Theme(usize), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
-    /** The other half of the window. */ Half, /** What is between the halves. */ Divide, /** The side panel's edge. */ Edge, /** Reminds of the line at the caret, then. */ Remind(i64), /** Something for a day: a note, a task, a reminder. Asks for the words, or puts them there. */ DayAsk(i64, u8), DayPut(i64, u8, String), /** Saves first, or not, and closes. */ Answer(bool), /** Closes a half: this one, or the other. */ HalfShut(bool), With(u64), WithFile(PathBuf), RunLine(String, bool), Macro(String, bool), NameMacro(String), NameLang(String), Word(usize),
+    /** The other half of the window. */ Half, /** What is between the halves. */ Divide, /** The side panel's edge. */ Edge, /** Reminds of the line at the caret, then. */ Remind(i64), /** The same, again and again. */ Again(String), /** A colour for a highlight. */ Mark(u8), /** The handle beside a line. */ Grip(usize), /** The arrow beside a heading. */ Fold(usize), /** Something for a day: a note, a task, a reminder. Asks for the words, or puts them there. */ DayAsk(i64, u8), DayPut(i64, u8, String), /** Saves first, or not, and closes. */ Answer(bool), /** Closes a half: this one, or the other. */ HalfShut(bool), With(u64), WithFile(PathBuf), RunLine(String, bool), Macro(String, bool), NameMacro(String), NameLang(String), Word(usize),
     /** Into a column: text, or numbers. */ Column(String, bool), Put(String), Color(u8), NameSet(String), /** A set of tabs: beside the others, instead of them, or away with it. */ Tabs(String, u8), DropFolder(PathBuf), /** The right word, or (true) a word to learn. */ Spell(String, bool),
     /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Rename(String), /** Opens or closes a part of the tree. */ Node(u64), /** A place in this text. */ Spot(usize), Snip(String), /** A pattern to search with. */ Try(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
 }
@@ -63,14 +63,14 @@ pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn:
 #[derive(Default, Clone, Copy)]
 pub struct Roll { pub top: i32, pub all: i32, pub r: R, pub thumb: R }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Drag { None, Text { word: Option<Range<usize>>, line: bool }, Column(usize, f32), Bar(i32), Map, Tab(u64), Field(Focus), Roll(usize, i32), /** Where in the bar it was taken hold of. */ Split(i32), /** The side panel's edge, and how far from it. */ Side(i32) }
+pub enum Drag { None, Text { word: Option<Range<usize>>, line: bool }, Column(usize, f32), Bar(i32), Map, Tab(u64), Field(Focus), Roll(usize, i32), /** Where in the bar it was taken hold of. */ Split(i32), /** The side panel's edge, and how far from it. */ Side(i32), /** Lines of a note, and the line they go before. */ Line((usize, usize), Option<usize>) }
 #[derive(Default)]
 pub struct Search { pub on: bool, pub replace: bool, pub opt: Opt, pub finder: Option<Finder>, pub bad: bool, pub hits: Vec<Range<usize>>, pub of: (u64, u64, u64), pub turn: u64, pub busy: bool, /** Go there when they are counted: which way. */ pub jump: Option<bool>, /** The same, for letters typed into the field. */ pub along: bool, /** The search that still counts. */ now: Arc<AtomicU64> }
 #[derive(Default)]
 pub struct Every { pub on: bool, /** Open tabs, notes, a folder. */ pub scope: u8, pub hits: Vec<Found>, pub shut: HashSet<usize>, pub get: Option<(mpsc::Receiver<News>, Arc<AtomicBool>)>, pub read: usize, pub many: bool, pub sel: usize, pub asked: String, pub undo: Vec<(PathBuf, Vec<u8>)> }
 #[derive(Clone, Debug)]
 pub enum Rec { Key(u32, bool, bool, bool), Type(String), /** A command, from a macro of Notepad++. */ Do(String) }
-pub enum Msg { Notes(Vec<Note>), Files(Vec<PathBuf>, Vec<PathBuf>), Spelled(Vec<(String, bool)>), Pic(crate::pic::Want, Arc<crate::pic::Pic>), Hits((u64, u64, u64), Vec<Range<usize>>), Side(String, HashSet<PathBuf>), Update(update::News), /** What a program that was run says, and how it ended. */ Out(u64, Vec<u8>), Ended(u64, Option<i32>), /** A file as it was committed. */ Git(u64, Option<Vec<u64>>), /** What differs between two folders. */ Folders(PathBuf, PathBuf, String), /** The notes are copied to another folder. */ Moved(PathBuf, crate::place::Map, Option<std::io::Error>) }
+pub enum Msg { Notes(Vec<Note>), /** The first lines of a linked note. */ Peek(String, Vec<String>), /** A backup, whether it was Zakki's own idea, and how it went. */ Backed(PathBuf, bool, std::io::Result<(usize, usize)>), Files(Vec<PathBuf>, Vec<PathBuf>), Spelled(Vec<(String, bool)>), Pic(crate::pic::Want, Arc<crate::pic::Pic>), Hits((u64, u64, u64), Vec<Range<usize>>), Side(String, HashSet<PathBuf>), Update(update::News), /** What a program that was run says, and how it ended. */ Out(u64, Vec<u8>), Ended(u64, Option<i32>), /** A file as it was committed. */ Git(u64, Option<Vec<u64>>), /** What differs between two folders. */ Folders(PathBuf, PathBuf, String), /** The notes are copied to another folder. */ Moved(PathBuf, crate::place::Map, Option<std::io::Error>) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Up { Idle, Looking, Newest, Out, Getting(u32), Ready(PathBuf), Failed(String) }
 
@@ -89,6 +89,7 @@ pub struct App {
     /** A note on the desktop, in this window. */ pub stick: Option<crate::stick::Stick>, pub due: Vec<crate::day::Due>, /** The month in the calendar, counted from year 0. 0 is this one. */ pub month: i64, /** What the list of earlier versions or deleted notes shows. */ pub past: Vec<(PathBuf, String, String)>, /** The version beside a tab. */ pub old: Option<(u64, PathBuf)>, /** A paste that was held back. */ pub held: Option<(u64, usize, String)>,
     pub git: HashMap<u64, crate::git::Git>, /** The line of the output that was gone to last. */ pub spot: Option<(u64, usize)>, /** The notes are being copied to another folder. */ pub moving: bool, /** Other versions of notes that were told about. */ pub twins: HashSet<PathBuf>, /** The JSON on top as a tree, and what was opened or closed in it. */ pub tree: ((u64, u64), std::rc::Rc<Vec<crate::tree::Node>>), pub turned: HashSet<u64>,
     /** A password typed once. */ pub pass: String, /** The field on top shows dots. */ pub secret: bool, /** The last key or click. */ pub used_at: Instant,
+    /** The link under the mouse. */ pub peek: Option<crate::peek::Peek>, /** A backup is being written. */ pub backing: bool, /** The note and its state that a pulled line is from. */ pub pulled: (u64, u64),
     pub after: Vec<After>, pub send: mpsc::Sender<Msg>, get: mpsc::Receiver<Msg>, count: usize, pub ready: bool,
 }
 
@@ -112,7 +113,7 @@ impl App {
             window: 0, cv: Canvas::new(scale, set.theme), keymap: cmds::keymap(&set.keys, set.npp), note_keys: cmds::note_keys(&set.keys, set.npp), tabs: vec![], cur: 0, used: vec![], closed: vec![], walk: None, view: View::default(), zoom: 1.0, focus: Focus::Page, over: Over::None, active: true, lit: true, maximized: false, full: false, calm: false,
             hits: vec![], nodes: vec![], layer: 0, hover: (-1, -1), press: None, drag: Drag::None, ring: None, tab_x: 0, tab_show: true, fields: Default::default(), field_at: Default::default(), search: Search::default(), every: Every::default(), notices: vec![], said: None,
             notes: vec![], side_hits: None, files: vec![], open_dirs: HashSet::new(), outline: Default::default(), clips: vec![], steps: vec![], recording: false, playing: false, rolls: Default::default(), chapter: 0, catching: None,
-            up: Up::Idle, release: None, offer: false, then_close: None, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, past: vec![], old: None, held: None, git: HashMap::new(), spot: None, moving: false, twins: HashSet::new(), tree: Default::default(), turned: HashSet::new(), pass: String::new(), secret: false, used_at: Instant::now(), after: vec![], send, get, count: 0, ready: false, set,
+            up: Up::Idle, release: None, offer: false, then_close: None, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, past: vec![], old: None, held: None, git: HashMap::new(), spot: None, moving: false, twins: HashSet::new(), tree: Default::default(), turned: HashSet::new(), pass: String::new(), secret: false, used_at: Instant::now(), peek: None, backing: false, pulled: (0, 0), after: vec![], send, get, count: 0, ready: false, set,
         }
     }
     pub fn d(&mut self) -> &mut Doc { &mut self.tabs[self.cur].d }
@@ -455,6 +456,7 @@ impl App {
         let alone = self.alone;
         std::thread::spawn(move || { if !alone { store::sweep(&ids); update::tidy(); } });
         if self.set.look { self.look(false); }
+        self.back_up(true);
     }
     pub fn look(&mut self, by_hand: bool) {
         if matches!(self.up, Up::Looking | Up::Getting(_) | Up::Ready(_)) { self.by_hand |= by_hand; return; }
@@ -487,6 +489,8 @@ impl App {
         while let Ok(m) = self.get.try_recv() {
             any = true;
             match m {
+                Msg::Peek(t, v) => self.peek_came(t, v),
+                Msg::Backed(p, own, r) => self.backed(p, own, r),
                 Msg::Pic(w, p) => crate::pic::came(w, p),
                 Msg::Moved(p, m, e) => self.notes_moved(p, m, e),
                 Msg::Notes(v) => { self.notes = v; self.remind(None); self.tell_twin(); if matches!(&self.over, Over::Pal { kind: Pal::Go, sel: 0, .. }) { self.fill(); } }
@@ -865,7 +869,7 @@ impl App {
     }
     pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
         let ids: &[&str] = match name {
-            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost", "notes-place"],
+            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost", "backup", "notes-place"],
             "File" => &["new", "open", "open-folder", "add-folder", "-", "save", "save-as", "save-all", "reload", "rename", "timeline", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
             "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "words", "snippet", "snippets", "sum", "hint", "chars"],
             "Lines" => &["duplicate", "join", "split", "line-up", "line-down", "delete-line", "comment", "-", "sort", "sort-down", "sort-number", "reverse", "dedupe", "no-empty", "trim", "number", "column", "hide"],

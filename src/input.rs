@@ -26,12 +26,15 @@ impl App {
             }
             Drag::Side(g) => { self.set.side_w = ((x + g) as f32 / self.cv.scale).round().clamp(store::SIDE_LEAST, store::SIDE_MOST); return true; }
             Drag::Split(g) => { if let Some(s) = &mut self.split { let a = s.all; s.share = (if s.down { (y - g - a.y) as f32 / a.h.max(1) as f32 } else { (x - g - a.x) as f32 / a.w.max(1) as f32 }).clamp(0.15, 0.85); } return true; }
+            Drag::Line(c, _) => { self.drag_line(c, y); return true; }
             Drag::None => {}
         }
+        let row = self.row_under(was.1 .0, was.1 .1) != self.row_under(x, y);
+        let link = self.peek_at(x, y);
         let to = self.at(x, y);
         if let (Over::Menu { sel, .. }, Some(Act::Pick(k))) = (&mut self.over, &to) { *sel = Some(*k); }
         // The gutter shows its fold marks only under the mouse.
-        was.0 != to || matches!(to, Some(Act::Gutter)) != self.view.gutter.has(was.1 .0, was.1 .1)
+        row || link || was.0 != to || matches!(to, Some(Act::Gutter)) != self.view.gutter.has(was.1 .0, was.1 .1)
     }
     fn top_line(&mut self, l: usize) { let o = self.opts(); let i = self.cur; let d = &mut self.tabs[i].d; (d.top, d.top_part, d.off) = (l.min(d.buf.lines() - 1), 0, 0.0); self.view.scroll(&mut self.cv, &mut self.tabs[i].d, 0.0, &o); }
     fn drag_text(&mut self, x: i32, y: i32, word: Option<std::ops::Range<usize>>, line: bool) {
@@ -55,13 +58,14 @@ impl App {
         match on { On::Check(_) | On::Unfold(_) | On::Place(..) => IDC_HAND, On::Picture(_) if ctrl => IDC_HAND, On::Link(_) | On::Url(_) | On::Tag(_) if ctrl || !here => IDC_HAND, _ => IDC_IBEAM }
     }
     /// Scrolls on while a selection is pulled past the edge.
-    pub fn pulling(&mut self) -> bool { let (a, y) = (self.view.area, self.hover.1); matches!(self.drag, Drag::Text { .. }) && (y < a.y || y > a.bottom()) }
+    pub fn pulling(&mut self) -> bool { let (a, y) = (self.view.area, self.hover.1); matches!(self.drag, Drag::Text { .. } | Drag::Line(..)) && (y < a.y || y > a.bottom()) }
     pub fn mouse_down(&mut self, x: i32, y: i32, clicks: u32, ctrl: bool, shift: bool, alt: bool) {
         self.used_at = std::time::Instant::now();
         self.commit();
         self.hover = (x, y);
         self.ring = None;
         self.walk = None;
+        self.peek = None;
         let a = self.at(x, y);
         let i = self.cur;
         let o = self.opts();
@@ -103,6 +107,7 @@ impl App {
                 self.drag = Drag::Text { word: Some(r), line: true };
                 return;
             }
+            Some(Act::Grip(l)) => { self.focus = Focus::Page; let d = self.d(); if l < d.buf.lines() { let c = d.chunk(l); self.pulled = (d.id, d.rev); self.drag = Drag::Line(c, None); } return; }
             Some(Act::Bar) => { let t = self.view.thumb; let g = if t.has(x, y) { y - t.y } else { t.h / 2 }; self.drag = Drag::Bar(g); self.mouse_move(x, y); return; }
             Some(Act::Map) => { self.drag = Drag::Map; self.mouse_move(x, y); return; }
             Some(Act::Roll(k)) => { let t = self.rolls[k].thumb; self.drag = Drag::Roll(k, if t.has(x, y) { y - t.y } else { t.h / 2 }); self.mouse_move(x, y); return; }
@@ -118,7 +123,7 @@ impl App {
         }
         self.press = a;
     }
-    pub fn mouse_up(&mut self, x: i32, y: i32) { let d = std::mem::replace(&mut self.drag, Drag::None); if matches!(d, Drag::Side(_)) { self.save_set(); } let a = self.at(x, y); if let (Drag::Tab(id), Some(Act::Half)) = (d, &a) { if self.doc().id == id { self.move_over(); } } if let Some(p) = self.press.take() { if a.as_ref() == Some(&p) { self.act(p); } } }
+    pub fn mouse_up(&mut self, x: i32, y: i32) { let d = std::mem::replace(&mut self.drag, Drag::None); if matches!(d, Drag::Side(_)) { self.save_set(); } if let Drag::Line(c, to) = d { return self.drop_line(c, to); } let a = self.at(x, y); if let (Drag::Tab(id), Some(Act::Half)) = (d, &a) { if self.doc().id == id { self.move_over(); } } if let Some(p) = self.press.take() { if a.as_ref() == Some(&p) { self.act(p); } } }
     pub fn mouse_lost(&mut self) { if matches!(self.drag, Drag::Side(_)) { self.save_set(); } self.drag = Drag::None; self.press = None; }
     pub fn mouse_middle(&mut self, x: i32, y: i32) { if let Some(Act::Tab(id) | Act::Shut(id)) = self.at(x, y) { self.close(id); } }
     pub fn mouse_right(&mut self, x: i32, y: i32) {
@@ -155,6 +160,7 @@ impl App {
         crate::spell::of(&s).into_iter().find(|r| a + r.start <= m.range().start && m.range().end <= a + r.end).filter(|r| !crate::spell::right(&s[r.clone()])).map(|r| (a + r.start..a + r.end, s[r].to_string()))
     }
     pub fn wheel(&mut self, by: f32, ctrl: bool, lines: f32) {
+        self.peek = None;
         if ctrl { if matches!(self.over, Over::None) { self.zoomed(if by > 0.0 { 1 } else { -1 }); } return; }
         let (x, y) = self.hover;
         if let (Some(Act::Tab(_) | Act::Shut(_)), true) = (self.at(x, y), y < self.cv.px(crate::draw::TITLE_H)) { self.tab_x -= (by * self.cv.px(84.0) as f32) as i32; return; }
@@ -185,6 +191,9 @@ impl App {
         self.lit = true;
         if matches!(k, 16..=18 | 20 | 91..=93 | 144 | 145 | 160..=165) { return false; }
         let chord = cmds::chord(k, ctrl, shift, alt);
+        self.peek = None;
+        // While a line is pulled, Esc leaves it where it was, and other keys wait.
+        if let Drag::Line(..) = self.drag { if k == 27 { self.drag = Drag::None; } return true; }
         self.moved = matches!(k, 0x21..=0x28);
         self.used_at = std::time::Instant::now();
         if self.quick && self.stick.is_none() && k == 27 { self.after.push(After::Quit); return true; }
@@ -273,7 +282,7 @@ impl App {
     }
     /// Moves the keyboard to the next thing that can be pressed.
     pub fn step(&mut self, on: bool) {
-        let v: Vec<Act> = { let mut v = vec![]; for h in &self.hits[self.layer.min(self.hits.len())..] { if !matches!(h.1, Act::No | Act::Away | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) | Act::Shut(_) | Act::Half | Act::Divide | Act::Edge | Act::Word(_) | Act::Min | Act::Max | Act::Close) && !v.contains(&h.1) { v.push(h.1.clone()); } } v };
+        let v: Vec<Act> = { let mut v = vec![]; for h in &self.hits[self.layer.min(self.hits.len())..] { if !matches!(h.1, Act::No | Act::Away | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Grip(_) | Act::Roll(_) | Act::Shut(_) | Act::Half | Act::Divide | Act::Edge | Act::Word(_) | Act::Min | Act::Max | Act::Close) && !v.contains(&h.1) { v.push(h.1.clone()); } } v };
         if v.is_empty() { return; }
         let now = self.ring.clone().or_else(|| (self.focus != Focus::Page).then_some(Act::Field(self.focus)));
         let i = now.and_then(|n| v.iter().position(|a| *a == n));

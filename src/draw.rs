@@ -3,7 +3,7 @@ use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind,
 use std::path::{Path, PathBuf};
 
 pub const TITLE_H: f32 = 40.0;
-const DISPLAY: Font = Font { fam: Fam::Display, px: 17.0, bold: true, italic: false };
+pub const DISPLAY: Font = Font { fam: Fam::Display, px: 17.0, bold: true, italic: false };
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look2 { Main, Plain, Ghost }
 use Look2::*;
@@ -196,6 +196,7 @@ impl App {
             n.name = format!("{name}, {}", if note { "note" } else { "text" });
             n.value = value;
             for (r, a) in [(self.view.gutter, Act::Gutter), (self.view.map, Act::Map), (self.view.bar, Act::Bar)] { if r.w > 0 { self.put(r, a, Role::Text, ""); } }
+            self.draw_grips(all);
             if self.search.on { self.draw_find(all); }
             if o.focus { if let Some(c) = self.view.carets.last() { self.comp_at = *c; } }
             if self.hint_on() { self.draw_hint(all); }
@@ -205,6 +206,7 @@ impl App {
         if !self.calm { self.draw_status(foot); }
         if self.offer && !self.calm && matches!(self.over, Over::None) { self.draw_offer(pane); }
         match &self.over { Over::None => {} Over::Menu { .. } => self.draw_menu(), Over::Pal { .. } => self.draw_pal(), Over::Settings => self.draw_settings(), Over::Ask { .. } => self.draw_ask() }
+        self.draw_peek();
         self.draw_tip();
         if self.set.spell && self.window != 0 { crate::spell::ask(&self.send, self.window); }
         if self.window != 0 { crate::pic::ask(&self.send, self.window); }
@@ -372,7 +374,7 @@ impl App {
         }
         let b = self.cv.px(30.0);
         r.tail(self.cv.px(4.0));
-        let open = match &self.over { Over::Menu { name, .. } => !matches!(*name, "tab" | "page" | "note" | "stick" | "day" | "remind" | "text-more"), _ => false };
+        let open = match &self.over { Over::Menu { name, .. } => !matches!(*name, "tab" | "page" | "note" | "stick" | "day" | "remind" | "marks" | "text-more"), _ => false };
         let dot = !self.offer && matches!(self.up, Up::Out | Up::Getting(_) | Up::Ready(_));
         let tip = |a: &App, id: &str, name: &str| { let k = a.keys_of(id); if k.is_empty() { name.to_string() } else { format!("{name} ({k})") } };
         let (go, side) = (tip(self, "go", "Go to a note or file"), tip(self, "side", "Sidebar"));
@@ -979,6 +981,8 @@ impl App {
             let ink = if row.dead { t.ink_faint } else { t.ink };
             let k = c.lead(self.cv.px(28.0));
             if row.on { let n = self.cv.px(14.0); self.cv.icon(path::CHECK, k.x + self.cv.px(6.0), c.y + (h - n) / 2, n, t.accent_ink); }
+            // The colour itself, with its line under it.
+            if let Act::Mark(m) = row.act { let n = self.cv.px(14.0); let (a, b) = crate::theme::marker(t, m); let z = R::new(k.x + self.cv.px(6.0), c.y + (h - n) / 2, n, n); self.cv.boxed(z, 3.0, a, b, 1.5); }
             c.tail(self.cv.px(8.0));
             if row.key == "›" { let n = self.cv.px(14.0); let z = c.tail(n); self.cv.icon(path::RIGHT, z.x, c.y + (h - n) / 2, n, t.ink_muted); } else { self.cv.text_r(KEY, c, t.ink_faint, &row.key); }
             self.cv.text(BODY, c, ink, &row.title);
@@ -1185,6 +1189,7 @@ impl App {
         let s = self.set.clone();
         self.toggle(q, "Bar with bold, lists and more", "Above notes and text files.", Act::Set("bar"), s.bar, false);
         self.toggle(q, "Colour bold and italic words in notes", "In colours of the theme. Code and crossed-out words have their own too.", Act::Set("tint"), s.tint, false);
+        self.toggle(q, "Show what a link leads to", "While the mouse rests on it: the first lines of a note, or where an address really goes. Nothing is opened or downloaded.", Act::Set("peek"), s.peek, false);
         self.toggle(q, "Keep the line you write in the middle", "Like a typewriter: the page moves, and your eyes stay where they are.", Act::Set("middle"), s.middle, false);
         self.toggle(q, "Word wrap", "Long lines of code go on below. Notes always do.", Act::Set("wrap"), s.wrap, false);
         self.toggle(q, "Line numbers", "", Act::Set("numbers"), s.numbers, false);
@@ -1217,6 +1222,9 @@ impl App {
         self.toggle(q, "Keep earlier versions of files", "For 90 days, only on this PC, also of deleted notes. Locked notes and files for keys or passwords are left out.", Act::Set("past"), s.past, false);
         let p = os::notes().display().to_string();
         self.offer_line(q, "Your notes", &p, &[("Move them", "notes-place"), ("Show the folder", "notes-folder")]);
+        let last = match crate::day::today() - s.backed { _ if s.backed == 0 => "No backup yet".to_string(), 0 => "Last backup: today".into(), 1 => "Last backup: yesterday".into(), n => format!("Last backup: {n} days ago") };
+        self.offer_line(q, "Backup of your notes", &last, &[("Back up now", "backup"), ("Choose the folder", "backup-place")]);
+        self.toggle(q, "Back up your notes every week", "One zip file, while Zakki is open. The last eight stay.", Act::Set("backup"), s.backup, false);
         let t = self.cv.th();
         let w = q.w;
         let text = "To have your notes on your phone, move them to a folder that OneDrive or Syncthing looks after. They are plain Markdown files, so any notes app for Markdown can open them there.";

@@ -55,7 +55,7 @@ fn inline(s: &str, from: usize) -> String {
         let inner = || inline(&s[..p.c], p.b);
         o += &match p.style {
             md::Style::Bold => format!("<b>{}</b>", inner()), md::Style::Italic => format!("<i>{}</i>", inner()), md::Style::Both => format!("<b><i>{}</i></b>", words()), md::Style::Strike => format!("<s>{}</s>", inner()), md::Style::Under => format!("<u>{}</u>", inner()),
-            md::Style::Mark => format!("<mark>{}</mark>", inner()), md::Style::Code => format!("<code>{}</code>", words()), md::Style::Link | md::Style::Tag => words(),
+            md::Style::Mark => match md::hue(s, &p) { 0 => format!("<mark>{}</mark>", inner()), k => format!("<mark style=\"background:{}\">{}</mark>", ["", "#c8ecc4", "#c5dffa", "#fbcfe3", "#dfd0f7"][k as usize], inner()) }, md::Style::Hue(_) => inner(), md::Style::Code => format!("<code>{}</code>", words()), md::Style::Link | md::Style::Tag => words(),
             md::Style::Url => { let u = md::target(s, &p); if ["http://", "https://", "mailto:"].iter().any(|h| u.to_lowercase().starts_with(h)) { format!("<a href=\"{}\">{}</a>", safe(u), words()) } else { words() } }
         };
         i = p.d;

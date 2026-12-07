@@ -90,10 +90,50 @@ fn named(s: &str, today: i64) -> Option<(usize, i64, bool)> {
     let y = (date(today).0..).take(9).find(|y| d <= length(*y, m) && number(*y, m, d) >= today)?;
     Some((v[1].1, number(y, m, d), true))
 }
+/// The day of the week that a word names, 0 for Monday.
+fn day_named(w: &str) -> Option<i64> { ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].iter().position(|d| *d == w || w.len() >= 3 && w.len() <= 5 && d.starts_with(w)).map(|i| i as i64) }
+/// A time of day behind a date, with the gap before it.
+fn behind(r: &str) -> Option<(usize, i64)> {
+    let gap = r.len() - r.trim_start_matches([' ', ',']).len();
+    let at = if r[gap..].starts_with("at ") { gap + 3 } else { gap };
+    hour(&r[at..]).filter(|_| gap > 0 && gap < 3).map(|(n, t)| (at + n, t))
+}
+/// What comes again and again: on some days of the week, or of the month, at a minute of the day.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Again { week: u8, month: u32, at: i64 }
+impl Again {
+    /// "every monday and friday 9:00", "every weekday", "every 1st 18:30". Gives its length too.
+    pub fn read(s: &str) -> Option<(usize, Again)> {
+        if !s.get(..5)?.eq_ignore_ascii_case("every") { return None; }
+        let (mut n, mut week, mut month) = (5, 0u8, 0u32);
+        loop {
+            let r = &s[n..];
+            let first = week == 0 && month == 0;
+            let Some(gap) = (if first { (r.starts_with(' ')).then_some(1) } else { [", and ", ", ", " and ", " & "].iter().find(|g| r.starts_with(**g)).map(|g| g.len()) }) else { break };
+            let word = r[gap..].split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
+            let w = word.to_lowercase();
+            let (a, b) = match w.as_str() {
+                "day" => (127, 0), "weekday" | "workday" => (31, 0), "weekend" => (96, 0),
+                _ => match (day_named(w.strip_suffix('s').filter(|x| x.ends_with("day")).unwrap_or(&w)), ["st", "nd", "rd", "th"].iter().find_map(|e| w.strip_suffix(e)).and_then(|d| d.parse::<u32>().ok()).filter(|d| (1..=31).contains(d))) { (Some(d), _) => (1 << d, 0), (_, Some(d)) => (0, 1 << d), _ => break },
+            };
+            (week, month, n) = (week | a, month | b, n + gap + word.len());
+        }
+        if week == 0 && month == 0 { return None; }
+        let t = behind(&s[n..]);
+        Some((n + t.map_or(0, |t| t.0), Again { week, month, at: t.map_or(9 * 60, |t| t.1) }))
+    }
+    /// The 31st is the last day of a shorter month.
+    fn on(&self, n: i64) -> bool { let (y, m, d) = date(n); let last = length(y, m); self.week >> weekday(n) & 1 == 1 || self.month >> d & 1 == 1 || d == last && self.month >> d > 1 && (d + 1..=31).any(|k| self.month >> k & 1 == 1) }
+    /// The first time after this one.
+    pub fn next(&self, t: i64) -> i64 { let d = t.div_euclid(DAY); (d..d + 64).find(|n| n * DAY + self.at > t && self.on(*n)).unwrap_or(d + 64) * DAY + self.at }
+}
+/// Whether the reminder in a line comes again.
+pub fn again(line: &str) -> Option<Again> { let r = find(line)?; Again::read(&line[r.start + 1..]).map(|a| a.1) }
 /// What stands behind an @: the length of it, when that is, and whether it depends on the day it was written.
 pub fn read(s: &str, now: i64) -> Option<(usize, i64, bool)> {
     let today = now.div_euclid(DAY);
     if let Some((n, t)) = hour(s) { let t = today * DAY + t; return Some((n, if t < now { t + DAY } else { t }, true)); }
+    if let Some((n, a)) = Again::read(s) { return Some((n, a.next(now), false)); }
     let word = s.split(|c: char| !(c.is_alphanumeric() || c == '-')).next().unwrap_or("");
     let w = word.to_lowercase();
     if w == "in" {
@@ -113,13 +153,10 @@ pub fn read(s: &str, now: i64) -> Option<(usize, i64, bool)> {
         (Some(y), Some(m), Some(d), _) if y > 1900 && y < 9999 && (1..=12).contains(&m) && d >= 1 && d <= length(y, m) => (number(y, m, d), false, false),
         (.., "today" | "tonight") => (today, true, false),
         (.., "tomorrow") => (today + 1, true, false),
-        _ => { let i = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].iter().position(|d| *d == w || w.len() >= 3 && w.len() <= 5 && d.starts_with(&w))? as i64; (today + (i - weekday(today)).rem_euclid(7), true, true) }
+        _ => { let i = day_named(&w)?; (today + (i - weekday(today)).rem_euclid(7), true, true) }
     } };
     let len = date.map_or(word.len(), |d| d.0);
-    let r = &s[len..];
-    let gap = r.len() - r.trim_start_matches([' ', ',']).len();
-    let at = if r[gap..].starts_with("at ") { gap + 3 } else { gap };
-    let (n, t) = match hour(&r[at..]).filter(|_| gap > 0 && gap < 3) { Some((n, t)) => (len + at + n, t), None => (len, if w == "tonight" { 20 * 60 } else { 9 * 60 }) };
+    let (n, t) = match behind(&s[len..]) { Some((n, t)) => (len + n, t), None => (len, if w == "tonight" { 20 * 60 } else { 9 * 60 }) };
     let t = day * DAY + t;
     // "Monday", said on a Monday, is the next one once the time is over.
     Some((n, if names && t < now { t + 7 * DAY } else { t }, loose))
@@ -149,7 +186,16 @@ pub fn without(s: &str) -> String { match find(s) { Some(r) => crate::md::plain(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Due { pub at: i64, pub path: PathBuf, pub line: String }
 fn file() -> PathBuf { os::home().join("reminders.txt") }
-pub fn load() -> Vec<Due> { fs::read_to_string(file()).unwrap_or_default().lines().filter_map(|l| { let mut f = l.splitn(3, '\t'); Some(Due { at: f.next()?.parse().ok()?, path: f.next()?.into(), line: f.next()?.into() }) }).collect() }
+/// Those that were put off.
+fn late() -> PathBuf { os::home().join("later.txt") }
+/// What is open now. One that comes again has the time of its next.
+pub fn load() -> Vec<Due> { let n = now(); let mut v = list(&file()); for d in &mut v { if let Some(a) = again(&d.line) { d.at = a.next(n); } } v.sort_by_key(|d| d.at); v }
+/// Puts one off.
+pub fn later(d: Due) { let mut v = list(&late()); v.retain(|o| o.path != d.path || o.line != d.line); v.push(d); put_list(&late(), &v); }
+/// The note and the line of it, for a start of Zakki.
+pub fn place(d: &Due) -> String { let line = fs::read_to_string(&d.path).ok().and_then(|t| t.lines().position(|l| l.contains(&d.line))).unwrap_or(0); format!("\"{}\" -n{}", d.path.display(), line + 1) }
+pub fn put_list(p: &Path, v: &[Due]) { if v.is_empty() { let _ = fs::remove_file(p); return; } let t: String = v.iter().map(|d| format!("{}\t{}\t{}\n", d.at, d.path.display(), d.line)).collect(); let _ = os::write(p, false, |w| w.write_all(t.as_bytes())); }
+pub fn list(p: &Path) -> Vec<Due> { fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| { let mut f = l.splitn(3, '\t'); Some(Due { at: f.next()?.parse().ok()?, path: f.next()?.into(), line: f.next()?.into() }) }).collect() }
 /// The reminders of one note. One that was there before keeps its time, so "tomorrow" stays the day that was meant.
 pub fn settle(old: &[Due], path: &Path, lines: &[String], now: i64) -> Vec<Due> {
     let mine: Vec<&Due> = old.iter().filter(|d| d.path == path).collect();
@@ -169,7 +215,7 @@ pub fn settle(old: &[Due], path: &Path, lines: &[String], now: i64) -> Vec<Due> 
 /// Writes the list if it is another, and tells the helper. With `all`, notes that are not named have none.
 /// Gives the ones that are new.
 pub fn put(notes: &[(&Path, &Scan)], all: bool) -> Vec<Due> {
-    let (was, now) = (load(), now());
+    let (was, now) = (list(&file()), now());
     // A note with a new name keeps its reminders.
     let old: Vec<Due> = was.iter().cloned().map(|mut d| { if !d.path.exists() { if let Some(n) = notes.iter().find(|n| n.1.due.contains(&d.line)) { d.path = n.0.into(); } } d }).collect();
     let mut v: Vec<Due> = if all { vec![] } else { old.iter().filter(|d| !notes.iter().any(|n| n.0 == d.path)).cloned().collect() };
@@ -181,15 +227,20 @@ pub fn put(notes: &[(&Path, &Scan)], all: bool) -> Vec<Due> {
     crate::quick::poke();
     v.into_iter().filter(|d| d.at >= now && !old.iter().any(|o| o.path == d.path && o.at == d.at)).collect()
 }
+/// Which of them come due after one time and up to another. What comes again rings once, however often it was missed, and never for a time before it was written.
+fn ringing(v: Vec<Due>, last: i64, now: i64) -> Vec<Due> { v.into_iter().map(|d| match again(&d.line) { Some(a) => Due { at: a.next(last.max(d.at - 1)), ..d }, None => d }).filter(|d| d.at > last && d.at <= now).collect() }
 /// What has come due since the last look. The first look ever only notes the time.
 pub fn due() -> Vec<Due> {
     let (f, now) = (os::home().join("reminded.txt"), now());
     let last = fs::read_to_string(&f).ok().and_then(|t| t.trim().parse::<i64>().ok());
-    let v = match last { Some(l) => load().into_iter().filter(|d| d.at > l && d.at <= now).collect(), None => vec![] };
+    let mut v = match last { Some(l) => ringing(list(&file()), l, now), None => vec![] };
+    // Those put off ring too, unless their line is gone or done by now.
+    let (ring, wait): (Vec<Due>, Vec<Due>) = list(&late()).into_iter().partition(|d| d.at <= now);
+    if !ring.is_empty() { put_list(&late(), &wait); v.extend(ring.into_iter().filter(|d| fs::read_to_string(&d.path).map_or(true, |t| t.contains(&d.line)))); }
     if last != Some(now) { let _ = os::write(&f, false, |w| w.write_all(now.to_string().as_bytes())); }
     v
 }
-pub fn next() -> Option<i64> { let n = now(); load().into_iter().map(|d| d.at).find(|t| *t > n) }
+pub fn next() -> Option<i64> { let n = now(); load().into_iter().map(|d| d.at).filter(|t| *t > n).chain(list(&late()).into_iter().map(|d| d.at.max(n + 1))).min() }
 
 #[cfg(test)]
 mod tests {
@@ -210,6 +261,23 @@ mod tests {
         for s in ["aya", "", "in", "in 5 apples", "in x", "25:00", "9", "2026-13-01", "2026-02-30", "example.com", "monkey", "todayish", "日本", "in 日", "12 apples", "31 feb", "may", "may 9:30", "12  "] { assert_eq!(f(s), None, "{s}"); }
         assert_eq!(find("- [ ] call Aya (@tomorrow 9:00)"), Some(16..30));
         assert_eq!(find("me@tomorrow.com and @aya"), None);
+    }
+    #[test]
+    fn some_come_again() {
+        // A Monday, at ten.
+        let mon = number(2026, 12, 7) * DAY;
+        let now = mon + 600;
+        for (s, what, at) in [("every day 9:00 x", "every day 9:00", DAY + 540), ("every day 11:30", "every day 11:30", 690), ("Every Monday", "Every Monday", 7 * DAY + 540), ("every mondays at 10:30,", "every mondays at 10:30", 630), ("every tue and fri 8:00", "every tue and fri 8:00", DAY + 480), ("every monday and buy milk", "every monday", 7 * DAY + 540), ("every weekday 7am", "every weekday 7am", DAY + 420), ("every weekend", "every weekend", 5 * DAY + 540), ("every 1st 18:30", "every 1st 18:30", 25 * DAY + 1110), ("every 31st", "every 31st", 24 * DAY + 540)] { assert_eq!(read(s, now).map(|r| (&s[..r.0], r.1 - mon)), Some((what, at)), "{s}"); }
+        for s in ["everyone", "every", "every ", "every one", "every 5", "every 32nd", "every日", "ever", "every  day"] { assert_eq!(read(s, now).map(|r| r.0), None, "{s}"); }
+        let a = Again::read("every 31st").unwrap().1;
+        let feb = a.next(number(2027, 2, 1) * DAY);
+        assert_eq!((date(feb / DAY), date(a.next(feb) / DAY)), ((2027, 2, 28), (2027, 3, 31)));
+        // It rings each time, once after a holiday, and not for a time before it was written.
+        let v = settle(&[], Path::new("C:\\n.md"), &["- [ ] water @every day 9:00".into()], now);
+        assert_eq!((v[0].at - mon, without(&v[0].line).as_str()), (DAY + 540, "water"));
+        let at = |last: i64, now: i64| ringing(v.clone(), last, now).iter().map(|d| d.at - mon).collect::<Vec<_>>();
+        assert_eq!((at(mon - 9 * DAY, now), at(now, mon + DAY + 540), at(mon + DAY + 540, mon + DAY + 541), at(mon + DAY + 540, mon + 2 * DAY + 540), at(now, mon + 20 * DAY).len()), (vec![], vec![DAY + 540], vec![], vec![2 * DAY + 540], 1));
+        assert_eq!(settle(&v, Path::new("C:\\n.md"), &["- [ ] water @every day 9:00".into()], now + 5 * DAY), v);
     }
     #[test]
     fn tomorrow_stays_the_day_that_was_meant() {

@@ -391,6 +391,14 @@ impl View {
         if d.fold_at(s.at.0).is_some() && px > r.text.w && !below { on = On::Unfold(s.at.0); }
         (p, on)
     }
+    /// The lines on screen: each with its place and kind.
+    pub fn rows(&self) -> Vec<(usize, R, md::Line)> { self.seen.iter().filter(|s| s.at.1 == 0).map(|s| (s.at.0, R::new(self.area.x, s.y as i32, self.area.w, s.row.h as i32), s.row.kind)).collect() }
+    pub fn row_at(&self, y: i32) -> Option<usize> { self.seen.iter().find(|s| y as f32 >= s.y && (y as f32) < s.y + s.row.h && y < self.area.bottom()).map(|s| s.at.0) }
+    /// The first row of words in a line.
+    pub fn first_of(&self, l: usize) -> Option<R> { let s = self.seen.iter().find(|s| s.at == (l, 0))?; let (_, y, h) = s.row.text.at(0); Some(R::new(self.area.x, (s.y + s.row.pad + y) as i32, self.area.w, h as i32)) }
+    /// The line before which something lands that is let go at this height.
+    pub fn gap_at(&self, d: &Doc, y: i32) -> usize { let Some(s) = self.seen.iter().find(|s| (y as f32) < s.y + s.row.h).or(self.seen.last()) else { return 0 }; let l = s.at.0; if (y as f32) < s.y + s.row.h / 2.0 { l } else { d.down(l).unwrap_or(d.buf.lines()) } }
+    pub fn gap_y(&self, l: usize) -> Option<i32> { self.seen.iter().find(|s| s.at.0 >= l).map(|s| s.y as i32).or_else(|| self.seen.last().map(|s| (s.y + s.row.h) as i32)) }
     /// The line whose gutter is at this height.
     pub fn line_at(&self, y: i32) -> usize { self.seen.iter().rev().find(|s| y as f32 >= s.y).or(self.seen.first()).map_or(0, |s| s.at.0) }
     /// A caret for every line between two points, for a block of text.
@@ -541,6 +549,17 @@ impl View {
         }
         for (a, st) in &r.deco { match st {
             md::Style::Mark => for b in r.text.boxes(a.clone()) { let q = rect(&b); let h = (q.h as f32 * 0.78) as i32; cv.round(R::new(q.x - cv.px(2.0), q.y + (q.h - h) / 2, q.w + cv.px(4.0), h), 2.0, t.mark); },
+            // Each colour has its own line under it too, for eyes that see colours differently.
+            md::Style::Hue(c) => for b in r.text.boxes(a.clone()) {
+                let q = rect(&b);
+                let (h, n) = ((q.h as f32 * 0.78) as i32, cv.px(1.5).max(1));
+                let (back, line) = crate::theme::marker(t, *c);
+                let f = R::new(q.x - cv.px(2.0), q.y + (q.h - h) / 2, q.w + cv.px(4.0), h);
+                cv.round(f, 2.0, back);
+                let (dash, gap) = match c { 2 => (n * 2, n * 2), 3 => (n * 6, n * 3), _ => (f.w, 0) };
+                let mut x = f.x;
+                while x < f.right() { let w = dash.min(f.right() - x).max(1); cv.fill(R::new(x, f.bottom() - n, w, n), line); if *c == 4 { cv.fill(R::new(x, f.bottom() - n * 3, w, n), line); } x += (dash + gap).max(1); }
+            },
             md::Style::Code => for b in r.text.boxes(a.clone()) { let q = rect(&b); let h = (q.h as f32 * 0.78) as i32; cv.boxed(R::new(q.x - cv.px(4.0), q.y + (q.h - h) / 2, q.w + cv.px(8.0), h), 2.0, t.surface, t.line, 1.0); },
             _ => {}
         } }
@@ -721,7 +740,7 @@ impl<'a> Build<'a> {
             let code = has(md::Style::Code);
             let f = Font { fam: if code { Fam::Code } else { font.fam }, px: if code { font.px * 14.0 / 16.0 } else { font.px }, bold: font.bold || first && !bar || has(md::Style::Bold) || has(md::Style::Both), italic: font.italic || has(md::Style::Italic) || has(md::Style::Both) };
             if f != font { looks.push(Look { at: r.clone(), font: f }); }
-            for p in on { self.deco.push((r.clone(), p.style)); }
+            for p in on { self.deco.push((r.clone(), match (p.style, md::hue(s, p)) { (md::Style::Mark, k) if k > 0 => md::Style::Hue(k), (st, _) => st })); }
         }
         if done { self.deco.push((0..self.u.len() as u32, md::Style::Strike)); }
     }

@@ -4,9 +4,9 @@ use std::ops::Range;
 
 type Edit = (Range<usize>, String);
 
-fn marks(w: Style) -> (&'static str, &'static str) { match w { Style::Bold => ("**", "**"), Style::Italic => ("*", "*"), Style::Strike => ("~~", "~~"), Style::Under => ("<u>", "</u>"), Style::Code => ("`", "`"), _ => ("==", "==") } }
+fn marks(w: Style) -> (&'static str, &'static str) { match w { Style::Bold => ("**", "**"), Style::Italic => ("*", "*"), Style::Strike => ("~~", "~~"), Style::Under => ("<u>", "</u>"), Style::Code => ("`", "`"), Style::Hue(1) => ("==", "=={green}"), Style::Hue(2) => ("==", "=={blue}"), Style::Hue(3) => ("==", "=={pink}"), Style::Hue(4) => ("==", "=={purple}"), _ => ("==", "==") } }
 fn star(w: Style) -> bool { matches!(w, Style::Bold | Style::Italic) }
-fn is(p: &Span, w: Style) -> bool { p.style == w || p.style == Style::Both && star(w) }
+fn is(p: &Span, w: Style) -> bool { p.style == w || p.style == Style::Mark && matches!(w, Style::Hue(_)) || p.style == Style::Both && star(w) }
 /// Takes one style off. Of *** one stays.
 fn strip(p: &Span, w: Style) -> [Edit; 2] { let rest = if p.style != Style::Both { "" } else if w == Style::Bold { "*" } else { "**" }; [(p.a..p.b, rest.into()), (p.c..p.d, rest.into())] }
 
@@ -110,6 +110,32 @@ impl App {
         if e.is_empty() { d.sels = new; } else { d.apply(e, Then::At(new), Why::Other); }
         self.reveal(false);
     }
+    /// Highlights in a colour. Words that have another one change to it; with the same one, it goes.
+    pub fn highlight(&mut self, k: u8) {
+        if self.set.hue != k { self.set.hue = k; self.save_set(); }
+        let txt = !self.doc().is_note();
+        let mut e: Vec<Edit> = vec![];
+        for x in self.doc().sels.clone() {
+            let r = x.range();
+            let l = self.doc().buf.line_of(r.start);
+            let Some((at, s, from, _)) = self.wordy(l).filter(|_| self.doc().dresses()) else { continue };
+            for p in md::read(&s, from.min(s.len()), txt) { if p.style == Style::Mark && at + p.a <= r.start && r.end <= at + p.d && md::hue(&s, &p) != k { e.push((at + p.c + 2..at + p.d, md::MARKS[k as usize % 5].into())); } }
+        }
+        e.sort_by_key(|e| e.0.start);
+        e.dedup();
+        if e.is_empty() { return self.dress(Style::Hue(k)); }
+        let d = self.d();
+        let to = d.sels.iter().map(|x| Sel::new(moved(&e, x.a, false), moved(&e, x.h, false))).collect();
+        d.apply(e, Then::At(to), Why::Other);
+        self.reveal(false);
+    }
+    /// The colours to choose from.
+    pub fn mark_menu(&mut self) {
+        let k = self.keys_of("highlight");
+        let rows = ["Yellow", "Green", "Blue", "Pink", "Purple"].iter().enumerate().map(|(i, n)| Item { title: n.to_string(), key: if i as u8 == self.set.hue { k.clone() } else { String::new() }, act: Act::Mark(i as u8), on: false, dead: false, line: false }).collect();
+        let (x, y) = self.hits.iter().find(|h| h.1 == Act::Do("mark-menu")).map_or((self.cv.w / 2, self.cv.px(60.0)), |h| (h.0.x, h.0.bottom() + 2));
+        self.over = Over::Menu { x, y, rows, sel: None, name: "marks" };
+    }
     /// The selected words become a link. An address that was copied goes in at once.
     pub fn link_words(&mut self) {
         if !self.doc().is_note() { return self.say("Links like this are for notes"); }
@@ -165,7 +191,7 @@ mod tests {
             ("a [word] b", Bold, "a **[word]** b"), ("a **[word]** b", Bold, "a [word] b"), ("a [**word**] b", Bold, "a [word] b"),
             // Bold and italic do not undo each other.
             ("**[word]**", Italic, "***[word]***"), ("***[word]***", Italic, "**[word]**"), ("***[word]***", Bold, "*[word]*"), ("*[word]*", Bold, "***[word]***"), ("*a [b] c*", Bold, "***a [b] c***"),
-            ("~~[a]~~", Under, "~~<u>[a]</u>~~"), ("<u>[a b]</u>", Under, "[a b]"), ("[a]", Code, "`[a]`"), ("[日本]語", Mark, "==[日本]==語"),
+            ("~~[a]~~", Under, "~~<u>[a]</u>~~"), ("<u>[a b]</u>", Under, "[a b]"), ("[a]", Code, "`[a]`"), ("[日本]語", Mark, "==[日本]==語"), ("[a] b", Hue(1), "==[a]=={green} b"), ("==[a]=={blue} b", Hue(1), "[a] b"), ("a |", Hue(3), "a ==|=={pink}"), ("a ==|=={pink}", Hue(3), "a |"), ("==a|=={green} b", Hue(1), "==a=={green}| b"),
             // Spaces stay outside, and the marks of a list too.
             ("a[ word ]b", Bold, "a[ **word** ]b"), ("[   ]", Bold, "[   ]"),
             ("[a **b** c]", Bold, "**[a b c]**"),

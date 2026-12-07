@@ -61,10 +61,14 @@ pub fn list(s: &str) -> Option<(usize, String)> {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Style { Bold, Italic, Both, Strike, Under, Code, Mark, /** To a note. */ Link, Url, Tag }
+pub enum Style { Bold, Italic, Both, Strike, Under, Code, Mark, /** A highlight in one of the colours. Never in what is read, only for what is drawn or asked for. */ Hue(u8), /** To a note. */ Link, Url, Tag }
 /// A styled stretch: marks from `a` to `b`, words from `b` to `c`, marks to `d`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Span { pub style: Style, pub a: usize, pub b: usize, pub c: usize, pub d: usize }
+
+/// The colours of a highlight, as they stand behind it: ==words=={green}. The first has no name.
+pub const MARKS: [&str; 5] = ["", "{green}", "{blue}", "{pink}", "{purple}"];
+pub fn hue(s: &str, p: &Span) -> u8 { MARKS.iter().skip(1).position(|m| s[p.c..p.d].ends_with(m)).map_or(0, |i| i as u8 + 1) }
 
 pub fn spans(s: &str, from: usize) -> Vec<Span> { read(s, from, false) }
 /// For text files. Only what hardly ever stands there by chance: no underscores, tags or links to notes.
@@ -92,7 +96,7 @@ pub fn read(s: &str, from: usize, txt: bool) -> Vec<Span> {
             b'_' if !word(i) => pair("__", "__", Style::Bold).or_else(|| pair("_", "_", Style::Italic)).filter(|p| !s[p.d..].starts_with(|c: char| c.is_alphanumeric())),
             b'~' => pair("~~", "~~", Style::Strike),
             b'<' => pair("<u>", "</u>", Style::Under),
-            b'=' => pair("==", "==", Style::Mark),
+            b'=' => pair("==", "==", Style::Mark).map(|mut p| { if let Some(m) = MARKS.iter().skip(1).find(|m| s[p.d..].starts_with(**m)) { p.d += m.len(); } p }),
             b'[' => pair("[[", "]]", Style::Link).map(|mut p| { if let Some(k) = s[p.b..p.c].find('|') { p.b += k + 1; } p }).or_else(|| {
                 let m = i + s[i..].find("](")?;
                 let e = m + s[m..].find(')')?;
@@ -155,7 +159,7 @@ mod tests {
     #[test]
     fn text_files_keep_their_stars() {
         for s in ["2*3*4", "*.txt, *.log", "a_b_c __init__", "[[x]] #tag `a`", "**********", "/* a */", "== Title ==", "C:\\*a", "* one * two"] { assert_eq!(spans_txt(s), vec![], "{s}"); }
-        for (s, st) in [("a **b** c", Style::Bold), ("日本**語**です", Style::Bold), ("*so*", Style::Italic), ("a *b c*.", Style::Italic), ("<u>a</u>", Style::Under), ("~~a~~", Style::Strike), ("==a==", Style::Mark), ("see https://example.com now", Style::Url)] { assert_eq!(spans_txt(s).iter().map(|p| p.style).collect::<Vec<_>>(), [st], "{s}"); }
+        for (s, st) in [("a **b** c", Style::Bold), ("日本**語**です", Style::Bold), ("*so*", Style::Italic), ("a *b c*.", Style::Italic), ("<u>a</u>", Style::Under), ("~~a~~", Style::Strike), ("==a==", Style::Mark), ("==a=={blue}", Style::Mark), ("see https://example.com now", Style::Url)] { assert_eq!(spans_txt(s).iter().map(|p| p.style).collect::<Vec<_>>(), [st], "{s}"); }
     }
     #[test]
     fn reads_lines() {
@@ -174,6 +178,8 @@ mod tests {
         assert_eq!(f("a **b** *c* `d*e*` ==f== [[G h]] #tag"), [(Style::Bold, t("b")), (Style::Italic, t("c")), (Style::Code, t("d*e*")), (Style::Mark, t("f")), (Style::Link, t("G h")), (Style::Tag, t("#tag"))]);
         assert_eq!(f("2 * 3 * 4, file_name_here, a#b, C# x, 5 == 5"), []);
         assert_eq!(f("see (https://a.b/c_d). [x](http://y.z)"), [(Style::Url, t("https://a.b/c_d")), (Style::Url, t("x"))]);
+        for (s, h) in [("==a==", 0), ("==a=={green} b", 1), ("==a=={purple}", 4), ("==a=={red}", 0)] { assert_eq!(hue(s, &spans(s, 0)[0]), h, "{s}"); }
+        assert_eq!(plain("x ==a=={pink} b"), "x a b");
         assert_eq!(target("[[Note|word]]", &spans("[[Note|word]]", 0)[0]), "Note");
         assert_eq!(target("[x](http://y.z)", &spans("[x](http://y.z)", 0)[0]), "http://y.z");
         assert_eq!(title("\n# The **big** plan\nx"), "The big plan");

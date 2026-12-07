@@ -27,6 +27,13 @@ fn light(c: u32) -> f32 { let f = |s: u32| { let v = (c >> s & 255) as f32 / 255
 pub fn contrast(a: u32, b: u32) -> f32 { let (a, b) = (light(a), light(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
 /// How different two colours are, from 0 to 765.
 pub fn far(a: u32, b: u32) -> u32 { [16, 8, 0].iter().map(|s| (a >> s & 255).abs_diff(b >> s & 255)).sum() }
+/// Behind highlighted words, in one of the colours: as strong as the words on it still allow. Also the strong one for the line under them.
+pub fn marker(t: &Theme, k: u8) -> (u32, u32) {
+    let h = [t.mark, 0x43a047, 0x3d8bdb, 0xe0569b, 0x9463d8][k as usize % 5];
+    if k == 0 { return (t.mark, t.mark); }
+    let least = if contrast(t.ink, t.page) > 17.0 { 8.0 } else { 6.0f32.min(contrast(t.ink, t.page) * 0.75) };
+    ((4..=17).rev().map(|s| blend(h, t.page, s * 9)).find(|c| contrast(t.ink, *c) >= least).unwrap_or(t.page), clear(h, t.ink, t.page, 3.0))
+}
 /// Moves a colour towards the words' colour until it can be read on the page.
 fn clear(c: u32, ink: u32, page: u32, least: f32) -> u32 { (0..=16).map(|k| blend(ink, c, k * 255 / 16)).find(|c| contrast(*c, page) >= least).unwrap_or(ink) }
 

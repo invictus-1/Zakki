@@ -36,7 +36,7 @@ pub fn is_installed() -> Option<PathBuf> { let (e, me) = (Place::real().exe(), s
 fn close_open() -> bool {
     quick::stop();
     for i in 0..200 {
-        let v: Vec<_> = [crate::CLASS, quick::CLASS, crate::stick::CLASS].into_iter().flat_map(|c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
+        let v: Vec<_> = [crate::CLASS, quick::CLASS, crate::stick::CLASS, crate::ring::CLASS].into_iter().flat_map(|c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
         if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return true; }
         if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } }
         std::thread::sleep(Duration::from_millis(50));
