@@ -65,6 +65,8 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Printing, zoom, word wrap, always on top, focus mode | 1.0 |
 | Change any key; Notepad++ keys as a preset | 1.0 |
 | Brings over Notepad++'s open files and recent files | 1.1 |
+| Your own theme, light and dark along with Windows, typewriter mode | 1.6 |
+| The answer to a sum, notes in another folder for OneDrive or Syncthing, searching notes from other programs | 1.6 |
 | Plug-ins | Later |
 
 Notepad++ plug-ins are tied to its editing engine and cannot run in Zakki. JSON and XML formatting is built in instead; compare and hex are built in too.

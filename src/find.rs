@@ -56,7 +56,7 @@ pub struct Found { pub path: PathBuf, pub hits: Vec<Hit>, pub total: usize }
 pub enum News { File(Found), /** Files read, and whether there were too many matches. */ End(usize, bool) }
 
 /// Folders that hold no text anyone wrote.
-const SKIP: &[&str] = &[".git", "node_modules", "target", ".svn", ".hg", "$RECYCLE.BIN", "System Volume Information", "__pycache__", ".vs", ".idea"];
+const SKIP: &[&str] = &[".git", "node_modules", "target", ".svn", ".hg", "$RECYCLE.BIN", "System Volume Information", "__pycache__", ".stversions", ".stfolder", ".vs", ".idea"];
 
 pub fn files(root: &Path, mask: &str, stop: &AtomicBool, mut f: impl FnMut(PathBuf)) {
     let masks: Vec<String> = mask.split([';', ',', ' ']).map(|m| m.trim().to_lowercase()).filter(|m| !m.is_empty() && m != "*" && m != "*.*").collect();

@@ -183,7 +183,7 @@ impl App {
     }
     /// Writes a copy with colours to a file: a web page, or RTF if its name ends that way.
     pub fn export(&mut self, p: &std::path::Path) {
-        let (t, n) = (&crate::THEMES[self.set.theme], self.doc().buf.len());
+        let (t, n) = (self.cv.th(), self.doc().buf.len());
         let d = self.d();
         let s = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("rtf")) && !d.is_note() { rich::code_rtf(d, 0..n, rich::light()) } else { rich::page(d, t) };
         let ok = os::write(p, true, |w| w.write_all(s.as_bytes()));

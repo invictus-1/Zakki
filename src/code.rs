@@ -122,7 +122,7 @@ pub fn colors(s: &str, short: bool) -> Vec<(usize, [u8; 4])> {
             if !(after.is_ascii_alphanumeric() || matches!(after, b'_' | b'-')) && (matches!(n, 6 | 8) || matches!(n, 3 | 4) && (short || quoted)) {
                 let h = &s[i + 1..i + 1 + n];
                 // #123456 in a comment is more likely the number of something.
-                if !short && !quoted && h.bytes().all(|c| c.is_ascii_digit()) { i += n + 1; continue; }
+                if !short && !quoted && !s[..i].trim_end().ends_with(['=', ':']) && h.bytes().all(|c| c.is_ascii_digit()) { i += n + 1; continue; }
                 let d = |k: usize| if n < 5 { u8::from_str_radix(&h[k..k + 1], 16).unwrap_or(0) * 17 } else { u8::from_str_radix(&h[2 * k..2 * k + 2], 16).unwrap_or(0) };
                 v.push((i, [d(0), d(1), d(2), if matches!(n, 4 | 8) { d(3) } else { 255 }]));
             }

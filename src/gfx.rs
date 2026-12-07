@@ -1,7 +1,7 @@
 //! Drawing without a graphics device: a bitmap in memory, our own shapes, and letters that DirectWrite shapes and
 //! rasterises one by one. They are kept and copied from then on, so a full window costs a few milliseconds.
 //! Direct2D would do the same work at 30 ms a frame and 40 MB (measured), because without a device it emulates one.
-use crate::{path, Theme, THEMES};
+use crate::{path, theme, Theme};
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, hash::{Hash, Hasher}, ops::Range, ptr::null_mut, rc::Rc};
 use windows::{
     core::{implement, Interface, Ref, Result, BOOL, HSTRING, IUnknown},
@@ -54,7 +54,7 @@ enum Shape { Ink(Mask), /** Emoji: layers with colours of their own, or the text
 
 pub struct Canvas {
     pub w: i32, pub h: i32, pub dc: gdi::HDC, bmp: gdi::HBITMAP, bits: *mut u32,
-    pub scale: f32, pub theme: usize, pub clip: R, /** Where the next text gets extra room, and how much. Below 0 it goes before the letter. */ pub gaps: Vec<(u32, f32)>,
+    pub scale: f32, pub theme: usize, th: &'static Theme, ch: &'static Char, pub clip: R, /** Where the next text gets extra room, and how much. Below 0 it goes before the letter. */ pub gaps: Vec<(u32, f32)>,
     icons: HashMap<(*const u8, i32), Rc<Vec<u8>>>,
     dw: IDWriteFactory5, own: IDWriteFontCollection, mono: HSTRING, sub: bool,
     faces: Vec<(IDWriteFontFace, bool)>, shapes: HashMap<(u32, u16, u32, u8), Rc<Shape>>, weight: usize,
@@ -70,6 +70,7 @@ pub fn blend(a: u32, b: u32, t: u32) -> u32 { // t 0..=255, share of a
 
 // ---- how each theme is drawn ----
 
+#[derive(Clone, Copy)]
 pub struct Char { pub r: f32, pub rm: f32, pub rl: f32, pub edge: f32, pub head: &'static str, pub sans: &'static str, pub glow: Option<u32>, pub caps: bool, /** Down, blur, colour and strength (0 to 255). */ pub shadow: (f32, f32, u32, u32), pub scrim: (u32, u32), pub kanji: &'static str, pub line: &'static str }
 const fn ch(r: [f32; 3], head: &'static str, shadow: (f32, f32, u32, u32), scrim: (u32, u32), kanji: &'static str, line: &'static str) -> Char { Char { r: r[0], rm: r[1], rl: r[2], edge: 1.0, head, sans: "Zakki Sans", glow: None, caps: false, shadow, scrim, kanji, line } }
 pub static CHARS: &[Char] = &[
@@ -159,14 +160,14 @@ impl Canvas {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &mut on as *mut _ as *mut _, 0);
             SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &mut kind as *mut _ as *mut _, 0);
-            Canvas { w: 0, h: 0, dc, bmp: null_mut(), bits: null_mut(), scale, theme, clip: R::default(), gaps: vec![], icons: HashMap::new(), dw, own, mono, sub: on != 0 && kind == 2, faces: vec![], shapes: HashMap::new(), weight: 0, said: HashMap::new(), curves: HashMap::new(), _keep: load }
+            Canvas { w: 0, h: 0, dc, bmp: null_mut(), bits: null_mut(), scale, theme, th: theme::of(theme).0, ch: theme::of(theme).1, clip: R::default(), gaps: vec![], icons: HashMap::new(), dw, own, mono, sub: on != 0 && kind == 2, faces: vec![], shapes: HashMap::new(), weight: 0, said: HashMap::new(), curves: HashMap::new(), _keep: load }
         }
     }
     pub fn set_scale(&mut self, s: f32) { if s != self.scale { self.scale = s; self.forget(); } }
-    pub fn set_theme(&mut self, t: usize) { if t != self.theme { self.theme = t; self.forget(); } }
+    pub fn set_theme(&mut self, t: usize) { let (th, ch) = theme::of(t); if !std::ptr::eq(th, self.th) || t != self.theme { (self.theme, self.th, self.ch) = (t, th, ch); self.forget(); } }
     fn forget(&mut self) { self.icons.clear(); self.said.clear(); self.shapes.clear(); self.curves.clear(); self.weight = 0; }
-    pub fn th(&self) -> &'static Theme { &THEMES[self.theme] }
-    pub fn ch(&self) -> &'static Char { &CHARS[self.theme] }
+    pub fn th(&self) -> &'static Theme { self.th }
+    pub fn ch(&self) -> &'static Char { self.ch }
     pub fn resize(&mut self, w: i32, h: i32) {
         if (w, h) == (self.w, self.h) || w <= 0 || h <= 0 { return; }
         unsafe {

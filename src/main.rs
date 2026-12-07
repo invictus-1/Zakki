@@ -28,6 +28,7 @@ mod pane;
 mod past;
 mod path;
 mod pic;
+mod place;
 mod print;
 mod quick;
 mod rich;
@@ -40,6 +41,8 @@ mod snip;
 mod spell;
 mod stick;
 mod store;
+mod sums;
+mod theme;
 mod tools;
 mod tree;
 mod update;
@@ -100,7 +103,7 @@ static BLINKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 
 /// The window border follows the theme.
 fn frame_colors(h: HWND) {
-    let c = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| if a.quick { THEMES[a.set.theme].line_strong } else { THEMES[a.set.theme].line }))).unwrap_or(0);
+    let c = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| { let t = a.cv.th(); if a.quick { t.line_strong } else { t.line } }))).unwrap_or(0);
     let c = (c >> 16 & 255) | (c & 0xff00) | (c & 255) << 16;
     unsafe { DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR as u32, &c as *const _ as *const _, 4); }
 }
@@ -323,6 +326,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             redraw(h);
             return 0;
         }
+        WM_SETTINGCHANGE => { if with(h, |a| a.look_at_windows()) == Some(true) { busy(h); } }
         WM_DPICHANGED => {
             with(h, |a| { a.cv.set_scale((wp & 0xffff) as f32 / 96.0); a.forget(); });
             let r = &*(lp as *const RECT);
@@ -363,6 +367,7 @@ fn open_all(a: &mut App, s: &str) {
             Some(("line", n)) => if let (Ok(n), true) = (n.parse::<usize>(), any) { a.act(Act::Line(n.saturating_sub(1))); },
             Some(("wait", e)) => if any { let id = a.doc().id; a.waits.push((id, e.into())); },
             Some(("cmd", c)) => if matches!(c, "new" | "settings" | "tasks") || std::env::var_os("ZAKKI_HOME").is_some() { if let Some(c) = cmds::by(c) { a.run(c.id); } },
+            Some(("search", q)) => a.show_search(q),
             Some(("file", p)) => { any = true; a.open(&PathBuf::from(p)); }
             _ => {}
         }
@@ -384,11 +389,13 @@ fn wanted(text: &str, notepad: bool) -> (String, bool) {
         return (out, true);
     }
     let mut line = None;
-    for a in std::env::args().skip(1) {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
         if let Some(n) = a.strip_prefix("-n").filter(|n| n.parse::<usize>().is_ok()) { line = Some(n.to_string()); }
         else if a == "--wait" { wait = true; }
         else if a == "--settings" { out.push_str("cmd\tsettings\n"); }
         else if a == "--tasks" { out.push_str("cmd\ttasks\n"); }
+        else if a == "--search" { if let Some(q) = args.next() { out.push_str(&format!("search\t{}\n", q.split_whitespace().collect::<Vec<_>>().join(" "))); } }
         else if a.starts_with('-') { continue; }
         else { put(&mut out, &a); if let Some(n) = line.take() { out.push_str(&format!("line\t{n}\n")); } }
     }
@@ -421,6 +428,7 @@ fn main() {
     // Only the first word is an order to Zakki itself: in Notepad's place, the rest is whatever a program wanted of Notepad.
     let has = |s: &str| args.get(1).is_some_and(|a| a == s);
     if let Some(c) = update::from_args(&args).or_else(|| setup::from_args(&args)) { std::process::exit(c); }
+    if has("--find-notes") { return place::print(&args[2..].join(" ")); }
     if has("--stay") { return quick::stay(); }
     let raw = unsafe { let p = GetCommandLineW(); let mut n = 0; while *p.add(n) != 0 { n += 1; } String::from_utf16_lossy(std::slice::from_raw_parts(p, n)) };
     let (rest, notepad) = setup::after_me(&raw);

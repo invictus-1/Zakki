@@ -101,6 +101,9 @@ pub enum Ask { Open, Folder, /** A folder, and what it is for. */ Named(&'static
 pub fn com() { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } }
 /// Windows' own box. Nothing chosen gives nothing.
 pub fn ask(h: HWND, what: Ask, dir: Option<&Path>) -> Vec<PathBuf> {
+    // For tests, which cannot click in Windows' box.
+    #[cfg(debug_assertions)]
+    if let Some(p) = std::env::var_os("ZAKKI_PICK") { return vec![p.into()]; }
     com();
     let path = |i: IShellItem| unsafe { let p = i.GetDisplayName(SIGDN_FILESYSPATH).ok()?; let s = p.to_hstring(); CoTaskMemFree(Some(p.0 as *const c_void)); Some(PathBuf::from(s.to_os_string())) };
     let go = || -> windows_core::Result<Vec<PathBuf>> {
@@ -138,7 +141,21 @@ pub fn home() -> &'static Path {
     H.get_or_init(|| { let d = std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki")); let _ = fs::create_dir_all(&d); d })
 }
 /// The folder of notes: plain files that any program can read.
-pub fn notes() -> &'static Path { static H: OnceLock<PathBuf> = OnceLock::new(); H.get_or_init(|| std::env::var_os("ZAKKI_NOTES").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| documents().join("Zakki"))) }
+pub fn notes() -> &'static Path {
+    if let Some(p) = *NOTES.read().unwrap() { return p; }
+    let p = fs::read_to_string(home().join(WHERE)).ok().map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute()).unwrap_or_else(first_notes);
+    let p: &'static Path = Box::leak(p.into_boxed_path());
+    *NOTES.write().unwrap() = Some(p);
+    p
+}
+static NOTES: std::sync::RwLock<Option<&'static Path>> = std::sync::RwLock::new(None);
+/// Holds the folder of notes, if the person chose one.
+const WHERE: &str = "notes-folder.txt";
+/// Where the notes are unless the person chose another folder.
+pub fn first_notes() -> PathBuf { std::env::var_os("ZAKKI_NOTES").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| documents().join("Zakki")) }
+pub fn set_notes(p: &Path) -> io::Result<()> { write(&home().join(WHERE), false, |w| w.write_all(p.to_string_lossy().as_bytes()))?; notes_again(); Ok(()) }
+/// Another window may have moved them.
+pub fn notes_again() { *NOTES.write().unwrap() = None; }
 pub fn run(h: HWND, verb: &str, file: &str, args: &str) -> bool { com(); let a = wide(args); unsafe { ShellExecuteW(h, wide(verb).as_ptr(), wide(file).as_ptr(), if args.is_empty() { null() } else { a.as_ptr() }, null(), SW_SHOWNORMAL) as isize > 32 } }
 /// Only what a browser or a mail program opens. A note could link to anything, even a program.
 pub fn web(h: HWND, url: &str) -> bool { let u = url.to_lowercase(); let full = if u.starts_with("www.") { format!("https://{url}") } else { url.to_string() }; (u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || u.starts_with("www.")) && run(h, "open", &full, "") }

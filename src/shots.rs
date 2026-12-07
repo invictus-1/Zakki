@@ -17,6 +17,23 @@ pub fn app(theme: usize, scale: f32) -> App {
     a.lit = true;
     a
 }
+/// A theme of one's own, beside the file it is written in.
+#[test]
+#[ignore]
+fn mine() {
+    let mut a = app(1, 1.0);
+    let t = crate::theme::start(1).replace("fbfdfa", "fff4d6").replace("18211c", "2b2118").replace("c0381f", "b4450f").replace("e6ece6", "f0dfb4");
+    crate::theme::wear(&t);
+    let mut d = Doc::new(&t);
+    (d.lang, d.auto, d.path) = (lang::by_id("ini"), false, Some("C:/x/my theme.ini".into()));
+    d.set_saved();
+    a.run("split-right");
+    a.add(d);
+    a.put_on(crate::theme::OWN);
+    a.render();
+    a.render();
+    a.cv.png(Path::new("shots/mine.png"));
+}
 #[test]
 #[ignore]
 fn shots() {

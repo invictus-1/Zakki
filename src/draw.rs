@@ -1,5 +1,5 @@
 //! Draws the whole window, and notes where everything is for the mouse, the Tab key and screen readers.
-use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, store, update, view::Paper, THEMES};
+use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, store, update, theme, view::Paper};
 use std::path::{Path, PathBuf};
 
 pub const TITLE_H: f32 = 40.0;
@@ -1131,8 +1131,9 @@ impl App {
         let n = if q.w > self.cv.px(480.0) { 4 } else { 2 };
         let w = (q.w - (n - 1) * gap) / n;
         let h = self.cv.px(112.0);
-        for i in 0..THEMES.len() {
-            let (th, ch) = (&THEMES[i], &CHARS[i]);
+        let many = theme::count();
+        for i in 0..many {
+            let (th, ch) = theme::of(i);
             let r = R::new(q.x + (i as i32 % n) * (w + gap), q.y + (i as i32 / n) * (h + gap) + self.cv.px(3.0), w, h);
             let a = Act::Theme(i);
             let hot = self.put(r, a.clone(), Role::Tab, th.name);
@@ -1151,7 +1152,10 @@ impl App {
             if i == self.set.theme { self.cv.ring(r.inset(-self.cv.px(2.0)), ch.rm + 2.0, t.accent, 2.0); }
             self.ringed(r.inset(-self.cv.px(3.0)), &a);
         }
-        q.top(((THEMES.len() as i32 + n - 1) / n) * (h + gap) + self.cv.px(6.0));
+        q.top(((many as i32 + n - 1) / n) * (h + gap) + self.cv.px(6.0));
+        self.offer_line(q, "Your own theme", "A few colours in a text file. They change as you type.", &[(if many > theme::OWN { "Change it" } else { "Make one" }, "my-theme")]);
+        let f = self.set.follow;
+        self.toggle(q, "Go along with light and dark in Windows", "With one theme for each. Choose a theme while Windows is light, and another while it is dark.", Act::Set("follow"), f, false);
         let r = self.line_set(q, "Note paper");
         let p = self.set.paper;
         let (w, h) = (self.cv.px(220.0), self.cv.px(28.0));
@@ -1167,6 +1171,7 @@ impl App {
             self.icon_btn(x.mid(b, b), path::MIN, 14.0, "Smaller", Act::Size(note, -1), false, false);
         }
         let s = self.set.clone();
+        self.toggle(q, "Keep the line you write in the middle", "Like a typewriter: the page moves, and your eyes stay where they are.", Act::Set("middle"), s.middle, false);
         self.toggle(q, "Word wrap", "Long lines of code go on below. Notes always do.", Act::Set("wrap"), s.wrap, false);
         self.toggle(q, "Line numbers", "", Act::Set("numbers"), s.numbers, false);
         self.toggle(q, "Document map", "A small picture of the whole file beside it.", Act::Set("map"), s.map, false);
@@ -1182,6 +1187,7 @@ impl App {
         self.toggle(q, "Ask before pasting a password into a note", "Notes are plain files that any program can read. Paste twice to put it in. Locked notes never ask.", Act::Set("warn"), s.warn, false);
         self.toggle(q, "Colour a new note as code when it is code", "A button beside the notice turns it back.", Act::Set("detect"), s.detect, false);
         self.toggle(q, "Offer to finish words", "In code, and for links between notes. Only Tab takes one, and Enter stays Enter. A snippet takes the place of its short word.", Act::Set("words"), s.words, false);
+        self.toggle(q, "Offer the answer to a sum", "After 12*4= in notes and plain text. Only Tab takes it.", Act::Set("sums"), s.sums, false);
         self.toggle(q, "Close brackets and quotes", "In code, typing ( also writes the closing one. With words selected, brackets and quotes go around them.", Act::Set("pairs"), s.pairs, false);
         self.toggle(q, "Show what a function expects", "Above the line, while you write in its brackets.", Act::Set("hints"), s.hints, false);
         self.toggle(q, "Check the spelling in notes", "With the languages that Windows has. It only underlines. A right click shows other words.", Act::Set("spell"), s.spell, false);
@@ -1194,20 +1200,32 @@ impl App {
         self.toggle(q, &format!("Quick note with {}", crate::quick::keys()), "Opens a small note over any app. A tiny helper waits for the keys.", Act::Set("quick"), s.quick, false);
         self.toggle(q, "Bring back every tab", "Off: only tabs with text that is in no file come back.", Act::Set("back"), s.back, false);
         self.toggle(q, "Keep earlier versions of files", "For 90 days, only on this PC, also of deleted notes. Locked notes and files for keys or passwords are left out.", Act::Set("past"), s.past, false);
-        for (label, about, button, act) in [("Open text files with Zakki", "Windows lets only you choose this, in its own settings.", "Open Windows Settings", "default-apps"), ("Your notes", &*os::notes().display().to_string(), "Show the folder", "notes-folder")] {
-            let t = self.cv.th();
-            let mut r = self.line_set(q, "");
-            let w = self.button_w(button);
+        self.offer_line(q, "Open text files with Zakki", "Windows lets only you choose this, in its own settings.", &[("Open Windows Settings", "default-apps")]);
+        let p = os::notes().display().to_string();
+        self.offer_line(q, "Your notes", &p, &[("Move them", "notes-place"), ("Show the folder", "notes-folder")]);
+        let t = self.cv.th();
+        let w = q.w;
+        let text = "To have your notes on your phone, move them to a folder that OneDrive or Syncthing looks after. They are plain Markdown files, so any notes app for Markdown can open them there.";
+        let h = self.cv.words_h(CAPTION, w, 17.0, text);
+        q.top(self.cv.px(8.0));
+        let r = q.top(h);
+        self.cv.words(CAPTION, r, t.ink_muted, 17.0, text);
+    }
+    /// Something that buttons do, with its words.
+    fn offer_line(&mut self, q: &mut R, label: &str, about: &str, buttons: &[(&str, &'static str)]) {
+        let t = self.cv.th();
+        let mut r = self.line_set(q, "");
+        for (b, act) in buttons.iter().rev() {
+            let w = self.button_w(b);
             let x = r.tail(w);
-            self.button(x.mid(w, self.cv.px(30.0)), button, Act::Do(act), Plain, false);
+            self.button(x.mid(w, self.cv.px(30.0)), b, Act::Do(act), Plain, false);
             r.tail(self.cv.px(8.0));
-            let mut r = r.inset(0);
-            r.top(self.cv.px(6.0));
-            let one = r.top(self.cv.px(20.0));
-            self.cv.text(STRONG, one, t.ink, label);
-            let two = r.top(self.cv.px(17.0));
-            self.cv.text(CAPTION, two, t.ink_muted, about);
         }
+        r.top(self.cv.px(6.0));
+        let one = r.top(self.cv.px(20.0));
+        self.cv.text(STRONG, one, t.ink, label);
+        let two = r.top(self.cv.px(17.0));
+        self.cv.text(CAPTION, two, t.ink_muted, about);
     }
     fn set_updates(&mut self, q: &mut R) {
         let t = self.cv.th();

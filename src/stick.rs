@@ -69,6 +69,7 @@ impl App {
     }
     /// Another window changed something: a note's text, its place, or what is on the desktop.
     pub fn look_again(&mut self, sticks: bool) {
+        if sticks { os::notes_again(); }
         if let (Some(s), true) = (&self.stick, sticks) {
             match Stick::load(&s.file) { Some(n) => { self.stick.as_mut().unwrap().path = n.path.clone(); let d = self.d(); d.path = Some(n.path); } None => return self.after.push(After::Quit) }
         }

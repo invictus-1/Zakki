@@ -126,6 +126,7 @@ fn tray(h: HWND, what: u32, title: &str, text: &str) {
 fn hide(h: HWND) -> Option<String> { let s = SHOWN.lock().unwrap().take(); if s.is_some() { tray(h, NIM_DELETE, "", ""); } s }
 /// Tells what has come due, waits for what comes next, and leaves if there is nothing to wait for.
 fn look(h: HWND) {
+    os::notes_again();
     let v = day::due();
     if let Some(d) = v.first() {
         let text = v.iter().map(|d| day::without(&d.line)).collect::<Vec<_>>().join("\n");

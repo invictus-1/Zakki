@@ -1,6 +1,6 @@
 //! Finishing words. Only ever adds the letters that are missing: nothing that was typed is replaced, and Enter stays Enter.
 //! Only a snippet takes the place of its word. It is in the list first, and needs Tab.
-use crate::{app::*, doc::{Doc, Why}, lang::{self, Kind, LANGS}, snip};
+use crate::{app::*, doc::{Doc, Sel, Then, Why}, lang::{self, Kind, LANGS}, snip};
 use std::{collections::HashMap, time::Instant};
 
 pub struct Words {
@@ -20,7 +20,7 @@ impl App {
     /// Looks for words that start like the one at the caret. `asked`: with the keys, so anywhere will do.
     pub fn suggest(&mut self, asked: bool) {
         let old = self.words.take();
-        if self.recording || self.playing || self.quick || !self.set.words && !asked { return; }
+        if self.recording || self.playing || self.quick || !self.set.words && !self.set.sums && !asked { return; }
         let i = self.cur;
         let d = &mut self.tabs[i].d;
         let h = d.main().h;
@@ -30,6 +30,11 @@ impl App {
         let line = d.buf.slice(a..h);
         let kind = LANGS[d.lang].kind;
         let (id, rev) = (d.id, d.rev);
+        // In words that are not code, the answer to a sum.
+        if line.trim_end().ends_with('=') && (self.set.sums && matches!(kind, Kind::Note | Kind::Text) || asked) {
+            if let Some(s) = crate::sums::offered(&line) { self.words = Some(Words { id, rev, caret: h, start: h, from: String::new(), all: vec![], list: vec![s], sel: 0, moved: false, link: false, snip: None }); return; }
+        }
+        if !self.set.words && !asked { return; }
         if kind == Kind::Note {
             // In a note, [[ starts a link to another one.
             if let Some(k) = line.rfind("[[").filter(|k| !line[*k..].contains("]]")) {
@@ -56,6 +61,20 @@ impl App {
         let list: Vec<String> = snip.iter().map(|s| format!("{from}   {}", s.about())).chain(all.iter().filter(|w| w.len() > from.len() && w.starts_with(from)).take(50).cloned()).collect();
         if asked && list.is_empty() { self.said = Some((format!("No other word starts with “{from}”"), Instant::now())); }
         self.words = Some(Words { id, rev, caret: h, start, from: first, all, list, sel: 0, moved: false, link: false, snip });
+    }
+    /// Writes the answer behind the sum that is selected, or that this line ends with.
+    pub fn work_out(&mut self) {
+        let (rev, id, d) = (self.doc().rev, self.doc().id, self.d());
+        if d.locked { return self.say("This file cannot be changed here"); }
+        let (m, l) = (d.main(), d.buf.line_of(d.main().h));
+        let r = if m.empty() { d.buf.line_start(l)..d.buf.line_end(l) } else { m.range() };
+        if r.len() > 1000 { return self.say("Select a sum first, such as 12*4"); }
+        let t = d.buf.slice(r.clone());
+        let t = t.trim_end();
+        let Some(a) = crate::sums::offered(&if t.ends_with('=') { t.to_string() } else { format!("{t}=") }) else { return self.say("Select a sum first, such as 12*4") };
+        let (at, s) = (r.start + t.len(), if t.ends_with('=') { a } else if t.contains(' ') { format!(" = {}", a.trim()) } else { format!("={a}") });
+        d.apply(vec![(at..at, s.clone())], Then::At(vec![Sel::at(at + s.len())]), Why::Other);
+        self.touched(rev, id);
     }
     pub fn take_word(&mut self, k: usize) {
         if !self.words_on() { return; }
@@ -105,7 +124,6 @@ fn near(d: &Doc, start: usize, from: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::Sel;
     fn typed(text: &str, id: &str, s: &str) -> App {
         let mut a = crate::shots::app(0, 1.0);
         let mut d = Doc::new(text);
@@ -132,6 +150,22 @@ mod tests {
         // Nothing in comments, and nothing in plain text.
         assert!(!typed("counter\r\n", "rust", "// cou").words_on() && !typed("counter\r\n", "text", "cou").words_on());
         assert!(typed("", "rust", "ret").words.unwrap().list.contains(&"return".to_string()));
+    }
+    #[test]
+    fn answers_to_sums() {
+        let mut a = typed("", "note", "12*4=");
+        assert_eq!(a.words.as_ref().unwrap().list, ["48"]);
+        // Enter is Enter. Only Tab takes it.
+        a.key(13, false, false, false);
+        assert!(a.doc().buf.all().starts_with("12*4=\r\n") && !a.words_on());
+        let mut a = typed("", "text", "Tea 3 * 2.5 =");
+        a.key(9, false, false, false);
+        assert_eq!(a.doc().buf.all(), "Tea 3 * 2.5 = 7.5");
+        assert!(!typed("", "rust", "let x = 12*4=").words_on() && !typed("", "note", "2026-12-07=").words_on());
+        let mut a = typed("let x = 12*4", "rust", "");
+        a.d().sels = vec![Sel::new(8, 12)];
+        a.run("sum");
+        assert_eq!(a.doc().buf.all(), "let x = 12*4=48");
     }
     #[test]
     fn links_to_notes() {

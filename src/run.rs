@@ -73,7 +73,7 @@ impl App {
             Act::Drop(f) => if f < self.every.hits.len() { self.every.hits.remove(f); self.every.shut = self.every.shut.iter().filter(|s| **s != f).map(|s| if *s > f { s - 1 } else { *s }).collect(); },
             Act::Hush(n) => self.notices.retain(|x| x.n != n),
             Act::Set(k) => self.switch(k),
-            Act::Theme(t) => { self.set.theme = t; self.cv.set_theme(t); self.forget(); self.after.push(After::Frame); self.save_set(); }
+            Act::Theme(t) => self.choose_theme(t),
             Act::Paper(p) => { self.set.paper = [Paper::Plain, Paper::Ruled, Paper::Grid][p as usize]; self.save_set(); }
             Act::Size(note, by) => { let s = if note { &mut self.set.note_size } else { &mut self.set.size }; *s = (*s + by as f32).clamp(8.0, 40.0); self.forget(); self.save_set(); }
             Act::Chapter(c) => { self.chapter = c; self.rolls[2].top = 0; self.catching = None; }
@@ -95,10 +95,10 @@ impl App {
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
+        let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" | "sheet" | "swatch" => self.forget(), "git" => { self.git.clear(); for t in &mut self.tabs { t.d.git = None; } let i = self.cur; self.git_look(i, true); } "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
+        match k { "follow" => if on { match os::looks() { "sumi" => self.set.night = self.set.theme, "genko" => self.set.day = self.set.theme, _ => {} } }, "middle" => self.reveal(false), "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" | "sheet" | "swatch" => self.forget(), "git" => { self.git.clear(); for t in &mut self.tabs { t.d.git = None; } let i = self.cur; self.git_look(i, true); } "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -424,6 +424,12 @@ impl App {
             "full" => { self.full = !self.full; self.after.push(After::Full(self.full)); }
             "follow" => { self.follow = if self.follow == Some(doc) || self.doc().path.is_none() { None } else { let d = self.d(); d.sels = vec![Sel::at(d.buf.len())]; self.reveal(false); self.say("Following the end of this file"); Some(doc) }; self.after.push(After::Keep); }
             "theme" => self.pal(Pal::Theme, ""),
+            "my-theme" => self.my_theme(),
+            "middle" => self.switch("middle"),
+            "sum" => self.work_out(),
+            "notes-place" => { self.over = Over::None; self.ask_place(); }
+            "twin" => { self.hush("twin", doc); match self.twin_of_this() { Some(p) => self.compare_file(p), None => self.say("The other version is not there any more") } }
+            "twin-drop" => { self.hush("twin", doc); if let Some(p) = self.twin_of_this() { self.call(move |h| { crate::past::deleted(&p); let ok = os::recycle(&p); crate::with(h, |a| { if ok { a.notes.retain(|n| n.path != p); } a.say(if ok { "The other version is deleted. “Deleted notes” in the Notes menu brings it back." } else { "It could not be deleted" }); }); }); } }
             "lang" => self.pal(Pal::Lang, ""),
             "enc" => self.pal(Pal::Enc, ""),
             "enc-open" => self.pal(Pal::EncOpen, ""),

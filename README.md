@@ -16,7 +16,7 @@ A *zakki* (雑記) is a notebook for whatever comes to mind.
 ## What it does
 
 - **Typing never eats your text.** The Insert key can't switch on overtype unless you allow it, and pasting removes the broken characters that upset other editors, and says so.
-- **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, saved as you type. Tasks, links, tags, tables and pictures, and a quick note over any app with Ctrl+Alt+N.
+- **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, or a folder you choose, saved as you type. Tasks, links, tags, tables and pictures, and a quick note over any app with Ctrl+Alt+N.
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
 - **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
@@ -36,6 +36,15 @@ For notes:
 - **Locked notes.** A password encrypts a note's text with AES-256. Its name and pictures stay readable, and a forgotten password cannot be recovered.
 
 ![A note with a table, tags and a picture, beside the list of open tasks](docs/tasks.png)
+
+Small comforts:
+
+- **Sums.** Type `12*4=` in a note and press Tab for the answer.
+- **Your own theme.** A few colours in a text file, and the window changes as you type. Zakki can also go along with Windows' light and dark.
+- **Typewriter mode.** The line you write stays in the middle of the window.
+- **Notes on your phone.** Settings moves your notes to a folder that OneDrive or Syncthing looks after. If two devices change the same note, Zakki shows both versions.
+
+![A theme of one's own, written in a small file](docs/mine.png)
 
 For code and files:
 
@@ -75,7 +84,7 @@ Notepad++ plugins cannot run in Zakki.
 
 ![Rust code in colour, with line numbers and a document map](docs/code.png)
 
-## Eight themes
+## Eight themes, and your own
 
 ![Zakki in all eight themes](docs/themes.png)
 
@@ -96,6 +105,10 @@ Zakki looks for a new version when it starts and twice a day while it is open, a
 Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` under `Zakki`. Locked notes and files meant for keys, such as `.env` and `.pem`, are left out. Settings turns this off, and “Delete all earlier versions” in the command list removes them.
 
 Looking for updates is all Zakki does on the network. Nothing about you, your PC or your files is sent.
+
+## For other programs
+
+`zakki.exe --find-notes "some words"` prints the notes with these words as JSON. `zakki.exe --search "some words"` opens Zakki with that search.
 
 ## Building
 

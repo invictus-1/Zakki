@@ -14,7 +14,7 @@ pub const BAR: f32 = 12.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Paper { Plain, Ruled, Grid }
 #[derive(Clone)]
-pub struct Opts { pub zoom: f32, pub wrap: bool, pub marks: bool, pub numbers: bool, pub map: bool, pub paper: Paper, pub size: f32, pub note_size: f32, pub spell: bool, pub focus: bool, /** The columns of table files are lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool }
+pub struct Opts { /** The line being written stays in the middle. */ pub middle: bool, pub zoom: f32, pub wrap: bool, pub marks: bool, pub numbers: bool, pub map: bool, pub paper: Paper, pub size: f32, pub note_size: f32, pub spell: bool, pub focus: bool, /** The columns of table files are lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool }
 
 /// Colours beside the languages' own.
 const FAINT: u8 = 20;
@@ -311,7 +311,7 @@ impl View {
         while off < 0.0 { match up(d, at) { Some(u) => { at = u; off += self.height(cv, d, u, o); } None => { off = 0.0; break; } } }
         loop { let h = self.height(cv, d, at, o); if off < h { break; } match down(d, at) { Some(n) => { at = n; off -= h; } None => { off = 0.0; break; } } }
         // Past the end, some lines stay in sight.
-        let (mut last, mut room) = ((d.buf.lines() - 1, 0), self.area.h as f32 * 0.6);
+        let (mut last, mut room) = ((d.buf.lines() - 1, 0), self.area.h as f32 * if o.middle { 0.5 } else { 0.6 });
         if let Some(f) = d.hidden(last.0) { last = (f.0, 0); }
         last.1 = parts(d, last.0) - 1;
         if last.0 - at.0 < 300 {
@@ -334,7 +334,7 @@ impl View {
             (a, off - room)
         };
         let top = ((d.top, d.top_part), d.off);
-        if middle { let t = above(self, cv, d, self.area.h as f32 * 0.4); ((d.top, d.top_part), d.off) = t; }
+        if middle { let t = above(self, cv, d, self.area.h as f32 * if o.middle { 0.5 } else { 0.4 }); ((d.top, d.top_part), d.off) = t; }
         else if top.0 > at || top.0 == at && d.off > y { ((d.top, d.top_part), d.off) = (at, y); }
         else { let low = above(self, cv, d, room); if (top.0, top.1) < low { ((d.top, d.top_part), d.off) = low; } }
         let edge = 40.0 * cv.scale;
