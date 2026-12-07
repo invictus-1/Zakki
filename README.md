@@ -13,6 +13,8 @@
 
 **[Download Zakki](https://github.com/invictus-1/Zakki/releases/latest)** · free and open source · one file, about 5 MB
 
+**Want the whole suite?** [Get Seikatsu](https://github.com/invictus-1/Seikatsu/releases/latest): one installer for every app, and it keeps them up to date.
+
 A *zakki* (雑記) is a notebook for whatever comes to mind.
 
 ## What it does
@@ -117,6 +119,12 @@ Zakki looks for a new version when it starts and twice a day while it is open, a
 Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` under `Zakki`. Locked notes and files meant for keys, such as `.env` and `.pem`, are left out. Settings turns this off, and “Delete all earlier versions” in the command list removes them.
 
 Looking for updates is all Zakki does on the network. Nothing about you, your PC or your files is sent.
+
+## Part of the 生活 Suite
+
+<a href="https://github.com/invictus-1/Seikatsu/releases/latest"><img src="https://raw.githubusercontent.com/invictus-1/Seikatsu/main/docs/banner.svg" width="100%" alt="Seikatsu: one home for the whole suite"></a>
+
+Zakki is one of the apps in the 生活 Suite. [**Seikatsu**](https://github.com/invictus-1/Seikatsu/releases/latest) is the hub: pick the apps you want, install them together, and update them all from one window. [See the whole suite](https://github.com/invictus-1/Seikatsu).
 
 ## For other programs
 
