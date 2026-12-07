@@ -30,6 +30,28 @@ fn shots() {
         a.show(1);
         a.d().sels = vec![Sel::at(500)];
         snap(&mut a, "code");
+        // Two texts side by side, with every kind of difference.
+        let mut d = Doc::new(&CODE.replace("300", "240").replace("    // Short pauses are thinking, not a break.\n", "").replace("self.away += gap;", "self.away += gap;\n            self.rests += 1;"));
+        (d.lang, d.auto, d.path) = (lang::by_id("rust"), false, Some(PathBuf::from("C:\\code\\old\\timer.rs")));
+        d.set_saved();
+        a.add(d);
+        a.show(1);
+        let o = a.tabs.iter().position(|t| t.d.path.as_ref().is_some_and(|p| p.starts_with("C:/code/old"))).unwrap();
+        a.compare_with(o);
+        a.difference(true);
+        snap(&mut a, "compare");
+        a.compare_off();
+        a.drop_tab(o);
+        a.show(1);
+        let end = CODE.find("away: Duration,").unwrap() + 15;
+        a.d().sels = vec![Sel::at(end)];
+        a.run("split-down");
+        a.d().enter();
+        for c in "las".chars() { a.typed(c); }
+        snap(&mut a, "words");
+        while a.d().undo(true) {}
+        a.run("split-down");
+        a.words = None;
         if i > 1 { continue; }
         a.run("find");
         a.fields[0].set("gap");

@@ -30,7 +30,7 @@ pub struct Doc {
     pub id: u64, pub path: Option<PathBuf>, pub name: String,
     pub buf: Buf, pub enc: Enc, pub eol: Eol, pub lang: usize,
     /** The language was worked out from the text. */ pub detected: bool, /** It may still be. */ pub auto: bool,
-    /** Not text, or too odd to write back. */ pub locked: bool, pub pinned: bool,
+    /** Not text, or too odd to write back. */ pub locked: bool, /** Shown as numbers, which can be typed over. */ pub hex: bool, /** Not all of it is here as it was, so it is never written. */ pub part: bool, /** Gone when its tab closes: the output of a program, or a text to compare with. */ pub brief: bool, pub pinned: bool,
     /** Lives in the notes folder, saves itself, and takes its file name from its first line. */ pub own_name: bool,
     /** The file's time and size when it was last read or written. */ pub disk: Option<(SystemTime, u64)>, pub gone: bool,
     pub sels: Vec<Sel>, undo: Vec<Step>, redo: Vec<Step>, now: u64, saved: u64, last: u64,
@@ -45,8 +45,55 @@ pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = Atomi
 
 impl Doc {
     pub fn new(text: &str) -> Doc {
-        Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
+        Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
             rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false }
+    }
+    /// What the opened file says about being changed.
+    pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }
+    /// Types over a number or a letter of a file that is shown as numbers. At its end, the file gets longer.
+    pub fn hex_type(&mut self, c: char) -> bool {
+        if !self.hex || self.part || !c.is_ascii() || c.is_control() { return false; }
+        let p = self.main().h;
+        let l = self.buf.line_of(p);
+        let (start, row) = (self.buf.line_start(l), self.buf.line(l));
+        let mut b = enc::hex_bytes(&row);
+        // Under a row that is not full yet, typing goes on in that row.
+        if row.is_empty() && l > 0 { let n = enc::hex_bytes(&self.buf.line(l - 1)).len(); if n < 16 { let q = self.buf.line_start(l - 1) + enc::hex_col(n); self.sels = vec![Sel::at(q.min(self.buf.line_end(l - 1)))]; return self.hex_type(c); } }
+        // Only the last row can have room, or be there before its bytes are.
+        let last = (l + 2 >= self.buf.lines() && b.len() < 16 || row.is_empty()) as usize;
+        let col = p - start;
+        let letters = col >= 60 - (col == 59) as usize;
+        let k = if letters { (col.max(60) - 60).min(15) } else { (0..16).find(|k| enc::hex_col(*k) + 1 >= col).unwrap_or(15) };
+        let k = if row.is_empty() { 0 } else { k };
+        if k >= b.len() + last || k > b.len() { return false; }
+        let low = !letters && col == enc::hex_col(k) + 1 && k < b.len();
+        let new = k == b.len();
+        if new { b.push(0); }
+        if letters { b[k] = c as u8; } else { let Some(d) = c.to_digit(16) else { return false }; let d = d as u8; b[k] = if low { b[k] & 0xf0 | d } else if new { d << 4 } else { b[k] & 15 | d << 4 }; }
+        let at = if row.is_empty() { if l == 0 { 0 } else { let above = self.buf.line(l - 1); usize::from_str_radix(above.get(..8).unwrap_or("0"), 16).unwrap_or(0) + 16 } } else { usize::from_str_radix(row.get(..8).unwrap_or("0"), 16).unwrap_or(0) };
+        let text = enc::hex_row(at, &b);
+        let end = row.is_empty() || l + 1 >= self.buf.lines();
+        // On to the next digit or letter, over to the next row after the last one.
+        let to = if letters { if k == 15 { start + text.len() + 1 + 60 } else { start + 61 + k } } else if !low { start + enc::hex_col(k) + 1 } else if k == 15 { start + text.len() + 1 + 10 } else { start + enc::hex_col(k + 1) };
+        let all = if end { text + "\n" } else { text };
+        let size = self.buf.len() - row.len() + all.len();
+        self.locked = false;
+        self.apply(vec![(start..start + row.len(), all)], Then::At(vec![Sel::at(to.min(size))]), Why::Other);
+        self.locked = true;
+        true
+    }
+    /// Adds what a program says to the end, and lets go of the oldest when it is too much.
+    pub fn feed(&mut self, s: &str) {
+        let n = self.buf.len();
+        let l = self.buf.lines() - 1;
+        self.buf.replace(n..n, s);
+        self.lines_moved(l, 0, crate::buf::newlines(s.as_bytes()));
+        if self.buf.len() > 4 << 20 { let cut = self.buf.line_start(self.buf.line_of(self.buf.floor(1 << 20))); self.buf.replace(0..cut, ""); self.lines_moved(0, usize::MAX, 0); }
+        let end = self.buf.len();
+        for x in &mut self.sels { *x = Sel::new(self.buf.floor(x.a.min(end)), self.buf.floor(x.h.min(end))); }
+        self.top = self.top.min(self.buf.lines() - 1);
+        self.rev += 1;
+        (self.kept, self.saved) = (self.rev, self.now);
     }
     pub fn dirty(&self) -> bool { self.now != self.saved }
     pub fn set_saved(&mut self) { self.saved = self.now; self.changed.clear(); }
@@ -121,7 +168,7 @@ impl Doc {
     }
     fn touch(&mut self) { self.rev += 1; self.touched = Instant::now(); }
     pub fn undo(&mut self, back: bool) -> bool {
-        if self.locked { return false; }
+        if self.locked && (!self.hex || self.part) { return false; }
         let Some(s) = (if back { self.undo.pop() } else { self.redo.pop() }) else { return false };
         match &s.act {
             Act::Whole(a, b) => { self.buf = if back { a } else { b }.clone(); self.lines_moved(0, usize::MAX, 0); }

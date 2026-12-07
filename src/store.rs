@@ -8,9 +8,9 @@ pub struct Set {
     pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool,
     pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
     pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>,
-    pub rect: Option<[i32; 4]>, pub max: bool, pub top: bool, pub sign: (String, String),
+    /** What runs a file of each language. */ pub runs: Vec<(String, String)>, /** Notepad++'s tabs were offered. */ pub offered: bool, pub rect: Option<[i32; 4]>, pub max: bool, pub top: bool, pub sign: (String, String),
 }
-impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
@@ -26,11 +26,11 @@ impl Set {
                 "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(2),
                 "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on,
                 "look" => s.look = on, "by_itself" => s.by_itself = on, "looked" => s.looked = v.parse().unwrap_or(0), "spaces" => s.spaces = on, "tab" => s.tab = v.parse().unwrap_or(4).clamp(1, 16),
-                "npp" => s.npp = on, "max" => s.max = on, "top" => s.top = on,
+                "npp" => s.npp = on, "offered" => s.offered = on, "max" => s.max = on, "top" => s.top = on,
                 "recent" => s.recent.push(v.into()), "pin" => s.pins.push(v.into()), "folder" => s.folder = Some(v.into()),
                 "sign_path" => s.sign.0 = v.into(), "sign_tag" => s.sign.1 = v.into(),
                 "rect" => { let n: Vec<i32> = v.split(',').filter_map(|n| n.parse().ok()).collect(); s.rect = n.try_into().ok(); }
-                _ => if let Some(id) = k.strip_prefix("key.") { s.keys.push((id.into(), v.into())); }
+                _ => if let Some(id) = k.strip_prefix("key.") { s.keys.push((id.into(), v.into())); } else if let Some(id) = k.strip_prefix("run.") { s.runs.push((id.into(), v.into())); }
             }
         }
         s
@@ -42,6 +42,8 @@ impl Set {
         if let Some(r) = self.rect { o += &format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]); }
         if let Some(f) = &self.folder { o += &format!("folder={}\n", f.display()); }
         for (k, v) in &self.keys { o += &format!("key.{k}={v}\n"); }
+        if self.offered { o += "offered=1\n"; }
+        for (k, v) in &self.runs { o += &format!("run.{k}={v}\n"); }
         for p in &self.recent { o += &format!("recent={}\n", p.display()); }
         for p in &self.pins { o += &format!("pin={}\n", p.display()); }
         o
@@ -63,9 +65,9 @@ pub fn open(p: &Path, force: Option<Enc>) -> io::Result<Doc> {
     (d.buf, d.enc, d.eol, d.disk) = (o.buf, o.enc, o.eol, disk);
     d.name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
     d.path = Some(p.into());
-    d.locked = o.hex;
+    d.take(o.hex, o.lossy);
     d.auto = false;
-    if o.hex { d.lang = lang::TEXT; return Ok(d); }
+    if o.hex { return Ok(d); }
     match lang::by_file(&d.name, &first(&d)) {
         Some(l) => d.lang = l,
         None => { let n = d.buf.floor(20_000.min(d.buf.len())); match lang::detect(&d.buf.slice(0..n)) { Some(l) => { d.lang = l; d.detected = true; } None => d.lang = lang::TEXT } }
@@ -74,8 +76,12 @@ pub fn open(p: &Path, force: Option<Enc>) -> io::Result<Doc> {
     Ok(d)
 }
 pub enum Wrong { /** This character does not fit the file's encoding. */ Char(char), Io(io::Error) }
+/// The bytes that a file would get, for a document that is not huge.
+pub fn bytes(d: &Doc) -> Option<Vec<u8>> { if d.part { return None; } if d.hex { return Some(d.buf.all().lines().flat_map(enc::hex_bytes).collect()); } d.enc.encode(&if d.eol == Eol::Cr { d.buf.all().replace('\n', "\r") } else { d.buf.all() }).ok() }
 /// Writes a document to its file, in its own encoding.
 pub fn save(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
+    if d.part { return Err(Wrong::Io(io::ErrorKind::Unsupported.into())); }
+    if d.hex { let b = bytes(d).unwrap_or_default(); os::write(p, true, |w| w.write_all(&b)).map_err(Wrong::Io)?; d.disk = disk(p); d.gone = false; d.set_saved(); return Ok(()); }
     // Find out first whether everything fits.
     let mut bad = None;
     if d.enc.e != encoding_rs::UTF_8 { d.buf.each(0..d.buf.len(), |s| if bad.is_none() { bad = d.enc.encode(s).err(); }); }
@@ -124,7 +130,7 @@ pub fn pack(d: &Doc, own: bool) -> String {
     let b = |v: bool| if v { "1" } else { "0" }.to_string();
     let m = d.main();
     let t = d.disk.and_then(|t| t.0.duration_since(SystemTime::UNIX_EPOCH).ok().map(|s| format!("{}.{}.{}", s.as_secs(), s.subsec_nanos(), t.1))).unwrap_or_default();
-    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t].join("\t")
+    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex)].join("\t")
 }
 /// The document again, still without its text.
 pub fn unpack(l: &str) -> Option<(Doc, bool)> {
@@ -149,21 +155,23 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
     d.marks = f[18].split(',').filter_map(|m| m.parse().ok()).collect::<BTreeSet<_>>();
     let t: Vec<u64> = f[19].split('.').filter_map(|n| n.parse().ok()).collect();
     if t.len() == 3 { d.disk = Some((SystemTime::UNIX_EPOCH + std::time::Duration::new(t[0], t[1] as u32 % 1_000_000_000), t[2])); }
+    d.hex = f.get(20) == Some(&"1");
     Some((d, on(15)))
 }
+/// Reads a file once more the way it was read before. If that encoding does not fit it now, the file says what it is.
+pub fn again(p: &Path, enc: Option<Enc>, hex: bool) -> io::Result<enc::Opened> { if hex { return enc::open_hex(p); } let o = enc::open(p, enc)?; if o.lossy && enc.is_some() && !o.hex { enc::open(p, None) } else { Ok(o) } }
 /// Gives a document from the session its text. False if there is none to be found any more.
 pub fn wake(d: &mut Doc, own: bool) -> bool {
     let dirty = d.dirty();
     let text = if own { fs::read_to_string(kept(d.id)).ok() } else { None };
     match text {
-        Some(t) => { d.buf = crate::buf::Buf::new(&t); d.locked = false; }
+        Some(t) => { d.buf = crate::buf::Buf::new(&t); d.take(d.hex, false); }
         None => {
             let Some(p) = d.path.clone() else { return false };
-            let Ok(o) = enc::open(&p, Some(d.enc).filter(|_| !dirty)) else { d.gone = true; return false };
+            let Ok(o) = again(&p, Some(d.enc).filter(|_| !dirty), d.hex) else { d.gone = true; return false };
             // The file itself is the text now.
-            (d.buf, d.locked, d.disk) = (o.buf, o.hex, disk(&p));
-            if o.hex { d.lang = lang::TEXT; } else { d.eol = o.eol; }
-            if dirty { d.enc = o.enc; }
+            (d.buf, d.disk, d.enc, d.eol) = (o.buf, disk(&p), o.enc, o.eol);
+            d.take(o.hex, o.lossy);
             d.set_saved();
         }
     }
@@ -244,9 +252,47 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Set { theme: 3, wrap: true, size: 15.0, paper: Paper::Grid, keys: vec![("save".into(), "F9".into())], recent: vec!["C:\\a=b.txt".into()], rect: Some([1, -2, 3, 4]), ..Set::default() };
+        let s = Set { theme: 3, wrap: true, size: 15.0, paper: Paper::Grid, keys: vec![("save".into(), "F9".into())], recent: vec!["C:\\a=b.txt".into()], runs: vec![("python".into(), "py -X a=b \"$(FULL_CURRENT_PATH)\"".into())], offered: true, rect: Some([1, -2, 3, 4]), ..Set::default() };
         assert_eq!(Set::read(&s.text()).text(), s.text());
         assert_eq!(Set::read("theme=gone\nsize=x\ntab=0\nrect=1,2").tab, 1);
+    }
+    /// A program or a picture must come back as the same bytes, also after a restart.
+    #[test]
+    fn files_that_are_not_text_stay_whole() {
+        let dir = std::env::temp_dir().join(format!("zakki hex {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.bin");
+        let b: Vec<u8> = (0..40u8).chain([0xff, 0, 0xfe]).collect();
+        fs::write(&p, &b).unwrap();
+        let d = open(&p, None).ok().unwrap();
+        assert!(d.hex && d.locked && !d.part);
+        let (mut d, own) = unpack(&pack(&d, false)).unwrap();
+        assert!(wake(&mut d, own) && d.hex && d.locked);
+        // As 1.0.0 wrote it down, without knowing about numbers.
+        let old = pack(&d, false);
+        let (mut d, own) = unpack(old.rsplit_once('\t').unwrap().0).unwrap();
+        assert!(wake(&mut d, own) && d.hex && d.locked);
+        // Typing goes over what is there, and at the end it adds.
+        let put = |d: &mut Doc, at: usize, s: &str| { d.sels = vec![Sel::at(at)]; s.chars().all(|c| d.hex_type(c)) };
+        assert!(put(&mut d, 10, "4142") && put(&mut d, 62, "C") && !put(&mut d, 10, "x"));
+        let n = d.buf.len();
+        assert!(put(&mut d, n, "0102030405AB"));
+        assert!(save(&mut d, &p).is_ok());
+        let mut want = b.clone();
+        want[..3].copy_from_slice(b"ABC");
+        want.extend([1, 2, 3, 4, 5, 0xab]);
+        assert_eq!(fs::read(&p).unwrap(), want);
+        assert_eq!(d.buf.all(), enc::open_hex(&p).unwrap().buf.all());
+        while d.undo(true) {}
+        assert!(save(&mut d, &p).is_ok() && fs::read(&p).unwrap() == b);
+        // From nothing, over the end of a row.
+        fs::write(&p, "").unwrap();
+        let mut d = open(&p, None).ok().unwrap();
+        d.buf = enc::open_hex(&p).unwrap().buf;
+        d.take(true, false);
+        assert!(put(&mut d, 0, "00112233445566778899aabbccddeeff0123") && bytes(&d).unwrap().len() == 18);
+        assert_eq!(d.buf.all().lines().count(), 2);
+        let _ = fs::remove_dir_all(&dir);
     }
     #[test]
     fn files_keep_their_encoding() {

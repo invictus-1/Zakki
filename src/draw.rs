@@ -147,8 +147,27 @@ impl App {
         let foot = if self.calm { R::default() } else { all.foot(self.cv.px(24.0)) };
         if self.set.side && !self.calm && all.w > self.cv.px(520.0) { let s = all.lead(self.cv.px(232.0)); self.draw_side(s); }
         let pane = all;
+        self.compared();
         self.draw_notices(&mut all);
         if self.every.on { self.draw_every(all); } else {
+            let (mut mine, other) = self.halves(all);
+            if let Some((mut r, bar)) = other {
+                self.half_head(&mut mine, false);
+                self.half_head(&mut r, true);
+                let o = self.other_opts();
+                let f = if self.search.on { self.search.finder.clone() } else { None };
+                // The pages must know their size before they can go along.
+                let v = &mut self.view;
+                v.arrange(&mut self.cv, &self.tabs[self.cur].d, mine, &o);
+                self.with_other(|a, s, i| s.view.arrange(&mut a.cv, &a.tabs[i].d, r, &o));
+                self.together();
+                let mut name = String::new();
+                self.with_other(|a, s, i| { s.view.draw(&mut a.cv, &mut a.tabs[i].d, r, &o, f.as_ref(), false, (-1, -1)); name = a.tabs[i].d.name.clone(); });
+                self.put(r, Act::Half, Role::Button, &format!("The other half: {name}"));
+                let hot = self.put(bar, Act::Divide, Role::Text, "") || matches!(self.drag, Drag::Split(_));
+                self.cv.fill(bar, if hot { t.line_strong } else { t.line });
+            }
+            let all = mine;
             let o = self.opts();
             if self.search.on { self.seek(); }
             let i = self.cur;
@@ -165,12 +184,62 @@ impl App {
             for (r, a) in [(self.view.gutter, Act::Gutter), (self.view.map, Act::Map), (self.view.bar, Act::Bar)] { if r.w > 0 { self.put(r, a, Role::Text, ""); } }
             if self.search.on { self.draw_find(all); }
             if o.focus { if let Some(c) = self.view.carets.last() { self.comp_at = *c; } }
+            if self.words_on() { self.draw_words(all); }
         }
         if !self.calm { self.draw_status(foot); }
         if self.offer && !self.calm && matches!(self.over, Over::None) { self.draw_offer(pane); }
         match &self.over { Over::None => {} Over::Menu { .. } => self.draw_menu(), Over::Pal { .. } => self.draw_pal(), Over::Settings => self.draw_settings() }
         self.draw_tip();
         if self.set.theme == 3 { let r = self.cv.full(); self.cv.ring(r, 0.0, t.line, 1.0); }
+    }
+    /// The name of what a half shows. The half with the keyboard has the stronger one.
+    fn half_head(&mut self, r: &mut R, other: bool) {
+        let t = self.cv.th();
+        let Some(i) = (if other { self.split.as_ref().and_then(|s| self.find(s.id)) } else { Some(self.cur) }) else { return };
+        let d = &self.tabs[i].d;
+        let (name, l, dirty) = (d.name.clone(), d.lang, d.dirty());
+        let mut h = r.top(self.cv.px(25.0));
+        if other { self.put(h, Act::Half, Role::Text, ""); }
+        self.cv.fill(h, if other { t.bg } else { t.surface });
+        self.cv.fill(R::new(h.x, h.bottom() - 1, h.w, 1), t.line);
+        if !other { self.cv.fill(R::new(h.x, h.bottom() - self.cv.px(2.0), h.w, self.cv.px(2.0)), t.accent); }
+        let b = h.tail(self.cv.px(26.0)).mid(self.cv.px(20.0), self.cv.px(20.0));
+        self.icon_btn(b, path::CLOSE, 12.0, if other { "Close the other half" } else { "Close this half" }, Act::HalfShut(other), false, false);
+        h.lead(self.cv.px(10.0));
+        let n = self.cv.px(13.0);
+        let c = h.lead(n + self.cv.px(6.0));
+        self.cv.icon(icon(l), c.x, h.y + (h.h - n) / 2, n, if other { t.ink_faint } else { t.accent_ink });
+        self.cv.text(if other { CAPTION } else { CAP_STRONG }, h, if other { t.ink_muted } else { t.ink }, &if dirty { format!("{name}, not saved") } else { name });
+    }
+    /// The words that could be meant, under the caret or above it.
+    fn draw_words(&mut self, pane: R) {
+        let Some(w) = self.words.take() else { return };
+        let Some(c) = self.view.carets.last().copied() else { self.words = Some(w); return };
+        let t = self.cv.th();
+        let (h, n) = (self.cv.px(24.0), w.list.len().min(8));
+        let from = w.sel.saturating_sub(n - 1);
+        let hint = if w.moved { "Tab or Enter" } else { "Tab" };
+        let wide = w.list.iter().skip(from).take(n).map(|s| self.cv.width(SMALL_CODE, s)).max().unwrap_or(0) + self.cv.width(KEY, hint) + self.cv.px(44.0);
+        let wide = wide.clamp(self.cv.px(150.0), self.cv.px(420.0)).min(pane.w);
+        let tall = n as i32 * h + self.cv.px(8.0);
+        let y = if c.bottom() + self.cv.px(4.0) + tall < pane.bottom() { c.bottom() + self.cv.px(4.0) } else { c.y - tall - self.cv.px(4.0) };
+        let b = R::new((c.x - self.cv.px(12.0)).min(pane.right() - wide).max(pane.x), y, wide, tall);
+        let (rad, e) = (self.cv.ch().r, self.cv.ch().edge);
+        self.put(b, Act::No, Role::Text, "");
+        self.cv.shadow(b);
+        self.cv.boxed(b, rad, t.surface_raised, t.line_strong, e);
+        let mut q = b.inset(self.cv.px(4.0));
+        for (k, s) in w.list.iter().enumerate().skip(from).take(n) {
+            let mut r = q.top(h);
+            let hot = self.put(r, Act::Word(k), Role::Row, s);
+            self.last().chosen = Some(k == w.sel);
+            if k == w.sel { self.cv.round(r, rad, t.accent_soft); } else if hot { self.cv.round(r, rad, t.line_current); }
+            r.lead(self.cv.px(8.0));
+            r.tail(self.cv.px(8.0));
+            if k == w.sel { let z = self.cv.width(KEY, hint) + self.cv.px(8.0); let x = r.tail(z); self.cv.text_r(KEY, x, t.ink_muted, hint); }
+            self.cv.text(SMALL_CODE, r, t.ink, s);
+        }
+        self.words = Some(w);
     }
     /// The small window that Ctrl+Alt+N opens.
     fn draw_quick(&mut self, mut all: R) {
@@ -254,7 +323,7 @@ impl App {
         let old = self.cv.clip(strip);
         for i in 0..self.tabs.len() {
             let d = &self.tabs[i].d;
-            let (id, name, lang, dirty, pinned) = (d.id, d.name.clone(), d.lang, d.dirty() || d.path.is_none() && d.buf.len() > 0 && !d.is_note(), d.pinned);
+            let (id, name, lang, dirty, pinned) = (d.id, d.name.clone(), d.lang, !d.brief && (d.dirty() || d.path.is_none() && d.buf.len() > 0 && !d.is_note()), d.pinned);
             let b = R::new(strip.x + i as i32 * w - self.tab_x, r.y + r.h - self.cv.px(34.0), w - self.cv.px(2.0), self.cv.px(34.0));
             let seen = b.and(strip);
             if seen.w <= 0 { continue; }
@@ -266,6 +335,7 @@ impl App {
             if hot && full.as_ref().is_some_and(|p| !note || p.len() < 3) { self.tips.push((seen, full.unwrap())); }
             if on { let c = if self.every.on { t.surface } else { t.page }; let rad = self.cv.ch().r; self.cv.round(R::new(b.x, b.y, b.w, b.h + self.cv.px(8.0)), rad, t.line); self.cv.round(R::new(b.x + 1, b.y + 1, b.w - 2, b.h + self.cv.px(8.0)), rad, c); self.cv.fill(R::new(b.x + self.cv.px(3.0), b.y, b.w - self.cv.px(6.0), self.cv.px(2.0)), if note { t.second } else { t.accent }); }
             else if hot { let rad = self.cv.ch().r; self.cv.round(R::new(b.x, b.y, b.w, b.h - self.cv.px(3.0)), rad, t.surface_raised); }
+            if !on && self.split.as_ref().is_some_and(|s| s.id == id) { self.cv.fill(R::new(b.x + self.cv.px(10.0), b.bottom() - self.cv.px(4.0), b.w - self.cv.px(20.0), self.cv.px(2.0)), t.line_strong); }
             let mut q = b.inset(0);
             q.lead(self.cv.px(10.0));
             let n = self.cv.px(14.0);
@@ -585,18 +655,20 @@ impl App {
         let d = self.doc();
         let code = !d.is_note();
         let m = d.main();
-        let saved = if d.locked { "Shown only" } else if d.gone && d.disk.is_none() { "A new file" } else if d.path.is_none() { if d.buf.len() == 0 { "" } else if code { "Kept, not saved to a file" } else { "Saving" } } else if d.dirty() { if code || !d.path.as_ref().is_some_and(|p| store::in_notes(p)) { "Kept, not saved to its file" } else { "Saving" } } else { "Saved" };
+        let saved = if d.locked && (!d.hex || d.part) { "Shown only" } else if d.gone && d.disk.is_none() { "A new file" } else if d.path.is_none() { if d.buf.len() == 0 { "" } else if code { "Kept, not saved to a file" } else { "Saving" } } else if d.dirty() { if code || !d.path.as_ref().is_some_and(|p| store::in_notes(p)) { "Kept, not saved to its file" } else { "Saving" } } else { "Saved" };
         let l = d.buf.line_of(m.h);
         let sel: usize = d.sels.iter().map(|s| s.range().len()).sum();
         let place = if sel > 0 { let n = if sel < 1 << 20 { d.sels.iter().map(|s| d.buf.slice(s.range()).chars().filter(|c| *c != '\r').count()).sum() } else { sel }; format!("{n} selected{}", if d.sels.len() > 1 { format!(", {} carets", d.sels.len()) } else { String::new() }) } else if d.sels.len() > 1 { format!("{} carets", d.sels.len()) } else if code { let a = d.buf.line_start(l); let col = if m.h - a > 100_000 { m.h - a } else { d.buf.slice(a..m.h).chars().count() }; format!("Ln {}, Col {}", l + 1, col + 1) } else { if self.counted.0 != (d.id, d.rev) { self.counted = ((d.id, d.rev), words(&self.tabs[self.cur].d)); } self.counted.1.clone() };
         let d = self.doc();
-        let name = format!("{}{}", LANGS[d.lang].name, if d.detected { " (detected)" } else { "" });
+        let hex = d.hex;
+        let name = format!("{}{}", if hex { "Bytes" } else { LANGS[d.lang].name }, if d.detected { " (detected)" } else { "" });
         let indent = if d.spaces { format!("{} spaces", d.tab) } else { format!("Tabs, {} wide", d.tab) };
         let (eol, enc, over, warn) = (d.eol.name(), d.enc.name(), d.over, code && saved.starts_with("Kept"));
         let said = self.said.as_ref().filter(|s| s.1.elapsed().as_secs() < 5).map(|s| s.0.clone());
         let mut q = R::new(r.x + self.cv.px(6.0), r.y + 1, r.w - self.cv.px(12.0), r.h - 1);
-        let mut right: Vec<(String, &'static str, &'static str)> = vec![(format!("{}%", (self.zoom * 100.0).round()), "normal", "Back to 100%"), (enc.into(), "enc", "Change the encoding")];
-        if code && q.w > self.cv.px(560.0) { right.push((eol.into(), "eol", "Change the line endings")); right.push((indent, "tabs", "Change the indent")); }
+        let mut right: Vec<(String, &'static str, &'static str)> = vec![(format!("{}%", (self.zoom * 100.0).round()), "normal", "Back to 100%")];
+        if !hex { right.push((enc.into(), "enc", "Change the encoding")); }
+        if code && !hex && q.w > self.cv.px(560.0) { right.push((eol.into(), "eol", "Change the line endings")); right.push((indent, "tabs", "Change the indent")); }
         right.push((place, "line", "Go to line"));
         for (s, cmd, tip) in right { let w = self.cv.width(CAPTION, &s) + self.cv.px(16.0); let b = q.tail(w); let a = Act::Do(cmd); let hot = self.put(b, a.clone(), Role::Button, &format!("{tip}: {s}")); if hot { self.cv.fill(b, t.surface_raised); self.tips.push((b, tip.into())); } self.cv.text_c(CAPTION, b, t.ink_muted, &s); self.ringed(b, &a); }
         if over { let w = self.cv.width(CAP_STRONG, "Overtype") + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("overtype"), Role::Button, "Overtype is on. Turn it off"); self.cv.text_c(CAP_STRONG, b, t.warn, "Overtype"); }
@@ -622,7 +694,7 @@ impl App {
         let (h, pad) = (self.cv.px(28.0), self.cv.px(6.0));
         let w = rows.iter().map(|r| self.cv.width(BODY, &r.title) + self.cv.width(KEY, &r.key)).max().unwrap_or(0) + self.cv.px(76.0);
         let w = w.max(self.cv.px(if name == "main" { 220.0 } else { 264.0 }));
-        let sub = matches!(name, "File" | "Edit" | "Find" | "Lines" | "Text tools" | "View");
+        let sub = MENUS.contains(&name);
         let tall = rows.len() as i32 * h + rows.iter().filter(|r| r.line).count() as i32 * self.cv.px(9.0) + 2 * pad + if sub { h + self.cv.px(5.0) } else { 0 };
         let m = self.cv.px(6.0);
         let mut b = R::new(x.min(self.cv.w - w - m).max(m), y, w, tall);
@@ -674,7 +746,7 @@ impl App {
         self.put(b, Act::No, Role::Dialog, "Go to anything");
         let mut q = b.inset(pad);
         let f = q.top(self.cv.px(38.0));
-        let hint = match kind { Pal::Go => "Open a note or file, or type > for commands", Pal::Lang => "Choose a language", Pal::Enc => "Save in which encoding?", Pal::EncOpen => "Read again in which encoding?", Pal::Eol => "Line endings", Pal::Indent => "Indent", Pal::Theme => "Choose a theme", Pal::Clips => "Paste something copied earlier", Pal::Links => "Notes that link here" };
+        let hint = match kind { Pal::Go => "Open a note or file, or type > for commands", Pal::Lang => "Choose a language", Pal::Enc => "Save in which encoding?", Pal::EncOpen => "Read again in which encoding?", Pal::Eol => "Line endings", Pal::Indent => "Indent", Pal::Theme => "Choose a theme", Pal::Clips => "Paste something copied earlier", Pal::Links => "Notes that link here", Pal::Compare => "Compare this text with what?", Pal::Run => "Run a command on this file", Pal::Macros => "Play a macro", Pal::MacroDrop => "Delete a macro", Pal::MacroName => "A name for the macro", Pal::LangName => "A name for the language" };
         self.put(f, Act::Field(Focus::Pal), Role::Edit, hint);
         let v = self.fields[Focus::Pal as usize].s.clone();
         self.last().value = Some(v.clone());
@@ -861,6 +933,7 @@ impl App {
         self.toggle(q, "Insert key turns on overtype", "Off: typing always moves text along and never replaces it.", Act::Set("insert"), s.insert, false);
         self.toggle(q, "Remove broken characters when pasting", "The kind that cannot be shown and upset other editors. A notice says how many.", Act::Set("tidy"), s.tidy, false);
         self.toggle(q, "Colour a new note as code when it is code", "A button beside the notice turns it back.", Act::Set("detect"), s.detect, false);
+        self.toggle(q, "Offer to finish words", "In code, and for links between notes. Only Tab takes one. Enter stays Enter, and nothing you typed is replaced.", Act::Set("words"), s.words, false);
         self.toggle(q, "Show spaces and line endings", "", Act::Set("marks"), s.marks, false);
     }
     fn set_windows(&mut self, q: &mut R) {

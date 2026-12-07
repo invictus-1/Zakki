@@ -1,6 +1,6 @@
 # Features
 
-What Zakki has to do to take over from both programs. **1.0** is what makes it a full replacement for daily use, **Next** completes Notepad++, **Later** is extra.
+What Zakki has to do to take over from both programs. **1.0** is what makes it a full replacement for daily use, **1.1** completes Notepad++, **Next** is planned, **Later** is extra.
 
 ## Notes
 
@@ -25,8 +25,8 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Encodings, line endings, tabs or spaces, show invisible characters | 1.0 |
 | Format JSON, XML, HTML and CSS | 1.0 |
 | Files of several GB, read without loading them whole | 1.0 |
-| Split view, compare two files, completion from words in the file | Next |
-| Own languages (Notepad++'s UDL files work), hex view and editing, follow a log as it grows | Next |
+| Split view, compare two files, completion from words in the file | 1.1 |
+| Own languages (Notepad++'s UDL files work), hex view and editing, follow a log as it grows | 1.1 |
 
 ## Finding
 
@@ -35,7 +35,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Find and replace with case, whole word and regular expressions | 1.0 |
 | In this file, open tabs, all notes or a folder | 1.0 |
 | Replace in files with a preview and one undo | 1.0 |
-| Mark all matches, count, copy matching lines, remove matching lines | Next |
+| Mark all matches, count, copy matching lines, remove matching lines | 1.0 |
 
 ## Lines and text tools
 
@@ -43,9 +43,9 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 |---|---|
 | Sort, remove duplicates, join, split, move and duplicate lines; trim spaces | 1.0 |
 | Upper, lower, title and sentence case | 1.0 |
-| Macros: record, play, save, run to the end of the file | Next |
-| Numbered columns, Base64, URL encoding, MD5 and SHA checksums | Next |
-| Run the file or a command and see its output | Next |
+| Macros: record, play, save, run to the end of the file | 1.1 |
+| Numbered columns, Base64, URL encoding, MD5 and SHA checksums | 1.0 |
+| Run the file or a command and see its output | 1.1 |
 
 ## Windows
 
@@ -55,7 +55,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Replace Notepad, file types, right-click “Open with Zakki” | 1.0 |
 | Printing, zoom, word wrap, always on top, focus mode | 1.0 |
 | Change any key; Notepad++ keys as a preset | 1.0 |
-| Brings over Notepad++'s open files and recent files | Next |
+| Brings over Notepad++'s open files and recent files | 1.1 |
 | Plug-ins | Later |
 
-Notepad++ plug-ins are tied to its editing engine and cannot run in Zakki. JSON and XML formatting is built in instead; compare and hex come next.
+Notepad++ plug-ins are tied to its editing engine and cannot run in Zakki. JSON and XML formatting is built in instead; compare and hex are built in too.

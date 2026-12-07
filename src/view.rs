@@ -1,6 +1,6 @@
 //! The page: where each line of a text goes, drawing it, and which place a click means.
 //! Only lines on screen are ever laid out. A very long line is cut into parts, so a 5 MB line is as quick as a short one.
-use crate::{doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, path, Theme};
+use crate::{buf::Buf, diff::{self, Hunk}, doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, path, Theme};
 use std::{collections::HashMap, hash::{Hash, Hasher}, ops::Range, rc::Rc};
 
 /// A line, and which part of it.
@@ -35,7 +35,17 @@ pub struct Row {
 }
 pub struct Seen { pub at: At, pub y: f32, pub start: usize, pub row: Rc<Row> }
 #[derive(Default)]
-pub struct View { cache: HashMap<u64, Rc<Row>>, pub seen: Vec<Seen>, /** The page without its gutter, map and bar. */ pub area: R, pub gutter: R, pub map: R, pub bar: R, pub thumb: R, left: f32, wide: f32, pub comp: String, map_top: usize, pub carets: Vec<R>, map_rows: HashMap<u64, Rc<lang::Runs>> }
+pub struct View { cache: HashMap<u64, Rc<Row>>, pub seen: Vec<Seen>, /** The page without its gutter, map and bar. */ pub area: R, pub gutter: R, pub map: R, pub bar: R, pub thumb: R, left: f32, wide: f32, pub comp: String, map_top: usize, /** Notes as plain lines, for comparing. */ pub plain: bool, pub side: Option<Side>, pub carets: Vec<R>, map_rows: HashMap<u64, Rc<lang::Runs>> }
+
+/// One text of two that are compared, and the other one. `back`: this is the second.
+pub struct Side { pub hunks: Rc<Vec<Hunk>>, pub back: bool, pub other: Buf }
+impl Side {
+    fn of(&self, h: &Hunk) -> (Range<usize>, Range<usize>) { if self.back { (h.b.clone(), h.a.clone()) } else { (h.a.clone(), h.b.clone()) } }
+    /// How many empty rows go above this line, so that the same lines stay side by side.
+    fn above(&self, l: usize) -> usize { let i = self.hunks.partition_point(|h| self.of(h).0.end < l); self.hunks.get(i).map(|h| self.of(h)).filter(|h| h.0.end == l).map_or(0, |h| h.1.len().saturating_sub(h.0.len())) }
+    /// Whether a line is different, and the line of the other text that it stands for.
+    fn line(&self, l: usize) -> Option<Option<usize>> { let i = self.hunks.partition_point(|h| self.of(h).0.end <= l); self.hunks.get(i).map(|h| self.of(h)).filter(|h| h.0.contains(&l)).map(|(x, y)| Some(y.start + l - x.start).filter(|o| *o < y.end)) }
+}
 
 /// What a click on the page means, beyond a place in the text.
 #[derive(Clone, PartialEq, Debug)]
@@ -67,8 +77,11 @@ impl Row {
 fn ink(t: &Theme, c: u8) -> u32 { match c { lang::KEY => t.syn_keyword, lang::STR => t.syn_string, lang::NUM => t.syn_number, lang::COM => t.syn_comment, lang::FUN => t.syn_function, lang::TYPE => t.syn_type, lang::PROP => t.syn_property, lang::PRE => t.syn_preproc, FAINT => t.ink_faint, MUTED => t.ink_muted, LINK => t.second, ODD => t.warn, _ => t.ink } }
 
 impl View {
+    fn note(&self, d: &Doc) -> bool { d.is_note() && !self.plain }
+    /// Empty room above and below a line, when two texts are compared.
+    fn gap(&self, cv: &Canvas, d: &Doc, at: At, o: &Opts) -> (f32, f32) { let Some(s) = &self.side else { return (0.0, 0.0) }; let h = self.line_h(cv, false, o); (if at.1 == 0 { s.above(at.0) as f32 * h } else { 0.0 }, if at.0 + 1 == d.buf.lines() { s.above(at.0 + 1) as f32 * h } else { 0.0 }) }
     pub fn forget(&mut self) { self.cache.clear(); self.map_rows.clear(); }
-    fn line_h(&self, cv: &Canvas, note: bool, o: &Opts) -> f32 { (if note { 28.0 * o.note_size / 16.0 } else { 22.0 * o.size / 14.0 } * o.zoom * cv.scale).round() }
+    pub fn line_h(&self, cv: &Canvas, note: bool, o: &Opts) -> f32 { (if note { 28.0 * o.note_size / 16.0 } else { 22.0 * o.size / 14.0 } * o.zoom * cv.scale).round() }
     fn code_w(cv: &mut Canvas, o: &Opts) -> f32 { cv.width(Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false }, "0000000000000000") as f32 / 16.0 }
 
     /// Lays out one line or part of one, unless it is already known.
@@ -76,7 +89,7 @@ impl View {
         let r = bounds(d, at);
         let s = d.buf.slice(r.clone());
         let st = if at.1 == 0 { d.state(at.0) } else { 0 };
-        let note = d.is_note();
+        let note = self.note(d);
         let head = d.main().h;
         let here = head >= r.start && (head < r.end || head == r.end && at.1 + 1 == parts(d, at.0));
         // In a note, the line with a caret on it shows its marks.
@@ -84,7 +97,7 @@ impl View {
         let inside = if open { d.sels.iter().filter(|s| s.h >= r.start && s.h <= r.end).map(|s| s.h - r.start).min() } else { None };
         let comp = if here && !self.comp.is_empty() { Some((head - r.start, self.comp.clone())) } else { None };
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (&s, d.lang, st, open, inside.map(|i| note && i < md::kind(&s, st).1), o.zoom.to_bits(), self.area.w, o.wrap, &comp, d.tab, r.len() > LONG || parts(d, at.0) > 1).hash(&mut h);
+        (&s, d.lang, st, open, inside.map(|i| note && i < md::kind(&s, st).1), o.zoom.to_bits(), self.area.w, o.wrap, &comp, d.tab, self.plain, r.len() > LONG || parts(d, at.0) > 1).hash(&mut h);
         let key = h.finish();
         if let Some(r2) = self.cache.get(&key) { return (r.start, r2.clone()); }
         if self.cache.len() > 500 { self.cache.clear(); }
@@ -171,7 +184,7 @@ impl View {
     pub fn arrange(&mut self, cv: &mut Canvas, d: &Doc, mut pane: R, o: &Opts) {
         let old = self.area.w;
         self.bar = pane.tail(cv.px(BAR));
-        let note = d.is_note();
+        let note = self.note(d);
         self.map = if o.map && !note && !d.huge() && LANGS[d.lang].kind != Kind::Text && pane.w > cv.px(420.0) { pane.tail(cv.px(84.0)) } else { R::default() };
         if note {
             let (w, m) = (cv.px(680.0 * (o.zoom * o.note_size / 16.0).max(1.0)), cv.px(24.0));
@@ -181,14 +194,14 @@ impl View {
             self.left = 0.0;
         } else {
             let digits = d.buf.lines().to_string().len().max(3) as f32;
-            let w = if o.numbers { digits * Self::code_w(cv, o) + 39.0 * cv.scale } else { 12.0 * cv.scale };
+            let w = if o.numbers && !d.hex { digits * Self::code_w(cv, o) + 39.0 * cv.scale } else { 12.0 * cv.scale };
             self.gutter = pane.lead(w.round() as i32);
             self.area = pane;
         }
         if old != self.area.w { self.cache.clear(); }
     }
-    fn pad(&self, cv: &Canvas, note: bool) -> f32 { (if note { 14.0 } else { PAD } * cv.scale).round() }
-    fn height(&mut self, cv: &mut Canvas, d: &mut Doc, at: At, o: &Opts) -> f32 { self.row(cv, d, at, o).1.h }
+    fn pad(&self, cv: &Canvas, note: bool) -> f32 { if self.side.is_some() { return 0.0; } (if note { 14.0 } else { PAD } * cv.scale).round() }
+    fn height(&mut self, cv: &mut Canvas, d: &mut Doc, at: At, o: &Opts) -> f32 { let g = self.gap(cv, d, at, o); self.row(cv, d, at, o).1.h + g.0 + g.1 }
     pub fn scroll(&mut self, cv: &mut Canvas, d: &mut Doc, by: f32, o: &Opts) {
         let mut at = (d.top.min(d.buf.lines() - 1), d.top_part);
         if let Some(f) = d.hidden(at.0) { at = (f.0, 0); }
@@ -212,7 +225,7 @@ impl View {
         let at = block(d, p);
         let (start, row) = self.row(cv, d, at, o);
         let (x, y, h) = row.text.at(row.pos(p - start));
-        let (y, room) = (y + row.pad, self.area.h as f32 - self.pad(cv, d.is_note()) - h * 1.5);
+        let (y, room) = (y + row.pad + self.gap(cv, d, at, o).0, self.area.h as f32 - self.pad(cv, self.note(d)) - h * 1.5);
         let above = |v: &mut View, cv: &mut Canvas, d: &mut Doc, mut room: f32| { // the place this far above the caret
             let mut a = at;
             let mut off = y;
@@ -225,7 +238,7 @@ impl View {
         else { let low = above(self, cv, d, room); if (top.0, top.1) < low { ((d.top, d.top_part), d.off) = low; } }
         let edge = 40.0 * cv.scale;
         let w = self.area.w as f32;
-        if d.is_note() || o.wrap { d.left = 0.0; } else if x < d.left + 4.0 { d.left = (x - edge * 2.0).max(0.0); } else if x > d.left + w - edge { d.left = x - w + edge * 2.0; }
+        if self.note(d) || o.wrap { d.left = 0.0; } else if x < d.left + 4.0 { d.left = (x - edge * 2.0).max(0.0); } else if x > d.left + w - edge { d.left = x - w + edge * 2.0; }
         self.scroll(cv, d, 0.0, o);
     }
     /// One row up or down, keeping the column.
@@ -252,7 +265,7 @@ impl View {
         if !end && y < 1.0 { return d.home(p); }
         if end && row.text.at(row.pos(q - start)).1 > y { d.prev(q) } else { q }
     }
-    pub fn rows_on_page(&self, cv: &Canvas, d: &Doc, o: &Opts) -> i32 { (self.area.h as f32 / self.line_h(cv, d.is_note(), o)) as i32 }
+    pub fn rows_on_page(&self, cv: &Canvas, d: &Doc, o: &Opts) -> i32 { (self.area.h as f32 / self.line_h(cv, self.note(d), o)) as i32 }
     /// The place in the text under a point, and what else is there.
     pub fn hit(&self, d: &Doc, x: i32, y: i32) -> (usize, On) {
         let Some(s) = self.seen.iter().rev().find(|s| y as f32 >= s.y).or(self.seen.first()) else { return (0, On::Text) };
@@ -262,7 +275,7 @@ impl View {
         let p = d.buf.floor(s.start + r.byte(pos).min(r.len));
         let below = py > r.h - r.pad;
         let mut on = On::Text;
-        if d.is_note() && !below {
+        if self.note(d) && !below {
             if matches!(r.kind, md::Line::Task(_)) && r.x > 0.0 && px < 0.0 && px > -r.x { on = On::Check(s.at.0); }
             else if px >= 0.0 && px <= r.text.w {
                 let line = d.buf.line(s.at.0);
@@ -293,7 +306,7 @@ impl View {
     pub fn draw(&mut self, cv: &mut Canvas, d: &mut Doc, pane: R, o: &Opts, find: Option<&Finder>, caret: bool, hover: (i32, i32)) {
         self.arrange(cv, d, pane, o);
         let t = cv.th();
-        let note = d.is_note();
+        let note = self.note(d);
         cv.fill(pane, t.page);
         self.seen.clear();
         self.carets.clear();
@@ -306,9 +319,10 @@ impl View {
         while let Some(a) = at {
             if y >= self.area.bottom() as f32 { break; }
             let (start, row) = self.row(cv, d, a, o);
-            let h = row.h;
+            let (h, g) = (row.h, self.gap(cv, d, a, o));
+            y += g.0;
             self.seen.push(Seen { at: a, y, start, row });
-            y += h;
+            y += h + g.1;
             at = down(d, a);
         }
         let end = y;
@@ -324,6 +338,7 @@ impl View {
             while y < r.bottom() as f32 { cv.fill(R::new(r.x, y as i32, r.w, 1), t.rule); y += unit; }
             if o.paper == Paper::Grid { let mut x = r.x as f32; while x <= r.right() as f32 { cv.fill(R::new(x as i32, r.y.max((from) as i32), 1, r.h), t.rule); x += unit; } }
         }
+        if self.side.is_some() { for s in &self.seen { let g = self.gap(cv, d, s.at, o); for (y, h) in [(s.y - g.0, g.0), (s.y + s.row.h, g.1)] { if h > 0.0 { let a = (y as i32).max(pane.y); cv.fill(R::new(self.gutter.x, a, self.area.right() - self.gutter.x, ((y + h) as i32).min(pane.bottom()) - a), t.surface_sunken); } } } }
         let inner = cv.clip(R::new(self.area.x - if note { cv.px(16.0) } else { 0 }, self.area.y, self.area.w + if note { cv.px(32.0) } else { 0 }, self.area.h));
         let main = d.main();
         let cur = d.buf.line_of(main.h);
@@ -363,6 +378,8 @@ impl View {
             let f = (d.top as f32 + d.off / unit.max(1.0) / 8.0) / (n - 1) as f32;
             let y = self.bar.y + ((self.bar.h - h) as f32 * f.min(1.0)) as i32;
             self.thumb = R::new(self.bar.x, y, self.bar.w, h);
+            // Where the differences are in the whole text.
+            if let Some(x) = &self.side { let mut last = -1; for h in x.hunks.iter() { let (m, o) = x.of(h); let y = self.bar.y + (m.start as f64 / n as f64 * self.bar.h as f64) as i32; if y > last + 1 { cv.fill(R::new(self.bar.x, y, cv.px(4.0), cv.px(2.0).max(2)), if o.is_empty() || m.is_empty() { if o.is_empty() == x.back { t.ok } else { t.danger } } else { t.warn }); last = y; } } }
             let hot = self.bar.has(hover.0, hover.1);
             let r = self.thumb.inset(cv.px(if hot { 3.0 } else { 4.0 }));
             cv.round(r, 6.0, if hot { t.ink_muted } else { t.line_strong });
@@ -374,7 +391,7 @@ impl View {
     fn draw_row(&self, cv: &mut Canvas, d: &Doc, s: &Seen, o: &Opts, find: Option<&Finder>, pair: Option<(usize, usize)>, twin: Option<&str>, cur: usize, unit: f32) {
         let t = cv.th();
         let r = &s.row;
-        let note = d.is_note();
+        let note = self.note(d);
         let k = cv.scale;
         let (x0, y0) = (self.area.x as f32 + r.x - self.left, s.y + r.pad);
         let len = r.len;
@@ -382,6 +399,11 @@ impl View {
         let rect = |b: &(f32, f32, f32, f32)| R::new((x0 + b.0).round() as i32, (y0 + b.1).round() as i32, b.2.round() as i32, b.3.round() as i32);
         let area = self.area;
         if s.at.0 == cur && !note && o.focus { let (a, h) = (s.y as i32, r.h as i32); for y in [a, a + h - 1] { cv.fill(R::new(area.x, y, area.w, 1), t.rule); } }
+        if let Some((c, q, s2)) = self.side.as_ref().and_then(|x| x.line(s.at.0).map(|q| (if q.is_some() { t.warn } else if x.back { t.ok } else { t.danger }, q, x))) {
+            cv.tint(R::new(area.x, s.y as i32, area.w, r.h as i32), c, 30);
+            // Of a line that only changed, the words that did.
+            if let (Some(q), 0) = (q.filter(|q| *q < s2.other.lines()), s.at.1) { let (a, b) = (d.buf.slice(s.start..end), s2.other.line(q)); for w in diff::inside(&a, &b).map_or(vec![], |w| w.0) { for b in r.text.boxes(r.pos(w.start)..r.pos(w.end)) { let q = rect(&b); cv.tint(R::new(q.x, q.y + 1, q.w, q.h - 2), c, 70); cv.fill(R::new(q.x, q.bottom() - 2, q.w, 1), c); } } }
+        }
         match r.kind {
             md::Line::Code | md::Line::Fence(_) if note => {
                 // A code block is a box with its language on top.
@@ -458,8 +480,9 @@ impl View {
             if l == cur && o.focus { cv.fill(R::new(g.x, r.y, g.w, s.row.h as i32), t.line_current); }
             let edge = cv.px(3.0).max(2);
             match d.mark_of(l) { Some(Mark::Added) => cv.fill(R::new(g.right() - edge, r.y, edge, s.row.h as i32), t.ok), Some(Mark::Changed) => { let n = cv.px(3.0).max(2); let mut y = r.y + 1; while y < r.y + s.row.h as i32 - 1 { cv.fill(R::new(g.right() - edge, y, edge, n), t.warn); y += n * 2; } } None => {} }
-            if o.numbers { cv.text_r(font, R::new(r.x, r.y, r.w - cv.px(19.0), r.h), if l == cur && o.focus { t.ink } else { t.ink_faint }, &(l + 1).to_string()); }
-            if d.marks.contains(&l) { let n = cv.px(12.0); cv.icon(path::BOOKMARK, g.x + cv.px(3.0), r.y + (r.h - n) / 2, n, t.second); }
+            if o.numbers && !d.hex { cv.text_r(font, R::new(r.x, r.y, r.w - cv.px(19.0), r.h), if l == cur && o.focus { t.ink } else { t.ink_faint }, &(l + 1).to_string()); }
+            if let Some((q, b)) = self.side.as_ref().and_then(|x| x.line(l).map(|q| (q.is_some(), x.back))) { let c = if q { t.warn } else if b { t.ok } else { t.danger }; cv.tint(R::new(g.x, r.y, g.w, s.row.h as i32), c, 30); cv.text(Font { bold: true, ..font }, R::new(g.x + cv.px(4.0), r.y, cv.px(14.0), r.h), c, if q { "~" } else if b { "+" } else { "−" }); }
+            else if d.marks.contains(&l) { let n = cv.px(12.0); cv.icon(path::BOOKMARK, g.x + cv.px(3.0), r.y + (r.h - n) / 2, n, t.second); }
             let folded = d.folds.iter().any(|f| f.0 == l);
             if (folded || hot && d.can_fold(l)) && o.numbers { let n = cv.px(12.0); cv.icon(if folded { path::RIGHT } else { path::DOWN }, g.right() - cv.px(17.0), r.y + (r.h - n) / 2, n, if folded { t.accent_ink } else { t.ink_muted }); }
         }

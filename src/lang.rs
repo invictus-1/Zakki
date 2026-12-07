@@ -61,6 +61,8 @@ pub struct Lang {
     /// Quotes that end with the line, and those that do not.
     q: &'static str, m: &'static [(&'static str, &'static str)],
     pub kind: Kind, pub flags: u32,
+    /// The words of a language somebody made, with their colours.
+    own: Option<&'static HashMap<&'static str, u8>>,
 }
 type Pairs = &'static [(&'static str, &'static str)];
 const C1: &[&str] = &["//"];
@@ -68,7 +70,7 @@ const CB: Pairs = &[("/*", "*/")];
 const H1: &[&str] = &["#"];
 const TLF: &str = "true false null";
 #[allow(clippy::too_many_arguments)]
-const fn l(id: &'static str, name: &'static str, ext: &'static str, kw: &'static str, ty: &'static str, lit: &'static str, line: &'static [&'static str], block: Pairs, q: &'static str, m: Pairs, flags: u32) -> Lang { Lang { id, name, ext, kw, ty, lit, line, block, q, m, kind: Kind::Code, flags } }
+const fn l(id: &'static str, name: &'static str, ext: &'static str, kw: &'static str, ty: &'static str, lit: &'static str, line: &'static [&'static str], block: Pairs, q: &'static str, m: Pairs, flags: u32) -> Lang { Lang { id, name, ext, kw, ty, lit, line, block, q, m, kind: Kind::Code, flags, own: None } }
 
 const C_KW: &str = "auto break case const continue default do else enum extern for goto if inline register restrict return sizeof static struct switch typedef union volatile while _Alignas _Atomic _Generic _Noreturn _Static_assert _Thread_local";
 const C_TY: &str = "void char short int long float double signed unsigned bool size_t ssize_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t FILE wchar_t BOOL DWORD WORD BYTE HANDLE HWND LPARAM WPARAM LRESULT";
@@ -83,9 +85,9 @@ const PY_KW: &str = "and as assert async await break case class continue def del
 const PAS_KW: &str = "absolute abstract and array as asm assembler begin case class const constructor contains default destructor dispinterface div do downto else end except exit export exports external file finalization finally for forward function goto if implementation implements in inherited initialization inline interface is label library message mod not object of on operator or out overload override package packed private procedure program property protected public published raise read record reintroduce repeat requires resourcestring set shl shr stdcall string then threadvar to try type unit until uses var virtual while with write xor";
 const LISP_KW: &str = "and begin block car case catch cdr cond cons declare define define-macro define-record-type define-syntax defclass defconstant defgeneric defmacro defmethod defn defonce defpackage defparameter defprotocol defrecord defstruct deftype defun defvar delay do dolist dotimes else eval flet fn format funcall handler-case if import in-package int-map labels lambda let let* letfn letrec list loop macrolet multiple-value-bind ns or progn quasiquote quote recur require return return-from set! setf setq syntax-rules tagbody throw try unless unwind-protect use values when while";
 
-pub static LANGS: &[Lang] = &[
-    Lang { id: "note", name: "Note", ext: "md markdown mdown mkd", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "", m: &[], kind: Kind::Note, flags: 0 },
-    Lang { id: "text", name: "Plain text", ext: "txt log text nfo", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Text, flags: 0 },
+static BUILT: &[Lang] = &[
+    Lang { id: "note", name: "Note", ext: "md markdown mdown mkd", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "", m: &[], kind: Kind::Note, flags: 0, own: None },
+    Lang { id: "text", name: "Plain text", ext: "txt log text nfo", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Text, flags: 0, own: None },
     l("actionscript", "ActionScript", "as mx", "as break case catch class const continue default delete do dynamic each else extends final finally for function get if implements import in include instanceof interface internal intrinsic is namespace native new override package private protected public return set static super switch this throw try typeof use var while with", "int uint Number String Boolean Array Object void", TLF, C1, CB, "\"'", &[], 0),
     l("ada", "Ada", "ada ads adb", "abort abs abstract accept access aliased all and array at begin body case constant declare delay delta digits do else elsif end entry exception exit for function generic goto if in interface is limited loop mod new not null of or others out overriding package pragma private procedure protected raise range record rem renames requeue return reverse select separate some subtype synchronized tagged task terminate then type until use when while with xor", "Integer Float Boolean Character String Natural Positive", "True False", &["--"], &[], "\"", &[], NOCASE | DOUBLED | PRIME),
     l("asm", "Assembly", "asm s nasm inc", "mov lea push pop call ret jmp je jne jz jnz jg jge jl jle ja jae jb jbe cmp test add sub mul imul div idiv inc dec and or xor not neg shl shr sal sar rol ror int syscall nop rep movsb movsd movzx movsx stosb lodsb cld std section segment global extern db dw dd dq resb resw resd resq equ times bits org proc endp end assume offset ptr byte word dword qword ldr str bl b bx mrs msr svc adr adrp stp ldp cbz cbnz", "eax ebx ecx edx esi edi esp ebp eip rax rbx rcx rdx rsi rdi rsp rbp rip r8 r9 r10 r11 r12 r13 r14 r15 ax bx cx dx al ah bl bh cl ch dl dh cs ds es fs gs ss xmm0 xmm1 xmm2 xmm3 x0 x1 x2 x3 x29 x30 sp lr pc", "", &[";", "//"], CB, "\"'", &[], NOCASE | PCT),
@@ -108,11 +110,11 @@ pub static LANGS: &[Lang] = &[
     l("coffeescript", "CoffeeScript", "coffee litcoffee", "and break by catch class continue delete do else extends finally for if in instanceof is isnt loop new not of or return super switch then this throw try typeof unless until when while yield await", "", "true false null undefined yes no on off", H1, &[("###", "###")], "\"'", &[("\"\"\"", "\"\"\""), ("'''", "'''")], AT | REGEX),
     l("crystal", "Crystal", "cr", "abstract alias as begin break case class def do else elsif end ensure enum extend for fun if in include instance_sizeof lib macro module next of out pointerof private protected require rescue return select self sizeof struct super then type typeof union unless until when while with yield", "", "true false nil", H1, &[], "\"", &[], AT | SYM),
     l("csound", "Csound", "orc sco csd", "instr endin opcode endop if then else elseif endif goto igoto kgoto while do od until out outs in ins init sr kr ksmps nchnls 0dbfs", "", "", &[";", "//"], CB, "\"", &[], HASH),
-    Lang { id: "css", name: "CSS", ext: "css", kw: "", ty: "", lit: "", line: &[], block: CB, q: "\"'", m: &[], kind: Kind::Css, flags: 0 },
-    Lang { id: "scss", name: "SCSS", ext: "scss sass less styl", kw: "", ty: "", lit: "", line: C1, block: CB, q: "\"'", m: &[], kind: Kind::Css, flags: 0 },
+    Lang { id: "css", name: "CSS", ext: "css", kw: "", ty: "", lit: "", line: &[], block: CB, q: "\"'", m: &[], kind: Kind::Css, flags: 0, own: None },
+    Lang { id: "scss", name: "SCSS", ext: "scss sass less styl", kw: "", ty: "", lit: "", line: C1, block: CB, q: "\"'", m: &[], kind: Kind::Css, flags: 0, own: None },
     l("d", "D", "d di", "abstract alias align asm assert auto body break case cast catch class const continue debug default delegate delete deprecated do else enum export extern final finally for foreach foreach_reverse function goto if immutable import in inout interface invariant is lazy macro mixin module new nothrow out override package pragma private protected public pure ref return scope shared static struct super switch synchronized template this throw try typeid typeof union unittest version while with", "bool byte char creal dchar double float int long real short string ubyte uint ulong ushort void wchar wstring size_t", TLF, C1, &[("/*", "*/"), ("/+", "+/")], "\"'", &[("`", "\x01`")], AT),
     l("dart", "Dart", "dart", "abstract as assert async await base break case catch class const continue covariant default deferred do dynamic else enum export extends extension external factory final finally for get hide if implements import in interface is late library mixin new on operator part required rethrow return sealed set show static super switch sync this throw try typedef var when while with yield", "int double num bool String List Map Set Object void Future Stream", TLF, C1, CB, "\"'", &[("'''", "'''"), ("\"\"\"", "\"\"\"")], AT),
-    Lang { id: "diff", name: "Diff", ext: "diff patch", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Diff, flags: 0 },
+    Lang { id: "diff", name: "Diff", ext: "diff patch", kw: "", ty: "", lit: "", line: &[], block: &[], q: "", m: &[], kind: Kind::Diff, flags: 0, own: None },
     l("docker", "Dockerfile", "dockerfile containerfile /Dockerfile /Containerfile", "add arg as cmd copy entrypoint env expose from healthcheck label maintainer onbuild run shell stopsignal user volume workdir", "", "", H1, &[], "\"'", &[], NOCASE | VAR | DASH),
     l("elixir", "Elixir", "ex exs", "after alias and case catch cond def defdelegate defexception defguard defimpl defmacro defmodule defp defprotocol defstruct do else end fn for if import in not or quote raise receive require rescue super throw try unless unquote use when with", "", "true false nil", H1, &[], "\"'", &[("\"\"\"", "\"\"\"")], AT | SYM),
     l("erlang", "Erlang", "erl hrl", "after and andalso begin bnot bor bsl bsr bxor case catch cond div end fun if let not of or orelse receive rem try when xor module export import define include record spec type behaviour", "", "true false undefined ok error", &["%"], &[], "\"'", &[], 0),
@@ -127,7 +129,7 @@ pub static LANGS: &[Lang] = &[
     l("groovy", "Groovy", "groovy gradle gvy /Jenkinsfile", "abstract as assert break case catch class const continue def default do else enum extends final finally for goto if implements import in instanceof interface native new package private protected public return static super switch synchronized this throw throws trait transient try var volatile while", "boolean byte char double float int long short void String", TLF, C1, CB, "\"'", &[("\"\"\"", "\"\"\""), ("'''", "'''")], AT),
     l("haskell", "Haskell", "hs lhs cabal", "as case class data default deriving do else family forall foreign hiding if import in infix infixl infixr instance let mdo module newtype of proc qualified rec then type where", "Int Integer Float Double Char String Bool Maybe Either IO", "True False", &["--"], &[("{-", "-}")], "\"", &[], NEST | PRIME),
     l("hollywood", "Hollywood", "hws", "and block break case const continue dim default do else elseif endblock endfunction endif endswitch endwhile fallthrough false for function global goto if in label local next not or repeat return step switch then to until while", "", "true false nil", &[";"], CB, "\"'", &[], NOCASE | AT),
-    Lang { id: "html", name: "HTML", ext: "html htm xhtml shtml hta asp aspx jsp ejs hbs vue svelte astro cshtml razor", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "\"'", m: &[], kind: Kind::Markup, flags: NOCASE },
+    Lang { id: "html", name: "HTML", ext: "html htm xhtml shtml hta asp aspx jsp ejs hbs vue svelte astro cshtml razor", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "\"'", m: &[], kind: Kind::Markup, flags: NOCASE, own: None },
     l("ini", "INI", "ini cfg conf inf desktop service editorconfig url gitconfig npmrc /.gitconfig /.editorconfig /.npmrc /.gitmodules", "", "", "true false yes no on off", &[";", "#"], &[], "\"", &[], EQ | SECTION | NOCASE | FIRST | DASH),
     l("inno", "Inno Setup", "iss isl", PAS_KW, "", "true false yes no", &[";", "//"], &[("{*", "*}")], "\"'", &[], NOCASE | SECTION | HASH | EQ | DOUBLED),
     l("java", "Java", "java jav", "abstract assert break case catch class const continue default do else enum exports extends final finally for goto if implements import instanceof interface module native new non-sealed package permits private protected public record requires return sealed static strictfp super switch synchronized this throw throws transient try var volatile when while yield", "boolean byte char double float int long short void String", TLF, C1, CB, "\"'", &[("\"\"\"", "\"\"\"")], AT),
@@ -149,7 +151,7 @@ pub static LANGS: &[Lang] = &[
     l("pascal", "Pascal", "pas pp p dpr dpk lpr dfm", PAS_KW, "integer cardinal longint smallint shortint byte word real single double extended currency boolean char ansistring widestring pointer variant", "true false nil", C1, &[("{", "}"), ("(*", "*)")], "'", &[], NOCASE | DOUBLED),
     l("perl", "Perl", "pl pm t plx cgi", "and bless chomp cmp continue defined delete die do each else elsif eq eval exists exit for foreach ge given goto grep gt if join keys last le local lt map my ne next no not open or our package pop print printf push redo ref require return reverse say scalar shift sort splice split sprintf sub tie undef unless unshift until use values wantarray warn when while xor", "", "", H1, &[("=pod", "=cut"), ("=head1", "=cut")], "\"'`", &[], VAR | AT | PCT | REGEX),
     l("php", "PHP in text", "phps", "abstract and as break callable case catch class clone const continue declare default do echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield", "array bool float int iterable mixed never object string void self parent", "true false null", &["//", "#"], CB, "\"'", &[], VAR | NOCASE),
-    Lang { id: "phtml", name: "PHP", ext: "php php3 php4 php5 phtml", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "\"'", m: &[], kind: Kind::Markup, flags: NOCASE },
+    Lang { id: "phtml", name: "PHP", ext: "php php3 php4 php5 phtml", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "\"'", m: &[], kind: Kind::Markup, flags: NOCASE, own: None },
     l("postscript", "PostScript", "ps eps", "def begin end dict dup exch pop add sub mul div idiv mod neg if ifelse for repeat loop exit forall moveto lineto curveto closepath stroke fill show showpage gsave grestore translate rotate scale setfont scalefont findfont setlinewidth setgray setrgbcolor newpath bind load store put get array string roll copy index", "", "true false null", &["%"], &[], "", &[("(", ")")], 0),
     l("powershell", "PowerShell", "ps1 psm1 psd1", "begin break catch class continue data define do dynamicparam else elseif end enum exit filter finally for foreach from function hidden if in param process return static switch throw trap try until using var while workflow", "", "", H1, &[("<#", "#>")], "\"'", &[("@\"", "\"@"), ("@'", "\x01'@")], NOCASE | VAR | DASH),
     l("prolog", "Prolog", "pro prolog plg", "is mod rem not dynamic module use_module discontiguous class predicates clauses facts goal implement endclass end", "", "true false fail", &["%"], CB, "\"'", &[], 0),
@@ -173,7 +175,7 @@ pub static LANGS: &[Lang] = &[
     l("swift", "Swift", "swift", "actor any as associatedtype async await break case catch class continue convenience default defer deinit do else enum extension fallthrough fileprivate final for func get guard if import in indirect infix init inout internal is isolated lazy let mutating nonisolated open operator optional override postfix precedencegroup prefix private protocol public repeat required rethrows return self Self set some static struct subscript super switch throw throws try typealias unowned var weak where while willSet didSet", "Any Array Bool Character Dictionary Double Float Int Int32 Int64 Optional Set String UInt Void", "true false nil", C1, CB, "\"", &[("\"\"\"", "\"\"\"")], AT | HASH | NEST),
     l("tcl", "Tcl", "tcl tk itcl", "after append apply array bind break button canvas catch close concat continue else elseif error eval exec exit expr fconfigure file flush for foreach format frame gets global grid if incr info join label lappend lindex list llength lrange lreplace lsearch lset lsort namespace open pack package proc puts read regexp regsub rename return scan set source split string subst switch then trace unset update uplevel upvar variable vwait while", "", "", H1, &[], "\"", &[], VAR),
     l("terraform", "Terraform", "tf tfvars hcl nomad", "data for_each if in for locals module output provider resource terraform variable dynamic moved import depends_on lifecycle count", "string number bool list map set object any", TLF, &["#", "//"], CB, "\"", &[], EQ | DASH),
-    Lang { id: "tex", name: "TeX / LaTeX", ext: "tex latex sty cls bib ltx", kw: "", ty: "", lit: "", line: &["%"], block: &[], q: "", m: &[], kind: Kind::Tex, flags: 0 },
+    Lang { id: "tex", name: "TeX / LaTeX", ext: "tex latex sty cls bib ltx", kw: "", ty: "", lit: "", line: &["%"], block: &[], q: "", m: &[], kind: Kind::Tex, flags: 0, own: None },
     l("toml", "TOML", "toml /Cargo.lock /poetry.lock /Pipfile", "", "", "true false inf nan", H1, &[], "\"'", &[("\"\"\"", "\"\"\""), ("'''", "\x01'''")], EQ | SECTION | DASH),
     l("txt2tags", "txt2tags", "t2t", "", "", "", &["%"], &[], "", &[], FIRST),
     l("ts", "TypeScript", "ts tsx mts cts", TS_KW, "any bigint boolean never number object string symbol unknown Array Promise Record Partial", "true false null undefined NaN Infinity", C1, CB, "\"'", &[("`", "`")], AT | REGEX),
@@ -181,21 +183,56 @@ pub static LANGS: &[Lang] = &[
     l("vb", "Visual Basic", "vb vbs frm", VB_KW, "boolean byte char date decimal double integer long object sbyte short single string uinteger ulong ushort variant", "true false nothing null empty", &["'", "rem "], &[], "\"", &[], NOCASE | HASH | DOUBLED),
     l("verilog", "Verilog", "v sv vh svh", "always always_comb always_ff always_latch and assign automatic begin buf case casex casez class clocking constraint cover default defparam disable else end endcase endclass endfunction endgenerate endinterface endmodule endpackage endproperty endtask enum event extends final for force forever fork function generate genvar if import initial inout input interface join localparam modport module nand negedge new nor not or output package parameter posedge primitive property pure rand release repeat return specify struct super task this typedef union unique virtual wait while xnor xor", "bit byte int integer logic longint real reg shortint signed string supply0 supply1 time tri unsigned wire", "", C1, CB, "\"", &[], VAR | PRIME),
     l("vhdl", "VHDL", "vhd vhdl", "abs access after alias all and architecture array assert attribute begin block body buffer bus case component configuration constant disconnect downto else elsif end entity exit file for function generate generic group guarded if impure in inertial inout is label library linkage literal loop map mod nand new next nor not null of on open or others out package port postponed procedure process pure range record register reject rem report return rol ror select severity shared signal sla sll sra srl subtype then to transport type unaffected units until use variable wait when while with xnor xor", "bit bit_vector boolean character integer natural positive real std_logic std_logic_vector std_ulogic string time unsigned signed", "true false", &["--"], CB, "\"", &[], NOCASE | PRIME | DOUBLED),
-    Lang { id: "xml", name: "XML", ext: "xml xsd xsl xslt xaml svg rss atom plist csproj vbproj fsproj vcxproj props targets resx config manifest nuspec wxs kml gpx dtd ui qrc rdf sln slnx", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "\"'", m: &[], kind: Kind::Markup, flags: 0 },
+    Lang { id: "xml", name: "XML", ext: "xml xsd xsl xslt xaml svg rss atom plist csproj vbproj fsproj vcxproj props targets resx config manifest nuspec wxs kml gpx dtd ui qrc rdf sln slnx", kw: "", ty: "", lit: "", line: &[], block: &[("<!--", "-->")], q: "\"'", m: &[], kind: Kind::Markup, flags: 0, own: None },
     l("yaml", "YAML", "yaml yml clang-format /.clang-format /.clang-tidy", "", "", "true false null yes no on off ~", H1, &[], "\"'", &[], COLON | DASH),
     l("zig", "Zig", "zig zon", "addrspace align allowzero and anyframe anytype asm async await break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while", "bool f32 f64 i8 i16 i32 i64 isize u8 u16 u32 u64 usize void type noreturn anyerror anyopaque", "true false null undefined", C1, &[], "\"'", &[], AT),
 ];
 
+/// The languages of Zakki, then those that people made. A place in the list always means the same language.
+pub struct All;
+pub static LANGS: All = All;
+static MORE: std::sync::atomic::AtomicPtr<&'static [Lang]> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+impl std::ops::Deref for All { type Target = [Lang]; fn deref(&self) -> &[Lang] { let p = MORE.load(std::sync::atomic::Ordering::Acquire); if p.is_null() { BUILT } else { unsafe { *p } } } }
+#[derive(Default, Debug, Clone)]
+pub struct Own { pub name: String, pub ext: String, pub nocase: bool, pub line: Vec<String>, pub block: Vec<(String, String)>, /** How it starts, how it ends, and whether something can make the end not count. */ pub quotes: Vec<(String, String, bool)>, /** With the list it is in, 1 to 8. */ pub words: Vec<(String, usize)> }
+/// Adds languages, or puts a new one in the place of an old one of the same name. What was there stays in memory, because lines may still be coloured by it.
+pub fn add_own(v: Vec<Own>) {
+    fn s(t: String) -> &'static str { Box::leak(t.into_boxed_str()) }
+    // SAFETY: a Lang is only references to things that are never let go of, so copying one is fine.
+    let mut all: Vec<Lang> = LANGS.iter().map(|l| unsafe { std::ptr::read(l) }).collect();
+    for o in v {
+        let id = format!("own:{}", o.name.to_lowercase());
+        let words: HashMap<&'static str, u8> = o.words.iter().rev().map(|(w, k)| (s(if o.nocase { w.to_ascii_lowercase() } else { w.clone() }), [KEY, TYPE, FUN, PROP, PRE, NUM, STR, COM][(k - 1) % 8])).collect();
+        let dash = o.words.iter().any(|w| w.0.trim_matches('-').contains('-'));
+        let l = Lang {
+            id: s(id.clone()), name: s(o.name), ext: s(o.ext), kw: "", ty: "", lit: "", line: Vec::leak(o.line.into_iter().map(s).collect()), block: Vec::leak(o.block.into_iter().take(30).map(|(a, b)| (s(a), s(b))).collect()), q: "",
+            m: Vec::leak(o.quotes.into_iter().map(|(a, b, esc)| (s(a), s(if esc { b } else { format!("\x01{b}") }))).collect()), kind: Kind::Code, flags: if o.nocase { NOCASE } else { 0 } | if dash { DASH } else { 0 }, own: Some(Box::leak(Box::new(words))),
+        };
+        match all.iter().position(|x| x.id == id) { Some(i) => all[i] = l, None => all.push(l) }
+    }
+    MORE.store(Box::leak(Box::new(Vec::leak(all) as &'static [Lang])), std::sync::atomic::Ordering::Release);
+}
+/// Reads every language file in a folder. Says how many languages were in them.
+pub fn load_own(dir: &std::path::Path) -> usize {
+    let v: Vec<Own> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|f| f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("xml"))).filter_map(|f| std::fs::read(f.path()).ok()).flat_map(|b| crate::npp::languages(&crate::enc::read(&b, None).buf.all())).collect();
+    let n = v.len();
+    if n > 0 { add_own(v); }
+    n
+}
+/// Words that the language itself has.
+pub fn known(i: usize) -> Vec<&'static str> { words(i).keys().copied().collect() }
 pub fn by_id(id: &str) -> usize { LANGS.iter().position(|l| l.id == id).unwrap_or(1) }
 pub const NOTE: usize = 0;
 pub const TEXT: usize = 1;
 /// From a fence in a note: an id, a name or a file ending.
 pub fn by_word(w: &str) -> usize {
     let w = w.trim().to_lowercase();
-    LANGS.iter().position(|l| l.id == w || l.name.to_lowercase() == w).or_else(|| LANGS.iter().position(|l| l.ext.split(' ').any(|e| e == w))).filter(|i| *i != NOTE).unwrap_or(TEXT)
+    LANGS.iter().position(|l| l.id == w || l.name.to_lowercase() == w).or_else(|| LANGS.iter().position(|l| l.ext.split(' ').any(|e| e == w))).filter(|i| *i != NOTE && *i < 128).unwrap_or(TEXT)
 }
 /// What a file's name says it is, then its first line.
 pub fn by_file(name: &str, first: &str) -> Option<usize> {
+    // A language somebody made comes before Zakki's own.
+    if let Some((_, e)) = name.rsplit_once('.').filter(|_| LANGS.len() > BUILT.len()) { let e = e.to_lowercase(); if let Some(i) = (BUILT.len()..LANGS.len()).find(|i| LANGS[*i].ext.split(' ').any(|x| x == e)) { return Some(i); } }
     if let Some(i) = LANGS.iter().position(|l| l.ext.split(' ').any(|e| e.strip_prefix('/').is_some_and(|e| e.eq_ignore_ascii_case(name)))) { return Some(i); }
     if let Some((stem, e)) = name.rsplit_once('.') {
         let e = e.to_lowercase();
@@ -262,6 +299,7 @@ pub fn detect(t: &str) -> Option<usize> {
 
 fn words(i: usize) -> &'static HashMap<&'static str, u8> {
     static W: [OnceLock<HashMap<&'static str, u8>>; 128] = [const { OnceLock::new() }; 128];
+    if let Some(w) = LANGS[i].own { return w; }
     W[i].get_or_init(|| { let l = &LANGS[i]; [(l.kw, KEY), (l.ty, TYPE), (l.lit, NUM)].into_iter().flat_map(|(s, c)| s.split(' ').filter(|w| !w.is_empty()).map(move |w| (w, c))).collect() })
 }
 pub type Runs = Vec<(u32, u8)>;
@@ -605,6 +643,20 @@ mod tests {
     fn class(v: &[(String, u8)], w: &str) -> u8 { v.iter().find(|p| p.0.trim() == w).unwrap_or_else(|| panic!("{w} in {v:?}")).1 }
 
     #[test]
+    fn languages_people_made() {
+        add_own(crate::npp::languages(&crate::npp::TEMPLATE.replace("NAME2", "zz").replace("NAME", "Zed")));
+        let l = by_file("a.ZZ", "").unwrap();
+        assert_eq!((LANGS[l].name, by_id("own:zed"), by_id("rust")), ("Zed", l, BUILT.iter().position(|l| l.id == "rust").unwrap()));
+        let mut v = vec![];
+        assert_eq!(paint(l, "if text 'a\\'b' # note", 0, &mut v), 0);
+        assert_eq!(v, [(2, KEY), (3, PLAIN), (7, TYPE), (8, PLAIN), (14, STR), (15, PLAIN), (21, COM)]);
+        // Saved again, it keeps its place in the list.
+        add_own(vec![Own { name: "Zed".into(), words: vec![("then".into(), 1)], ..Default::default() }]);
+        let mut v = vec![];
+        paint(l, "then", 0, &mut v);
+        assert_eq!((by_id("own:zed"), v), (l, vec![(4, KEY)]));
+    }
+    #[test]
     fn colours_common_languages() {
         let v = show("rust", "fn main<'a>() { let s = r#\"a \" b\"#; println!(\"{}\", 'x'); /* a /* b */ c\n still */ x.len() }");
         for (w, c) in [("fn", KEY), ("main", FUN), ("'a", PRE), ("r#\"a \" b\"#", STR), ("println!", FUN), ("'x'", STR), ("still */", COM), ("len", FUN)] { assert_eq!(class(&v, w), c, "{w}"); }
@@ -631,8 +683,8 @@ mod tests {
     fn no_text_breaks_a_language() {
         let odd = "a'b\"c`d/*e//f#g$h@i%j{k(l[m<!--n<?php o<script>p</script>\\q\u{0}日本👍 'é' r#\"x \"\"\" ''' -- ; : = 0x1f 1.5e-3 .5 ]]> */ --> :x =begin ";
         let cut: Vec<usize> = (0..=odd.len()).filter(|i| odd.is_char_boundary(*i)).collect();
-        for l in LANGS { for i in &cut { show(l.id, &format!("{}\n{}\n\n{}", &odd[*i..], &odd[..*i], odd)); outline(by_id(l.id), &odd[*i..]); } }
-        assert!(LANGS.len() < 128);
+        for l in LANGS.iter() { for i in &cut { show(l.id, &format!("{}\n{}\n\n{}", &odd[*i..], &odd[..*i], odd)); outline(by_id(l.id), &odd[*i..]); } }
+        assert!(BUILT.len() < 110);
     }
     #[test]
     fn knows_files_by_name_and_first_line() {

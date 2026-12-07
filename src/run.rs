@@ -10,7 +10,16 @@ const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", 
 impl App {
     pub fn act(&mut self, a: Act) {
         match a {
-            Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
+            Act::Half => self.other_half(),
+            Act::HalfShut(other) => { if !other { self.other_half(); } self.whole(); }
+            Act::With(id) => if let Some(i) = self.find(id) { self.compare_with(i); },
+            Act::WithFile(p) => self.compare_file(p),
+            Act::RunLine(l, own) => self.start(&l, own),
+            Act::Macro(n, drop) => self.use_macro(&n, drop),
+            Act::NameMacro(n) => self.name_macro(&n),
+            Act::NameLang(n) => self.make_lang(&n),
+            Act::Word(k) => self.take_word(k),
+            Act::Divide | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
             Act::Away => { self.over = Over::None; self.catching = None; self.ring = None; self.focus = if self.every.on { Focus::Find } else { Focus::Page }; }
             Act::Do(id) => self.run(id),
             Act::Min => self.after.push(After::Command(SC_MINIMIZE)),
@@ -38,13 +47,14 @@ impl App {
             Act::Drop(f) => if f < self.every.hits.len() { self.every.hits.remove(f); self.every.shut = self.every.shut.iter().filter(|s| **s != f).map(|s| if *s > f { s - 1 } else { *s }).collect(); },
             Act::Hush(n) => self.notices.retain(|x| x.n != n),
             Act::Set(k) => self.switch(k),
-            Act::Theme(t) => { self.set.theme = t; self.cv.set_theme(t); self.view.forget(); self.after.push(After::Frame); self.save_set(); }
+            Act::Theme(t) => { self.set.theme = t; self.cv.set_theme(t); self.forget(); self.after.push(After::Frame); self.save_set(); }
             Act::Paper(p) => { self.set.paper = [Paper::Plain, Paper::Ruled, Paper::Grid][p as usize]; self.save_set(); }
-            Act::Size(note, by) => { let s = if note { &mut self.set.note_size } else { &mut self.set.size }; *s = (*s + by as f32).clamp(8.0, 40.0); self.view.forget(); self.save_set(); }
+            Act::Size(note, by) => { let s = if note { &mut self.set.note_size } else { &mut self.set.size }; *s = (*s + by as f32).clamp(8.0, 40.0); self.forget(); self.save_set(); }
             Act::Chapter(c) => { self.chapter = c; self.rolls[2].top = 0; self.catching = None; }
             Act::Key(id) => self.catching = if self.catching == Some(id) { None } else { Some(id) },
             Act::KeyBack(id) => { self.set.keys.retain(|k| k.0 != id); self.save_set(); }
             Act::Preset(n) => { self.set.npp = n; self.save_set(); }
+            Act::Lang(_) | Act::Enc(_, false) | Act::Eol(_) if self.doc().hex || self.doc().brief => self.say("That is for text"),
             Act::Lang(l) => { let id = self.doc().id; let d = self.d(); d.set_lang(l); (d.auto, d.detected) = (false, false); self.hush("detect", id); self.rename(self.cur); self.after.push(After::Keep); }
             Act::Enc(i, open) => {
                 let (e, k) = (enc::ENCODINGS[i].1, self.cur);
@@ -52,17 +62,17 @@ impl App {
                 else if self.doc().enc != e { let d = self.d(); d.enc = e; d.set_dirty(); d.rev += 1; self.say(format!("It will be saved as {}", e.name())); self.after.push(After::Keep); }
             }
             Act::Eol(i) => { let e = [Eol::Crlf, Eol::Lf, Eol::Cr][i as usize]; if self.doc().huge() { self.say("This file is too big for that"); } else { self.d().set_eol(e); self.after.push(After::Keep); } }
-            Act::Indent(i) => { let d = &mut self.tabs[self.cur].d; (d.spaces, d.tab) = INDENTS[i as usize]; (self.set.spaces, self.set.tab) = INDENTS[i as usize]; self.view.forget(); self.save_set(); }
+            Act::Indent(i) => { let d = &mut self.tabs[self.cur].d; (d.spaces, d.tab) = INDENTS[i as usize]; (self.set.spaces, self.set.tab) = INDENTS[i as usize]; self.forget(); self.save_set(); }
             Act::Clip(i) => if let Some(c) = self.clips.get(i).cloned() { self.paste(&c, false); },
         }
     }
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "side" => &mut s.side, _ => return };
+        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(move |_| crate::quick::helper(on)), "wrap" | "marks" => self.view.forget(), _ => {} }
+        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(move |_| crate::quick::helper(on)), "wrap" | "marks" => self.forget(), _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -143,7 +153,7 @@ impl App {
             "save-admin" => {
                 // The administrator's start of Zakki writes exactly these bytes, or nothing.
                 let d = self.doc();
-                let (Some(p), Ok(b)) = (d.path.clone(), d.enc.encode(&if d.eol == Eol::Cr { d.buf.all().replace('\n', "\r") } else { d.buf.all() })) else { return };
+                let (Some(p), Some(b)) = (d.path.clone(), store::bytes(d)) else { return };
                 let tmp = os::home().join(format!("save-{}.tmp", d.id));
                 let args = format!("--put {} \"{}\" \"{}\"", os::hex(&os::sha256(&b)), tmp.display(), p.display());
                 if std::fs::write(&tmp, &b).is_err() { return; }
@@ -162,6 +172,47 @@ impl App {
             "copy-path" => if let Some(p) = self.doc().path.clone() { self.copied(p.display().to_string()); self.say("Path copied"); },
             "copy-name" => { let d = self.doc(); let n = d.path.as_ref().and_then(|p| p.file_name()).map_or(d.name.clone(), |n| n.to_string_lossy().into_owned()); self.copied(n); self.say("Name copied"); }
             "delete-file" => if let Some(p) = self.doc().path.clone() { self.call(move |h| { let ok = os::recycle(&p); crate::with(h, |a| { if ok { a.notes.retain(|n| n.path != p); if let Some(i) = a.find(doc) { a.drop_tab(i); } } a.say(if ok { "Moved to the Recycle Bin" } else { "It could not be deleted" }); }); }) },
+            "split-right" => self.halve(false),
+            "split-down" => self.halve(true),
+            "split-go" => if self.split.is_some() { self.other_half() } else { self.say("The window is not split. Ctrl+\\ splits it.") },
+            "split-move" => self.move_over(),
+            "split-both" => if let Some(s) = &mut self.split { s.both = !s.both; let on = s.both; self.say(if on { "Both halves scroll together" } else { "Each half scrolls by itself" }); self.after.push(After::Keep); } else { self.say("The window is not split. Ctrl+\\ splits it."); },
+            // Two texts side by side are the ones that are meant.
+            "compare" => match self.split.as_ref().filter(|s| s.id != doc && self.compare.is_none()).and_then(|s| self.find(s.id)).filter(|o| !self.tabs[*o].d.brief) { Some(o) => self.compare_with(o), None => self.pal(Pal::Compare, "") },
+            "compare-file" => { let dir = self.doc().path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()); self.call(move |h| { let v = os::ask(h, os::Ask::Open, dir.as_deref()); crate::with(h, |a| if let Some(p) = v.into_iter().next() { a.compare_file(p); }); }) }
+            "compare-saved" => self.compare_saved(),
+            "compare-clip" => match os::clip_get(self.window as HWND) { Some(s) => { let d = crate::doc::Doc::new(&enc::with_eol(&s, self.doc().eol)); self.compare_text(d, "Copied text".into()); } None => self.say("There is no text on the clipboard") },
+            "compare-off" => self.compare_off(),
+            "diff-next" => self.difference(true),
+            "diff-prev" => self.difference(false),
+            "diff-take" => self.take_over(),
+            "diff-spaces" => if let Some(c) = &mut self.compare { c.spaces = !c.spaces; c.due = true; c.again(); },
+            "words" => self.suggest(true),
+            "hex" => {
+                let d = self.doc();
+                let Some(p) = d.path.clone().filter(|_| !d.gone) else { return self.say("Save the file first") };
+                if d.dirty() { return self.say("Save or undo your changes first"); }
+                let hex = !d.hex;
+                if !hex && enc::open(&p, None).is_ok_and(|o| o.hex) { return self.say("This file is not text, so it stays as numbers"); }
+                let d = self.d();
+                // It is read again, the other way.
+                (d.hex, d.locked) = (hex, true);
+                self.load(i, None);
+                if !hex { let d = self.d(); d.lang = lang::by_file(&App::name(d), "").unwrap_or(lang::TEXT); d.guess_indent(); }
+                if self.doc().hex { let part = self.doc().part; self.told_hex(doc, part); }
+                self.after.push(After::Keep);
+                return;
+            }
+            "own-lang" => self.pal(Pal::LangName, ""),
+            "add-lang" => self.call(move |h| { let v = os::ask(h, os::Ask::Open, None); crate::with(h, |a| if !v.is_empty() { let n = a.take_langs(&v); a.say(if n == 0 { "That is not a language file of Notepad++".into() } else { format!("{} added", many(n, "language file")) }); }); }),
+            "langs-folder" => self.call(|h| { let _ = std::fs::create_dir_all(App::langs_dir()); os::reveal(h, &App::langs_dir()); }),
+            "npp" => self.from_npp(),
+            "npp-no" => self.hush("npp", 0),
+            "run" => { let l = self.run_line(); self.pal(Pal::Run, &l); }
+            "run-again" => match self.ran.clone() { Some((l, own, _)) => self.start(&l, own), None => self.run("run") },
+            "run-stop" => if self.running() { self.stop_run(); } else { self.say("Nothing is running"); },
+            "macro-save" => if self.steps.is_empty() { self.say("Record a macro first"); } else { self.pal(Pal::MacroName, ""); },
+            "macros" | "macro-delete" => if self.macros.is_empty() { self.say("No macros are kept yet"); } else { self.pal(if id == "macros" { Pal::Macros } else { Pal::MacroDrop }, ""); },
             "print" => { let d = self.doc(); if d.buf.len() > 8 << 20 { self.say("This file is too big to print"); return; } let (t, n, tab, code) = (d.buf.all(), d.name.clone(), d.tab, !d.is_note()); self.call(move |h| crate::print::print(h, &t, &n, tab, code)) }
             "tab-last" => { let (v, k) = self.walk.take().unwrap_or_else(|| (self.used.iter().rev().copied().collect(), 0)); let k = (k + 1) % v.len().max(1); let to = v.get(k).and_then(|d| self.find(*d)); self.walk = Some((v, k)); if let Some(t) = to { self.show(t); } }
             "tab-next" => self.show((i + 1) % self.tabs.len()),
@@ -267,7 +318,7 @@ impl App {
             "notes" | "folder" | "outline" => { self.set.side = true; self.act(Act::Panel(match id { "notes" => 0, "folder" => 1, _ => 2 })); }
             "bigger" => self.zoomed(1),
             "smaller" => self.zoomed(-1),
-            "normal" => { self.zoom = 1.0; self.view.forget(); }
+            "normal" => { self.zoom = 1.0; self.forget(); }
             "fold" => { let d = self.d(); let mut l = d.buf.line_of(d.main().h); while l > 0 && d.fold_end(l).is_none() && !d.folds.iter().any(|f| f.0 == l) { l -= 1; } d.fold(l); self.reveal(false); }
             "fold-all" => { self.d().fold_all(true); self.reveal(false); }
             "unfold-all" => { self.d().fold_all(false); self.reveal(false); }
@@ -281,7 +332,7 @@ impl App {
             "enc-open" => self.pal(Pal::EncOpen, ""),
             "eol" => self.pal(Pal::Eol, ""),
             "tabs" => self.pal(Pal::Indent, ""),
-            "record" => { self.recording = !self.recording; if self.recording { self.steps.clear(); self.say("Recording. The same keys stop it."); } else { let n = self.steps.len(); self.say(format!("{} recorded", many(n, "step"))); } }
+            "record" => { self.recording = !self.recording; if self.recording { self.steps.clear(); self.say("Recording. The same keys stop it."); } else { let n = self.steps.len(); self.say(format!("{} recorded. “Keep the macro” gives it a name.", many(n, "step"))); } }
             "play" | "play-end" => self.play(id == "play-end"),
             "quick" => self.call(|_| crate::quick::open()),
             "settings" => { self.over = Over::Settings; self.ring = None; self.notepad = crate::setup::notepad_on(); }
@@ -302,7 +353,7 @@ impl App {
         }
         self.touched(rev, doc);
     }
-    pub fn zoomed(&mut self, by: i32) { let k = (self.zoom * 10.0).round() as i32 + by; self.zoom = k.clamp(5, 50) as f32 / 10.0; self.view.forget(); }
+    pub fn zoomed(&mut self, by: i32) { let k = (self.zoom * 10.0).round() as i32 + by; self.zoom = k.clamp(5, 50) as f32 / 10.0; self.forget(); }
     fn play(&mut self, to_end: bool) {
         if self.recording || self.steps.is_empty() || self.playing { return; }
         let m = self.steps.clone();

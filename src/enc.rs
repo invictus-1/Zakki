@@ -70,7 +70,7 @@ fn local() -> &'static Encoding {
     match unsafe { windows_sys::Win32::Globalization::GetACP() } { 932 => SHIFT_JIS, 936 => GB18030, 949 => EUC_KR, 950 => BIG5, 874 => WINDOWS_874, 1250 => WINDOWS_1250, 1251 => WINDOWS_1251, 1253 => WINDOWS_1253, 1254 => WINDOWS_1254, 1255 => WINDOWS_1255, 1256 => WINDOWS_1256, 1257 => WINDOWS_1257, 1258 => WINDOWS_1258, _ => WINDOWS_1252 }
 }
 
-pub struct Opened { pub buf: Buf, pub enc: Enc, pub eol: Eol, /** Not text: shown as numbers, and cannot be changed. */ pub hex: bool }
+pub struct Opened { pub buf: Buf, pub enc: Enc, pub eol: Eol, /** Not text, or asked for: shown as numbers. */ pub hex: bool, /** Some bytes did not fit the encoding that was asked for, or not all are here. Writing it back would lose them. */ pub lossy: bool }
 
 /// Files above this are read in pieces.
 pub const BIG: u64 = 64 << 20;
@@ -88,6 +88,15 @@ pub fn open(path: &Path, force: Option<Enc>) -> io::Result<Opened> {
     f.read_to_end(&mut b)?;
     Ok(read(&b, force))
 }
+/// Any file as numbers. They can be typed over, unless it is too big to show all of it.
+pub fn open_hex(path: &Path) -> io::Result<Opened> {
+    use std::io::Read;
+    let f = share(path)?;
+    let size = f.metadata()?.len();
+    let mut b = vec![];
+    f.take(if size > HEX { 1 << 20 } else { HEX + 1 }).read_to_end(&mut b)?;
+    Ok(hex(&b, size.max(b.len() as u64)))
+}
 pub fn read(b: &[u8], force: Option<Enc>) -> Opened {
     let Some(enc) = force.or_else(|| guess(b, true)) else { return hex(b, b.len() as u64) };
     let b = b.strip_prefix(enc.mark()).unwrap_or(b);
@@ -95,8 +104,7 @@ pub fn read(b: &[u8], force: Option<Enc>) -> Opened {
     // A file that cannot be written back as it was must not be changed.
     if bad && force.is_none() { return if enc.e == WINDOWS_1252 || b.contains(&0) { hex(b, b.len() as u64) } else { read(b, Some(Enc { e: WINDOWS_1252, bom: false })) }; }
     let eol = eol_of(&s);
-    if eol == Eol::Cr { return Opened { buf: Buf::new(&s.replace('\r', "\n")), enc, eol, hex: false }; }
-    Opened { buf: Buf::new(&s), enc, eol, hex: false }
+    Opened { buf: if eol == Eol::Cr { Buf::new(&s.replace('\r', "\n")) } else { Buf::new(&s) }, enc, eol, hex: false, lossy: bad }
 }
 pub fn eol_of(s: &str) -> Eol {
     let s = &s[..crate::buf::floor(s, 1 << 20)];
@@ -104,18 +112,27 @@ pub fn eol_of(s: &str) -> Eol {
     if n == 0 { return if s.contains('\r') { Eol::Cr } else { Eol::Crlf }; }
     if s.matches("\r\n").count() * 2 > n { Eol::Crlf } else { Eol::Lf }
 }
-/// As numbers, the first few MB.
+/// A file up to this size can be changed as numbers.
+pub const HEX: u64 = 4 << 20;
+/// One row: where it is, sixteen bytes as numbers, and the same bytes as letters.
+pub fn hex_row(at: usize, r: &[u8]) -> String {
+    const D: &[u8] = b"0123456789abcdef";
+    let mut s = format!("{at:08x}  ");
+    for k in 0..16 { match r.get(k) { Some(c) => { s.push(D[(c >> 4) as usize] as char); s.push(D[(c & 15) as usize] as char); } None => s.push_str("  ") } s.push(' '); if k == 7 { s.push(' '); } }
+    s.push(' ');
+    s.extend(r.iter().map(|c| if (32..127).contains(c) { *c as char } else { '.' }));
+    s
+}
+/// Where the first of a byte's two digits is in its row. The letters start at 60.
+pub fn hex_col(k: usize) -> usize { 10 + k * 3 + (k > 7) as usize }
+/// The bytes of a row again.
+pub fn hex_bytes(row: &str) -> Vec<u8> { (0..16).map_while(|k| row.get(hex_col(k)..hex_col(k) + 2).and_then(|d| u8::from_str_radix(d, 16).ok())).collect() }
 fn hex(b: &[u8], size: u64) -> Opened {
-    let mut s = String::with_capacity(b.len().min(1 << 20) * 5);
-    for (i, r) in b.chunks(16).take(1 << 16).enumerate() {
-        s.push_str(&format!("{:08x}  ", i * 16));
-        for k in 0..16 { match r.get(k) { Some(c) => { const D: &[u8] = b"0123456789abcdef"; s.push(D[(c >> 4) as usize] as char); s.push(D[(c & 15) as usize] as char); } None => s.push_str("  ") } s.push(' '); if k == 7 { s.push(' '); } }
-        s.push(' ');
-        s.extend(r.iter().map(|c| if (32..127).contains(c) { *c as char } else { '.' }));
-        s.push('\n');
-    }
-    if size > 1 << 20 { s.push_str("The rest is not shown.\n"); }
-    Opened { buf: Buf::new(&s), enc: UTF8, eol: Eol::Lf, hex: true }
+    let part = size > HEX || size > b.len() as u64;
+    let mut s = String::with_capacity(b.len() * 5);
+    for (i, r) in b.chunks(16).take(if part { 1 << 16 } else { usize::MAX }).enumerate() { s.push_str(&hex_row(i * 16, r)); s.push('\n'); }
+    if part { s.push_str("The rest is not shown.\n"); }
+    Opened { buf: Buf::new(&s), enc: UTF8, eol: Eol::Lf, hex: true, lossy: part }
 }
 /// A huge file: several threads find the lines in it, and its text stays on disk.
 fn big(f: File, size: u64, force: Option<Enc>) -> io::Result<Opened> {
@@ -167,7 +184,7 @@ fn big(f: File, size: u64, force: Option<Enc>) -> io::Result<Opened> {
         for p in parts { match p? { Some(p) => pages.extend(p), None => ok = false } }
         // Not UTF-8 after all.
         if !ok { if enc.e != UTF_8 { return Err(io::ErrorKind::InvalidData.into()); } enc = Enc { e: local(), bom: false }; if !enc.e.is_single_byte() { enc.e = WINDOWS_1252; } continue; }
-        return Ok(Opened { buf: Buf::paged(q, pages), enc, eol, hex: false });
+        return Ok(Opened { buf: Buf::paged(q, pages), enc, eol, hex: false, lossy: false });
     }
 }
 
@@ -215,6 +232,18 @@ mod tests {
         assert_eq!(Enc { e: WINDOWS_1252, bom: false }.encode("ok 日"), Err('日'));
         let mac = read(b"one\rtwo\r", None);
         assert_eq!((mac.eol, mac.buf.lines()), (Eol::Cr, 3));
+    }
+    #[test]
+    fn numbers_come_back_as_the_same_bytes() {
+        for n in [0, 1, 7, 8, 9, 15, 16, 17, 300] {
+            let b: Vec<u8> = (0..n).map(|i| (i * 37) as u8).collect();
+            let o = hex(&b, n as u64);
+            assert_eq!(o.buf.all().lines().flat_map(hex_bytes).collect::<Vec<_>>(), b);
+            assert!(!o.lossy && o.buf.all().lines().all(|l| l.find("  ") == Some(8) && l.as_bytes()[59] == b' '));
+        }
+        // Text in the letters must not be taken for numbers.
+        assert_eq!(hex_bytes(&hex_row(0, b"ab")), b"ab");
+        assert!(read(b"a\xff", Some(UTF8)).lossy && !read(b"a\xff", None).lossy);
     }
     #[test]
     fn a_paste_is_only_text() {

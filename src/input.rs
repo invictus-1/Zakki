@@ -24,6 +24,7 @@ impl App {
                 if let (Some(Act::Tab(to)), Some(a)) = (self.at(x, y), self.find(id)) { if let Some(b) = self.find(to).filter(|b| *b != a && self.tabs[*b].d.pinned == self.tabs[a].d.pinned) { let r = self.hits.iter().find(|h| h.1 == Act::Tab(to)).map(|h| h.0).unwrap_or_default(); if if b > a { x > r.x + r.w / 2 } else { x < r.x + r.w / 2 } { let t = self.tabs.remove(a); self.tabs.insert(b, t); self.cur = self.find(id).unwrap_or(0); self.after.push(After::Keep); return true; } } }
                 return false;
             }
+            Drag::Split(g) => { if let Some(s) = &mut self.split { let a = s.all; s.share = (if s.down { (y - g - a.y) as f32 / a.h.max(1) as f32 } else { (x - g - a.x) as f32 / a.w.max(1) as f32 }).clamp(0.15, 0.85); } return true; }
             Drag::None => {}
         }
         let to = self.at(x, y);
@@ -101,14 +102,18 @@ impl App {
             Some(Act::Field(f)) => { self.commit(); self.focus = f; let p = self.field_hit(f, x); let t = &mut self.fields[f as usize]; if clicks == 2 { (t.a, t.h) = (0, t.s.len()); } else { t.h = p; if !shift { t.a = p; } self.drag = Drag::Field(f); } return; }
             Some(Act::Tab(id)) => { self.act(Act::Tab(id)); self.drag = Drag::Tab(id); return; }
             Some(Act::Away) => { self.act(Act::Away); return; }
+            // The other half takes the keyboard, and the click is for what is there.
+            Some(Act::Half) => { self.other_half(); self.render(); if self.at(x, y) != Some(Act::Half) { self.mouse_down(x, y, clicks, ctrl, shift, alt); } return; }
+            Some(Act::Divide) => { let r = self.hits.iter().find(|h| h.1 == Act::Divide).map(|h| h.0).unwrap_or_default(); if let Some(s) = &mut self.split { if clicks == 2 { s.share = 0.5; } else { self.drag = Drag::Split(if s.down { y - r.y } else { x - r.x }); } } self.after.push(After::Keep); return; }
             _ => {}
         }
         self.press = a;
     }
-    pub fn mouse_up(&mut self, x: i32, y: i32) { self.drag = Drag::None; let a = self.at(x, y); if let Some(p) = self.press.take() { if a.as_ref() == Some(&p) { self.act(p); } } }
+    pub fn mouse_up(&mut self, x: i32, y: i32) { let d = std::mem::replace(&mut self.drag, Drag::None); let a = self.at(x, y); if let (Drag::Tab(id), Some(Act::Half)) = (d, &a) { if self.doc().id == id { self.move_over(); } } if let Some(p) = self.press.take() { if a.as_ref() == Some(&p) { self.act(p); } } }
     pub fn mouse_lost(&mut self) { self.drag = Drag::None; self.press = None; }
     pub fn mouse_middle(&mut self, x: i32, y: i32) { if let Some(Act::Tab(id) | Act::Shut(id)) = self.at(x, y) { self.close(id); } }
     pub fn mouse_right(&mut self, x: i32, y: i32) {
+        if self.at(x, y) == Some(Act::Half) { self.other_half(); self.render(); }
         match self.at(x, y) {
             Some(Act::Tab(id)) => { self.act(Act::Tab(id)); self.menu("tab", x, y); }
             Some(Act::Page) => { self.focus = Focus::Page; let p = self.view.hit(self.doc(), x, y).0; let d = self.d(); if !d.sels.iter().any(|s| s.range().contains(&p)) { d.sels = vec![Sel::at(p)]; } self.page_menu(x, y); }
@@ -125,13 +130,19 @@ impl App {
         let top = !matches!(self.over, Over::None);
         for k in if top { vec![2, 3] } else { vec![0, 1] } { if self.rolls[k].r.has(x, y) && (k != 1 || self.every.on) { let n = self.cv.px(22.0) as f32 * lines; self.rolls[k].top -= (by * n) as i32; self.roll_tidy(k); return; } }
         if top || self.every.on { return; }
+        // The half under the mouse scrolls, and the keyboard stays where it is.
+        let other = self.at(x, y) == Some(Act::Half);
+        if other { self.flip(); }
         let o = self.opts();
         let i = self.cur;
         let page = self.view.area.h as f32 * 0.9;
         let n = if lines > 50.0 { page } else { (self.cv.px(if self.doc().is_note() { 28.0 } else { 22.0 }) as f32 * self.zoom * lines).min(page) };
         self.view.scroll(&mut self.cv, &mut self.tabs[i].d, -by * n, &o);
+        self.together();
+        if other { self.flip(); }
     }
-    pub fn wheel_side(&mut self, by: f32) { let most = self.view.widest(); let d = self.d(); if matches!(LANGS[d.lang].kind, Kind::Note) { return; } d.left = (d.left + by * 60.0).clamp(0.0, most.max(0.0)); }
+    pub fn wheel_side(&mut self, by: f32) { let other = self.at(self.hover.0, self.hover.1) == Some(Act::Half); if other { self.flip(); } self.side_by(by); self.together(); if other { self.flip(); } }
+    fn side_by(&mut self, by: f32) { let (most, plain) = (self.view.widest(), self.view.plain); let d = self.d(); if matches!(LANGS[d.lang].kind, Kind::Note) && !plain { return; } d.left = (d.left + by * 60.0).clamp(0.0, most.max(0.0)); }
     pub fn roll_tidy(&mut self, k: usize) { let r = &mut self.rolls[k]; r.top = r.top.clamp(0, (r.all - r.r.h).max(0)); }
 
     // ---- keys ----
@@ -166,7 +177,7 @@ impl App {
                 let free = |i: usize| !rows[i].dead;
                 match k {
                     27 => self.act(Act::Away),
-                    0x25 => if matches!(*name, "File" | "Edit" | "Lines" | "Text tools" | "Find" | "View") { self.act(Act::Menu("main")); },
+                    0x25 => if MENUS.contains(name) { self.act(Act::Menu("main")); },
                     0x28 => *sel = (1..=n).map(|d| (sel.map_or(n - 1, |s| s) + d) % n).find(|i| free(*i)),
                     0x26 => *sel = (1..=n).map(|d| (sel.unwrap_or(0) + n * 2 - d) % n).find(|i| free(*i)),
                     0x24 => *sel = (0..n).find(|i| free(*i)),
@@ -211,6 +222,7 @@ impl App {
             }
             if !alt { let was = self.fields[f].s.clone(); if self.fields[f].key(k, ctrl, shift) { if was != self.fields[f].s { self.field_changed(); } return true; } }
         }
+        if self.word_key(k, ctrl, shift, alt) { return true; }
         if let Some(id) = chord.as_ref().and_then(|c| self.keymap.get(c).copied()) {
             if self.recording && id != "record" { self.steps.push(Rec::Key(k, ctrl, shift, alt)); }
             self.run(id);
@@ -225,7 +237,7 @@ impl App {
     }
     /// Moves the keyboard to the next thing that can be pressed.
     pub fn step(&mut self, on: bool) {
-        let v: Vec<Act> = { let mut v = vec![]; for h in &self.hits[self.layer.min(self.hits.len())..] { if !matches!(h.1, Act::No | Act::Away | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) | Act::Shut(_) | Act::Min | Act::Max | Act::Close) && !v.contains(&h.1) { v.push(h.1.clone()); } } v };
+        let v: Vec<Act> = { let mut v = vec![]; for h in &self.hits[self.layer.min(self.hits.len())..] { if !matches!(h.1, Act::No | Act::Away | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) | Act::Shut(_) | Act::Half | Act::Divide | Act::Word(_) | Act::Min | Act::Max | Act::Close) && !v.contains(&h.1) { v.push(h.1.clone()); } } v };
         if v.is_empty() { return; }
         let now = self.ring.clone().or_else(|| (self.focus != Focus::Page).then_some(Act::Field(self.focus)));
         let i = now.and_then(|n| v.iter().position(|a| *a == n));
@@ -280,9 +292,12 @@ impl App {
                 if ctrl { let n = if end { d.buf.len() } else { 0 }; let a = d.main().a; d.sels = vec![if shift { Sel::new(a, n) } else { Sel::at(n) }]; }
                 else { let mut v = d.sels.clone(); for s in &mut v { let h = self.view.row_edge(&mut self.cv, d, s.h, end, &o); *s = Sel::new(if shift { s.a } else { h }, h); } d.sels = v; d.tidy(); }
             }
+            // Among numbers, Backspace only goes back.
+            8 if locked && d.hex && !d.part => d.each(false, |d, s| d.prev(s.h)),
+            _ if locked && d.hex && !d.part => self.say("Numbers are typed over, not removed"),
             _ if locked => self.say("This file cannot be changed here"),
             8 if ctrl && shift => { let l = d.buf.line_start(d.buf.line_of(d.main().h)); let h = d.main().h; d.sels = vec![Sel::new(l, h)]; d.back(false); }
-            8 => d.back(ctrl),
+            8 => { d.back(ctrl); self.touched(rev, id); if self.words.is_some() { self.suggest(false); } return true; }
             46 => d.delete(ctrl),
             9 if !ctrl => d.tab(shift),
             13 => { d.enter(); self.touched(rev, id); self.detect(); return true; }
@@ -306,11 +321,18 @@ impl App {
         self.lit = true;
         if self.focus != Focus::Page { self.ring = None; let f = self.focus as usize; self.fields[f].put(s); self.field_changed(); return; }
         let (rev, id) = (self.doc().rev, self.doc().id);
-        if self.doc().locked { self.say("This file cannot be changed here"); return; }
+        if self.doc().locked {
+            let d = self.d();
+            let fine = d.hex && !d.part && s.chars().all(|c| d.hex_type(c));
+            self.touched(rev, id);
+            if !fine { let hex = self.doc().hex && !self.doc().part; self.say(if hex { "Only 0 to 9 and a to f fit here" } else { "This file cannot be changed here" }); }
+            return;
+        }
         if self.recording { match self.steps.last_mut() { Some(Rec::Type(t)) => t.push_str(s), _ => self.steps.push(Rec::Type(s.into())) } }
         let mut it = s.chars();
         match (it.next(), it.next()) { (Some(c), None) => self.d().typed(c), _ => self.d().insert(s, Why::Type) }
         self.touched(rev, id);
+        self.suggest(false);
     }
     /// Letters still being put together go in, where they were written, before anything else happens.
     pub fn commit(&mut self) { if !self.view.comp.is_empty() { let s = std::mem::take(&mut self.view.comp); self.write_in(&s); let h = self.window; self.call(move |_| unsafe { use windows_sys::Win32::UI::Input::Ime::*; let c = ImmGetContext(h as HWND); if !c.is_null() { ImmNotifyIME(c, NI_COMPOSITIONSTR, CPS_CANCEL, 0); ImmReleaseContext(h as HWND, c); } }); } }

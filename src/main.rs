@@ -5,16 +5,20 @@ mod access;
 mod app;
 mod buf;
 mod cmds;
+mod diff;
 mod doc;
 mod draw;
 mod enc;
+mod exec;
 mod find;
 mod gfx;
 mod glyphs;
 mod input;
 mod lang;
 mod md;
+mod npp;
 mod os;
+mod pane;
 mod path;
 mod print;
 mod quick;
@@ -27,6 +31,7 @@ mod store;
 mod tools;
 mod update;
 mod view;
+mod word;
 
 use app::{Act, After, App, Drag, Over, WM_DATA};
 use std::{cell::RefCell, path::PathBuf, ptr::{null, null_mut}, sync::atomic::Ordering::Relaxed};
@@ -194,7 +199,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_SETCURSOR if lp as u32 & 0xffff == HTCLIENT => {
-            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
+            let c = with(h, |a| match a.at(a.hover.0, a.hover.1) { _ if matches!(a.drag, Drag::Split(_)) => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Divide) if a.drag == Drag::None => if a.split.as_ref().is_some_and(|s| s.down) { IDC_SIZENS } else { IDC_SIZEWE }, Some(Act::Half) if a.drag == Drag::None => IDC_IBEAM, _ if a.drag != Drag::None && !matches!(a.drag, Drag::Text { .. } | Drag::Column(..) | Drag::Field(_)) => IDC_ARROW, Some(Act::Field(_)) => IDC_IBEAM, Some(Act::Page) => a.cursor(down(VK_CONTROL)), _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
             SetCursor(LoadCursorW(null_mut(), c));
             return 1;
         }
@@ -239,7 +244,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_IME_REQUEST => {}
         WM_ACTIVATE => {
             let on = wp & 0xffff != 0;
-            with(h, |a| { a.active = on; if on && a.ready && !a.quick { let i = a.cur; a.check(i); a.read_notes(); a.dirs.clear(); } if !on { a.let_go(); a.tip_on = false; } });
+            with(h, |a| { a.active = on; if on && a.ready && !a.quick { let i = a.cur; a.check(i); if let Some(o) = a.split.as_ref().and_then(|s| a.find(s.id)).filter(|o| *o != a.cur) { a.check(o); } a.read_notes(); a.dirs.clear(); } if !on { a.let_go(); a.tip_on = false; } });
             if !on { SetTimer(h, KEEP, 10, None); }
             busy(h);
         }
@@ -295,7 +300,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_DPICHANGED => {
-            with(h, |a| { a.cv.set_scale((wp & 0xffff) as f32 / 96.0); a.view.forget(); });
+            with(h, |a| { a.cv.set_scale((wp & 0xffff) as f32 / 96.0); a.forget(); });
             let r = &*(lp as *const RECT);
             SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
@@ -316,7 +321,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_ENDSESSION => { if wp != 0 { remember(h); with(h, |a| a.keep(true)); } return 0; }
         WM_CLOSE => {
             remember(h);
-            if with(h, |a| { if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); if let (app::Up::Ready(p), true) = (a.up.clone(), a.set.by_itself) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
+            if with(h, |a| { if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true) = (a.up.clone(), a.set.by_itself) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
             DestroyWindow(h);
             return 0;
         }
@@ -427,6 +432,7 @@ fn window(quick: bool, want: String, alone: bool) {
         let set = store::Set::load();
         let scale = GetDpiForSystem() as f32 / 96.0;
         let mut a = App::new(scale, set);
+        if !quick { lang::load_own(&App::langs_dir()); }
         (a.quick, a.alone) = (quick, alone);
         if quick { quick::begin(&mut a); } else { let s = if alone { String::new() } else { store::session() }; a.restore(&s); open_all(&mut a, &want); }
         let (rect, max, top) = (a.set.rect, a.set.max, a.set.top);
@@ -439,7 +445,7 @@ fn window(quick: bool, want: String, alone: bool) {
         let dpi = GetDpiForWindow(h) as f32 / 96.0;
         // On a screen that is no longer there: back to one that is.
         if !quick && rect.is_some() && MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() { let m = monitor(h).rcWork; SetWindowPos(h, null_mut(), m.left + 40, m.top + 40, w.min(m.right - m.left - 80), t.min(m.bottom - m.top - 80), SWP_NOZORDER); }
-        with(h, |a| { a.window = h as isize; if a.cv.scale != dpi { a.cv.set_scale(dpi); a.view.forget(); } });
+        with(h, |a| { a.window = h as isize; if a.cv.scale != dpi { a.cv.set_scale(dpi); a.forget(); } });
         frame_colors(h);
         // The frame is worked out again now that the top belongs to the window.
         SetWindowPos(h, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
