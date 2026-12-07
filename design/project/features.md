@@ -68,6 +68,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Your own theme, light and dark along with Windows, typewriter mode | 1.6 |
 | Colours for bold, italic, code and crossed-out words in notes | 1.6.2 |
 | Usual keys for bold, italic, underline and links, a side panel as wide as you like | 1.7 |
+| Marks hide while you type on, a bar for bold and lists, formatting in text files, a menu for calendar days, a question before closing unsaved work | 1.8 |
 | The answer to a sum, notes in another folder for OneDrive or Syncthing, searching notes from other programs | 1.6 |
 | Plug-ins | Later |
 

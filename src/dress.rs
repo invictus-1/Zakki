@@ -1,5 +1,5 @@
 //! Bold, italic and the like in notes, on and off. Only marks are ever put in or taken out, never a word.
-use crate::{app::*, doc::{Sel, Then, Why}, md::{self, spans, Span, Style}, notes, os};
+use crate::{app::*, doc::{Sel, Then, Why}, md::{self, Span, Style}, notes, os};
 use std::ops::Range;
 
 type Edit = (Range<usize>, String);
@@ -11,12 +11,12 @@ fn is(p: &Span, w: Style) -> bool { p.style == w || p.style == Style::Both && st
 fn strip(p: &Span, w: Style) -> [Edit; 2] { let rest = if p.style != Style::Both { "" } else if w == Style::Bold { "*" } else { "**" }; [(p.a..p.b, rest.into()), (p.c..p.d, rest.into())] }
 
 /// For some words of a line: whether they have the style, and what changes that.
-fn words(s: &str, from: usize, r: Range<usize>, w: Style) -> Option<(bool, Vec<Edit>)> {
+fn words(s: &str, from: usize, r: Range<usize>, w: Style, txt: bool) -> Option<(bool, Vec<Edit>)> {
     let t = s.get(r.start.max(from)..r.end.max(from))?;
     let a = r.start.max(from) + t.len() - t.trim_start().len();
     let mut r = a..a + t.trim().len();
     if r.is_empty() { return None; }
-    let v = spans(s, from);
+    let v = md::read(s, from, txt);
     let holds = |p: &&Span, r: &Range<usize>| p.a <= r.start && r.end <= p.d;
     if let Some(p) = v.iter().find(|p| is(p, w) && holds(p, &r)) { return Some((true, strip(p, w).into())); }
     // Stars next to other stars: both styles have to be about the same words.
@@ -31,19 +31,19 @@ fn words(s: &str, from: usize, r: Range<usize>, w: Style) -> Option<(bool, Vec<E
     Some((false, e))
 }
 /// For a caret: what changes, a place in the old text, and how far behind it the caret goes.
-fn caret(s: &str, from: usize, p: usize, word: Range<usize>, w: Style) -> (Vec<Edit>, usize, usize) {
-    let v = spans(s, from);
+fn caret(s: &str, from: usize, p: usize, word: Range<usize>, w: Style, txt: bool) -> (Vec<Edit>, usize, usize) {
+    let v = md::read(s, from, txt);
     // At the end of bold words the same keys end them: the caret goes past the marks.
     if let Some(x) = v.iter().find(|x| is(x, w) && x.c == p) { return (vec![], x.d, 0); }
     // Also behind a space, which then belongs outside.
     let t = s[..p].trim_end_matches(' ');
     if t.len() > from && t.len() < p {
         let one = format!("{t}{}", &s[p..]);
-        if let Some(x) = spans(&one, from).iter().find(|x| is(x, w) && x.c == t.len()) { let n = x.d - x.c; return (vec![(t.len()..p + n, format!("{}{}", &s[p..p + n], &s[t.len()..p]))], p + n, 0); }
+        if let Some(x) = md::read(&one, from, txt).iter().find(|x| is(x, w) && x.c == t.len()) { let n = x.d - x.c; return (vec![(t.len()..p + n, format!("{}{}", &s[p..p + n], &s[t.len()..p]))], p + n, 0); }
     }
     let other = v.iter().find(|x| star(w) && star(x.style) && x.c == p).map(|x| x.b..x.c);
     let within = s[from.min(p)..p].ends_with(char::is_alphanumeric) && s[p..].starts_with(char::is_alphanumeric);
-    if let Some((_, e)) = other.or(within.then_some(word)).and_then(|r| words(s, from, r, w)) { return (e, p, 0); }
+    if let Some((_, e)) = other.or(within.then_some(word)).and_then(|r| words(s, from, r, w, txt)) { return (e, p, 0); }
     let (open, close) = marks(w);
     let n = open.len();
     if star(w) {
@@ -53,7 +53,7 @@ fn caret(s: &str, from: usize, p: usize, word: Range<usize>, w: Style) -> (Vec<E
     (vec![(p..p, format!("{open}{close}"))], p, n)
 }
 /// Where a place is after the changes. What is put in right there counts only if `past`.
-fn moved(e: &[Edit], p: usize, past: bool) -> usize {
+pub fn moved(e: &[Edit], p: usize, past: bool) -> usize {
     let mut o = p;
     for (r, t) in e { if r.end < p || r.end == p && (!r.is_empty() || past) { o = o + t.len() - r.len(); } else if r.start < p { return o - (p - r.start) + t.len(); } else { break; } }
     o
@@ -63,13 +63,17 @@ impl App {
     /// A line of a note, and where its words start. Nothing for code.
     fn wordy(&mut self, l: usize) -> Option<(usize, String, usize, md::Line)> {
         let d = self.d();
+        if d.is_txt() { let s = d.buf.line(l); let (k, n) = crate::bar::start(&s, true); return Some((d.buf.line_start(l), s, n, k)); }
         let (st, at, s) = (d.state(l), d.buf.line_start(l), d.buf.line(l));
         let (k, n) = md::kind(&s, st);
         // Marks without words yet can look like a rule.
         match k { md::Line::Code | md::Line::Fence(_) | md::Line::Picture => None, md::Line::Rule => Some((at, s.to_string(), 0, k)), _ => Some((at, s.to_string(), n, k)) }
     }
     pub fn dress(&mut self, w: Style) {
-        if !self.doc().is_note() { return self.say("Bold, italic and the like are for notes"); }
+        if !self.doc().dresses() { return self.say("Bold, italic and the like are for notes and text files"); }
+        let txt = !self.doc().is_note();
+        if txt && w == Style::Code { return self.say("This is for notes"); }
+        self.style_txt(true);
         let sels = self.doc().sels.clone();
         let (mut parts, mut to) = (vec![], vec![None; sels.len()]);
         for (i, x) in sels.iter().enumerate() {
@@ -80,14 +84,14 @@ impl App {
                 let Some((at, s, from, k)) = self.wordy(l) else { continue };
                 if x.empty() {
                     let g = self.doc().word(x.h);
-                    let (e, p, more) = caret(&s, from.min(x.h - at), x.h - at, g.start.max(at) - at..g.end.clamp(at, at + s.len()) - at, w);
+                    let (e, p, more) = caret(&s, from.min(x.h - at), x.h - at, g.start.max(at) - at..g.end.clamp(at, at + s.len()) - at, w, txt);
                     to[i] = Some((at + p, more));
                     parts.push((None, at, e));
                     continue;
                 }
-                if k == md::Line::Rule || md::divider(&s) { continue; }
+                if k == md::Line::Rule || !txt && md::divider(&s) { continue; }
                 let r = r.start.max(at) - at..r.end.min(at + s.len()) - at;
-                for c in if k == md::Line::Table { notes::cells(&s) } else { vec![from..s.len()] } { let q = r.start.max(c.start)..r.end.min(c.end); if q.start < q.end { if let Some((on, e)) = words(&s, c.start, q, w) { parts.push((Some(on), at, e)); } } }
+                for c in if k == md::Line::Table { notes::cells(&s) } else { vec![from..s.len()] } { let q = r.start.max(c.start)..r.end.min(c.end); if q.start < q.end { if let Some((on, e)) = words(&s, c.start, q, w, txt) { parts.push((Some(on), at, e)); } } }
             }
         }
         // Only when all of it has the style, it goes.
@@ -117,7 +121,7 @@ impl App {
         if r.is_empty() { let g = self.doc().word(m.h); let g = g.start.max(at) - at..g.end.clamp(at, at + s.len()) - at; if s[g.clone()].contains(char::is_alphanumeric) { r = g; } }
         r.start = r.start.max(from.min(r.end));
         // Already a link: its address is selected.
-        if let Some(p) = spans(&s, from).iter().find(|p| p.style == Style::Url && p.d > p.c && p.a <= r.start && r.end <= p.d) { self.d().sels = vec![Sel::new(at + p.c + 2, at + p.d - 1)]; return; }
+        if let Some(p) = md::spans(&s, from).iter().find(|p| p.style == Style::Url && p.d > p.c && p.a <= r.start && r.end <= p.d) { self.d().sels = vec![Sel::new(at + p.c + 2, at + p.d - 1)]; return; }
         let t = &s[r.clone()];
         let w = t.trim();
         r.start += t.len() - t.trim_start().len();
@@ -148,11 +152,11 @@ mod tests {
         if let Some(p) = s.find('|') {
             let c = |c: char| !c.is_alphanumeric();
             let word = t[..p].rfind(c).map_or(0, |i| i + 1)..t[p..].find(c).map_or(t.len(), |i| p + i);
-            let (e, at, more) = caret(&t, if md::kind(&t, 0).0 == md::Line::Rule { 0 } else { from }, p, word, w);
+            let (e, at, more) = caret(&t, if md::kind(&t, 0).0 == md::Line::Rule { 0 } else { from }, p, word, w, false);
             return put(&change(&e), moved(&e, at, false) + more, "|");
         }
         let (a, b) = (s.find('[').unwrap(), s.find(']').unwrap() - 1);
-        let Some((_, e)) = words(&t, from, a..b, w) else { return s.into() };
+        let Some((_, e)) = words(&t, from, a..b, w, false) else { return s.into() };
         put(&put(&change(&e), moved(&e, b, false), "]"), moved(&e, a, true), "[")
     }
     #[test]
@@ -172,7 +176,7 @@ mod tests {
             assert_eq!(go(s, w), new, "{s} {w:?}");
         }
         // A list's marks stay in front.
-        assert_eq!(words("- one two", 2, 0..9, Bold), Some((false, vec![(2..2, "**".into()), (9..9, "**".into())])));
+        assert_eq!(words("- one two", 2, 0..9, Bold, false), Some((false, vec![(2..2, "**".into()), (9..9, "**".into())])));
         // Whatever is there, taking the marks out gives the same words, and nothing breaks.
         let mut n = 7u32;
         let mut rnd = |m: usize| { n = n.wrapping_mul(1664525).wrapping_add(1013904223); (n >> 8) as usize % m };
@@ -181,8 +185,8 @@ mod tests {
             let s: String = (0..rnd(12)).map(|_| ["**", "*", "a", "語", " ", "~~", "`", "==", "<u>", "</u>", "b c", "[[x]]"][rnd(12)]).collect();
             let at: Vec<usize> = s.char_indices().map(|c| c.0).chain([s.len()]).collect();
             let (a, b) = (at[rnd(at.len())], at[rnd(at.len())]);
-            let w = [Bold, Italic, Strike, Under, Code, Mark][rnd(6)];
-            let e = if a == b { let (e, p, more) = caret(&s, 0, a, a..a, w); let _ = moved(&e, p, false) + more; e } else { words(&s, 0, a.min(b)..a.max(b), w).map_or(vec![], |e| e.1) };
+            let (w, txt) = ([Bold, Italic, Strike, Under, Code, Mark][rnd(6)], rnd(2) == 0);
+            let e = if a == b { let (e, p, more) = caret(&s, 0, a, a..a, w, txt); let _ = moved(&e, p, false) + more; e } else { words(&s, 0, a.min(b)..a.max(b), w, txt).map_or(vec![], |e| e.1) };
             assert!(e.windows(2).all(|w| w[0].0.end <= w[1].0.start), "{s} {a} {b} {w:?} {e:?}");
             let mut t = s.clone();
             for (r, n) in e.iter().rev() { t.replace_range(r.clone(), n); }

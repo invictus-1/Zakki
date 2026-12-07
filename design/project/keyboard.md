@@ -25,6 +25,7 @@ Notepad's keys work as they always have. Notepad++'s are kept wherever they do n
 | Ctrl+Alt+B | Sidebar |
 | Ctrl+B, Ctrl+I, Ctrl+U | In notes: bold, italic, underline |
 | Ctrl+K | In notes: make a link |
+| Alt+T, Alt+L, Alt+G, Alt+R | Task, list, heading, reminder |
 | Ctrl+E, Ctrl+Shift+X, Alt+H | In notes: code, cross out, highlight |
 | Ctrl+wheel, Ctrl+0 | Zoom, back to 100% |
 | Ctrl+Shift+V | Paste exactly as copied |

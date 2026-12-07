@@ -46,7 +46,7 @@ pub struct Doc {
     /** Its file is locked with this. */ pub key: Option<std::sync::Arc<crate::lock::Key>>, /** Locked, and the password is not known yet. */ pub shut: bool, /** The title that other notes link to. */ pub was: Option<String>,
     /** Closing brackets that Zakki put in. Only these are stepped over. */ closers: Vec<usize>,
     /** The places of a snippet, and the number that is being filled in. */ pub stops: Vec<(u32, Range<usize>)>, pub stop: u32, /** The folder a program ran in, for the files that its output names. Two: what is compared. */ pub base: Vec<PathBuf>, /** What changed since the last commit. */ pub git: Option<crate::git::Marks>,
-    /** Only some lines are shown. */ pub sift: Option<Sift>, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
+    /** Only some lines are shown. */ pub sift: Option<Sift>, /** A text file that shows its bold words. */ pub styled: bool, /** The file this was found out for. */ pub styled_for: Option<PathBuf>, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
 }
 
 pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = AtomicU64::new(0); let t = SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64); t * 64 + N.fetch_add(1, Ordering::Relaxed) % 64 }
@@ -54,7 +54,7 @@ pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = Atomi
 impl Doc {
     pub fn new(text: &str) -> Doc {
         Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
-            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, flat: false }
+            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, styled: false, styled_for: None, flat: false }
     }
     /// What the opened file says about being changed.
     pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }
@@ -494,7 +494,7 @@ impl Doc {
             let l = self.buf.line_of(r.start);
             let a = self.buf.line_start(l);
             let s = self.buf.slice(a..r.start.min(a + 4000).max(a));
-            if self.is_note() && self.state(l) == 0 {
+            if self.listy() && self.state(l) == 0 {
                 if let Some((lead, next)) = md::list(&s) {
                     // Enter on an empty item ends the list.
                     if s.len() == lead && self.buf.line_end(l) == r.end { edits.push((a..r.end, String::new())); } else { edits.push((r, format!("{eol}{next}"))); }
@@ -529,7 +529,7 @@ impl Doc {
             let s = self.buf.slice(a..p.min(a + 1000));
             // In the spaces that start a line, one step back.
             // At the start of a list item's words, its marks go at once.
-            if self.is_note() && !word { if let Some((n, _)) = md::list(&self.buf.line(self.buf.line_of(p))) { if p == a + n { return (p - n + (s.len() - s.trim_start().len())..p, String::new()); } } }
+            if self.listy() && !word { if let Some((n, _)) = md::list(&self.buf.line(self.buf.line_of(p))) { if p == a + n { return (p - n + (s.len() - s.trim_start().len())..p, String::new()); } } }
             let q = if word { self.prev_word(p) } else if self.spaces && a + s.len() == p && s.len() > 1 && s.bytes().all(|c| c == b' ') && !self.is_note() { a + (s.len() - 1) / self.tab * self.tab } else { self.prev(p) };
             (q..p, String::new())
         }).collect();
@@ -543,7 +543,7 @@ impl Doc {
     }
     pub fn tab(&mut self, back: bool) {
         let many = self.sels.iter().any(|s| self.buf.line_of(s.a) != self.buf.line_of(s.h));
-        let list = self.is_note() && self.sels.len() == 1 && md::list(&self.buf.line(self.buf.line_of(self.main().h))).is_some();
+        let list = self.listy() && self.sels.len() == 1 && md::list(&self.buf.line(self.buf.line_of(self.main().h))).is_some();
         if many || back || list { self.indent(back); return; }
         let edits = self.sorted().iter().map(|x| {
             let r = x.range();

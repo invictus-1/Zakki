@@ -51,7 +51,7 @@ impl App {
         use windows_sys::Win32::UI::WindowsAndMessaging::{IDC_HAND, IDC_IBEAM};
         let d = self.doc();
         let (p, on) = self.view.hit(d, self.hover.0, self.hover.1);
-        let here = self.opts().focus && d.sels.iter().any(|s| d.buf.line_of(s.h) == d.buf.line_of(p));
+        let here = !d.is_note() || self.opts().focus && d.sels.iter().any(|s| d.buf.line_of(s.h) == d.buf.line_of(p));
         match on { On::Check(_) | On::Unfold(_) | On::Place(..) => IDC_HAND, On::Picture(_) if ctrl => IDC_HAND, On::Link(_) | On::Url(_) | On::Tag(_) if ctrl || !here => IDC_HAND, _ => IDC_IBEAM }
     }
     /// Scrolls on while a selection is pulled past the edge.
@@ -71,7 +71,7 @@ impl App {
                 self.commit();
                 let (p, on) = self.view.hit(&self.tabs[i].d, x, y);
                 let d = &mut self.tabs[i].d;
-                let here = d.sels.iter().any(|s| d.buf.line_of(s.h) == d.buf.line_of(p)) && o.focus;
+                let here = !d.is_note() || d.sels.iter().any(|s| d.buf.line_of(s.h) == d.buf.line_of(p)) && o.focus;
                 match on {
                     On::Check(l) => { let (rev, id) = (d.rev, d.id); self.check_task(l); let _ = (rev, id); self.rename(i); return; }
                     On::Unfold(l) => { d.fold(l); return; }
@@ -127,6 +127,7 @@ impl App {
             Some(Act::Tab(id)) => { self.act(Act::Tab(id)); self.menu("tab", x, y); }
             Some(Act::Page) => { self.focus = Focus::Page; let p = self.view.hit(self.doc(), x, y).0; let d = self.d(); if !d.sels.iter().any(|s| s.range().contains(&p)) { d.sels = vec![Sel::at(p)]; } self.page_menu(x, y); }
             Some(Act::Open(p)) => { self.act(Act::Open(p)); self.menu("tab", x, y); }
+            Some(Act::Day(n)) => self.day_menu(n, x, y),
             Some(Act::Away) => self.act(Act::Away),
             _ => {}
         }
@@ -231,6 +232,7 @@ impl App {
                 if let Some("settings") = chord.as_ref().and_then(|c| self.keymap.get(c).copied()) { self.act(Act::Away); return true; }
                 return true;
             }
+            Over::Ask { .. } => { match k { 27 => self.act(Act::Away), 9 | 0x25 | 0x27 => self.step(k != 0x25 && !(k == 9 && shift)), 13 | 32 => { let a = self.ring.clone().unwrap_or(Act::Answer(true)); if k == 13 || self.ring.is_some() { self.act(a); } } _ => {} } return true; }
             Over::None => {}
         }
         // Outside the page, Tab goes from one thing to the next.

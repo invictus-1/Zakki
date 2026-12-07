@@ -6,8 +6,8 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// What changes the text, so a read-only tab says no to it.
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
-const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "list", "heading", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
     pub fn act(&mut self, a: Act) {
@@ -49,7 +49,11 @@ impl App {
             Act::Do(id) => self.run(id),
             Act::Min => self.after.push(After::Command(SC_MINIMIZE)),
             Act::Max => self.after.push(After::Command(if self.maximized { SC_RESTORE } else { SC_MAXIMIZE })),
-            Act::Close => self.after.push(After::Quit),
+            Act::Close => self.leave(),
+            Act::Remind(t) => { self.over = Over::None; self.remind_at(t); }
+            Act::DayAsk(n, w) => self.pal(Pal::Day(n, w), ""),
+            Act::DayPut(n, w, q) => self.day_put(n, w, &q),
+            Act::Answer(save) => self.answer(save),
             Act::Tab(id) => { self.over = Over::None; if let Some(i) = self.find(id) { self.show(i); } }
             Act::Shut(id) => self.close(id),
             Act::Menu(n) => { let (x, y) = match &self.over { Over::Menu { x, y, .. } => (*x, *y), _ => (self.cv.w, self.cv.px(38.0)) }; self.menu(n, x, y); }
@@ -95,7 +99,7 @@ impl App {
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "tint" => &mut s.tint, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
+        let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "tint" => &mut s.tint, "bar" => &mut s.bar, "ask" => &mut s.ask, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, _ => return };
         *v = !*v;
         let on = *v;
         match k { "follow" => if on { match os::looks() { "sumi" => self.set.night = self.set.theme, "genko" => self.set.day = self.set.theme, _ => {} } }, "middle" => self.reveal(false), "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" | "sheet" | "swatch" | "tint" => self.forget(), "git" => { self.git.clear(); for t in &mut self.tabs { t.d.git = None; } let i = self.cur; self.git_look(i, true); } "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
@@ -187,7 +191,7 @@ impl App {
                 let d = self.doc();
                 let name = match &d.path { Some(p) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(), None => format!("{}.{}", store::file_name(&d.name), LANGS[d.lang].ext.split(' ').find(|e| !e.is_empty() && !e.starts_with('/')).unwrap_or("txt")) };
                 let dir = d.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf());
-                self.call(move |h| { let v = os::ask(h, os::Ask::Save(name), dir.as_deref()); crate::with(h, |a| if let (Some(p), Some(i)) = (v.into_iter().next(), a.find(doc)) { a.save_to(i, p); }); })
+                self.call(move |h| { let v = os::ask(h, os::Ask::Save(name), dir.as_deref()); crate::with(h, |a| if let (Some(p), Some(i)) = (v.into_iter().next(), a.find(doc)) { a.save_to(i, p); if a.tabs[i].d.dirty() { a.then_close = None; } a.save_and_go(); } else { a.then_close = None; }); })
             }
             "save-admin" => {
                 // The administrator's start of Zakki writes exactly these bytes, or nothing.
@@ -200,7 +204,7 @@ impl App {
             }
             "close" => self.close(doc),
             "close-lose" => { self.drop_tab(i); }
-            "close-others" | "close-right" | "close-saved" => { let v: Vec<u64> = self.tabs.iter().enumerate().filter(|(k, t)| !t.d.pinned && match id { "close-others" => t.d.id != doc, "close-right" => *k > i, _ => !t.d.dirty() && t.d.path.is_some() }).map(|t| t.1.d.id).collect(); for d in v { self.close(d); } }
+            "close-others" | "close-right" | "close-saved" => { let v: Vec<u64> = self.tabs.iter().enumerate().filter(|(k, t)| !t.d.pinned && match id { "close-others" => t.d.id != doc, "close-right" => *k > i, _ => !t.d.dirty() && t.d.path.is_some() }).map(|t| t.1.d.id).collect(); self.close_all(v); }
             "reopen" => self.reopen(),
             "pin" => { let d = self.d(); d.pinned = !d.pinned; let on = d.pinned; let t = self.tabs.remove(i); let n = self.tabs.iter().filter(|t| t.d.pinned).count(); let at = if on { n } else { n.max(i.min(self.tabs.len())) }; self.tabs.insert(at, t); self.cur = at; if let Some(p) = self.tabs[at].d.path.clone().filter(|p| store::in_notes(p)) { self.set.pins.retain(|q| !find::same(q, &p)); if on { self.set.pins.push(p); } self.set.save(); } self.after.push(After::Keep); }
             "reload" => if self.doc().dirty() { self.tell("changed", doc, true, "Loading the file drops the changes in this tab. Undo brings them back.", &[("Load the file", "load"), ("Keep mine", "keep-mine")]); } else { self.load(i, None); self.say("Loaded again"); },
@@ -362,7 +366,7 @@ impl App {
             "strike" => self.dress(md::Style::Strike),
             "mono" => self.dress(md::Style::Code),
             "link-web" => self.link_words(),
-            "task" => { let d = self.d(); let l = d.buf.line_of(d.main().h); let (p, s) = (d.buf.line_start(l), d.buf.line(l)); let lead = s.len() - s.trim_start().len(); match md::kind(&s, 0).0 { md::Line::Task(_) => self.check_task(l), md::Line::Item => d.apply(vec![(p + lead + 2..p + lead + 2, "[ ] ".into())], Then::Stay, Why::Other), _ => d.apply(vec![(p + lead..p + lead, "- [ ] ".into())], Then::Stay, Why::Other) } }
+            "task" => { let d = self.doc(); let (r, t) = (d.main().range(), d.dresses()); let l = d.buf.line_of(d.main().h); if d.buf.line_of(r.start) == d.buf.line_of(r.end) && d.sels.len() == 1 && matches!(md::kind(&d.buf.line(l), 0).0, md::Line::Task(_)) { self.style_txt(t); self.check_task(l); } else { self.lines_as("task"); } }
             "date" => { let t = format!("{} {}", date("HH:mm"), date("")); self.d().insert(&t, Why::Other); }
             "day" => { let t = date(""); self.d().insert(&t, Why::Other); }
             "base64" => self.turn(|s| Some(tools::base64(s.as_bytes()))),
@@ -403,7 +407,11 @@ impl App {
             "bookmark-next" | "bookmark-prev" => { let d = self.doc(); let l = d.buf.line_of(d.main().h); let to = if id == "bookmark-next" { d.marks.range(l + 1..).next().or(d.marks.first()) } else { d.marks.range(..l).next_back().or(d.marks.last()) }.copied(); match to { Some(l) => return self.act(Act::Line(l)), None => self.say("No bookmarks in this file") } }
             "bookmark-clear" => self.d().marks.clear(),
 
-            "side" | "wrap" | "numbers" | "map" | "marks" => self.switch(id),
+            "styled" => { if !self.doc().is_txt() { return self.say("This is for text files"); } let on = !self.doc().styled; self.style_txt(on); self.say(if on { "Bold words and lists are shown here" } else { "Every sign is shown as it is" }); }
+            "list" | "heading" => self.lines_as(id),
+            "remind" => self.remind_menu(),
+            "text-more" => { let (x, y) = self.hits.iter().find(|h| h.1 == Act::Do("text-more")).map_or((self.cv.w / 2, self.cv.px(60.0)), |h| (h.0.x, h.0.bottom() + 2)); self.menu("text-more", x, y); }
+            "side" | "bar" | "wrap" | "numbers" | "map" | "marks" => self.switch(id),
             "notes" | "folder" | "outline" | "tab-list" => { self.set.side = true; self.act(Act::Panel(match id { "notes" => 0, "folder" => 1, "outline" => 2, _ => 3 })); }
             "bigger" => self.zoomed(1),
             "smaller" => self.zoomed(-1),
@@ -443,7 +451,7 @@ impl App {
             "notepad-back" => self.call(|h| { let m = crate::setup::notepad_back(h); crate::with(h, |a| { a.notepad = crate::setup::notepad_on(); a.say(m); }); }),
             "notepad" | "default-apps" => self.call(crate::setup::choose_types),
             "notes-folder" => self.call(|h| { let _ = std::fs::create_dir_all(os::notes()); os::reveal(h, os::notes()); }),
-            "quit" => self.after.push(After::Quit),
+            "quit" => self.leave(),
             _ => debug_assert!(false, "no command {id}"),
         }
         self.touched(rev, doc);

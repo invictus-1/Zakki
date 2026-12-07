@@ -3,6 +3,7 @@
 include!(concat!(env!("OUT_DIR"), "/themes.rs"));
 mod access;
 mod app;
+mod bar;
 mod buf;
 mod cmds;
 mod code;
@@ -245,6 +246,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         WM_KEYUP | WM_SYSKEYUP if wp as u16 == VK_CONTROL => { with(h, |a| a.let_go()); }
         // Alt alone would open a menu this window does not have, and typing would stop.
+        // Alt+F4 and the taskbar. Setup and Windows itself close the window without asking.
+        WM_SYSCOMMAND if wp & 0xfff0 == SC_CLOSE as usize => { with(h, |a| a.leave()); redraw(h); return 0; }
         WM_SYSCOMMAND if wp & 0xfff0 == SC_KEYMENU as usize && lp == 0 => return 0,
         WM_CHAR | WM_SYSCHAR if m == WM_CHAR || altgr() => {
             static HALF: std::sync::Mutex<u16> = std::sync::Mutex::new(0);

@@ -66,7 +66,10 @@ pub enum Style { Bold, Italic, Both, Strike, Under, Code, Mark, /** To a note. *
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Span { pub style: Style, pub a: usize, pub b: usize, pub c: usize, pub d: usize }
 
-pub fn spans(s: &str, from: usize) -> Vec<Span> {
+pub fn spans(s: &str, from: usize) -> Vec<Span> { read(s, from, false) }
+/// For text files. Only what hardly ever stands there by chance: no underscores, tags or links to notes.
+pub fn spans_txt(s: &str) -> Vec<Span> { read(s, 0, true) }
+pub fn read(s: &str, from: usize, txt: bool) -> Vec<Span> {
     let (b, mut v, mut i) = (s.as_bytes(), vec![], from);
     let word = |i: usize| s[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric());
     while i < b.len() {
@@ -80,6 +83,9 @@ pub fn spans(s: &str, from: usize) -> Vec<Span> {
             ok.then_some(Span { style, a: i, b: x, c: y, d: y + close.len() })
         };
         let hit = match b[i] {
+            b'`' | b'_' | b'[' | b'#' if txt => None,
+            // 2*3*4 and *.txt are not italic.
+            b'*' if txt && !s[i..].starts_with("**") => pair("*", "*", Style::Italic).filter(|p| !word(i) && s[p.b..p.c].starts_with(char::is_alphanumeric) && !s[..p.c].ends_with(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | '/' | '\\')) && !s[p.d..].starts_with(char::is_alphanumeric)),
             b'`' => pair("``", "``", Style::Code).or_else(|| pair("`", "`", Style::Code)),
             b'*' => pair("***", "***", Style::Both).or_else(|| pair("**", "**", Style::Bold)).or_else(|| pair("*", "*", Style::Italic)),
             // Underscores inside a word, as in file_name_here, are only underscores.
@@ -109,7 +115,7 @@ pub fn spans(s: &str, from: usize) -> Vec<Span> {
                 i = p.d;
                 v.push(p);
                 // Links and code can stand inside bold words and highlights.
-                if matches!(p.style, Style::Bold | Style::Italic | Style::Mark | Style::Strike | Style::Under) { let t = &s[..p.c]; v.extend(spans(t, p.b)); }
+                if matches!(p.style, Style::Bold | Style::Italic | Style::Mark | Style::Strike | Style::Under) { let t = &s[..p.c]; v.extend(read(t, p.b, txt)); }
             }
             None => i += s[i..].chars().next().map_or(1, |c| c.len_utf8()),
         }
@@ -146,6 +152,11 @@ pub fn plain(l: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn text_files_keep_their_stars() {
+        for s in ["2*3*4", "*.txt, *.log", "a_b_c __init__", "[[x]] #tag `a`", "**********", "/* a */", "== Title ==", "C:\\*a", "* one * two"] { assert_eq!(spans_txt(s), vec![], "{s}"); }
+        for (s, st) in [("a **b** c", Style::Bold), ("日本**語**です", Style::Bold), ("*so*", Style::Italic), ("a *b c*.", Style::Italic), ("<u>a</u>", Style::Under), ("~~a~~", Style::Strike), ("==a==", Style::Mark), ("see https://example.com now", Style::Url)] { assert_eq!(spans_txt(s).iter().map(|p| p.style).collect::<Vec<_>>(), [st], "{s}"); }
+    }
     #[test]
     fn reads_lines() {
         for (s, k, n) in [("# a", Line::Head(1), 2), ("#tag", Line::Text, 0), ("- [x] a", Line::Task(true), 6), ("  - a", Line::Item, 4), ("12. a", Line::Number, 4), ("> a", Line::Quote, 2), ("---", Line::Rule, 3), ("```rs", Line::Fence(true), 3), ("", Line::Text, 0), ("日本", Line::Text, 0), ("**a**", Line::Text, 0), ("| a | b |", Line::Table, 0), ("|x", Line::Text, 0), ("![](<a (1).png>)", Line::Picture, 16), ("![](a.png) x", Line::Text, 0)] { assert_eq!(kind(s, 0), (k, n), "{s}"); }

@@ -120,6 +120,9 @@ impl View {
         // In a note, the line with a caret on it shows its marks.
         let open = note && o.focus && d.sels.iter().any(|s| s.h >= r.start && s.h <= r.end);
         let inside = if open { d.sels.iter().filter(|s| s.h >= r.start && s.h <= r.end).map(|s| s.h - r.start).min() } else { None };
+        let txt = d.styled && d.is_txt() && !self.plain && self.side.is_none() && parts(d, at.0) == 1;
+        // Marks such as ** only show while the caret is at their words.
+        let bare: Vec<usize> = if o.focus && (open || txt) { let near: Vec<Range<usize>> = d.sels.iter().map(|s| s.range()).filter(|s| s.start >= r.start && s.end <= r.end).map(|s| s.start - r.start..s.end - r.start).collect(); if near.is_empty() { vec![] } else { md::read(&s, if txt { 0 } else { md::kind(&s, st).1 }, txt).iter().filter(|p| near.iter().any(|n| p.a <= n.start && n.end <= p.d)).map(|p| p.a).collect() } } else { vec![] };
         let comp = if here && !self.comp.is_empty() { Some((head - r.start, self.comp.clone())) } else { None };
         let table = if note && st == 0 && md::table(&s) { self.table(cv, d, at.0, o) } else { None };
         let picture = if note && st == 0 { self.picture(cv, d, &s) } else { None };
@@ -127,11 +130,11 @@ impl View {
         (table.as_ref().map(|t| (t.0.iter().map(|w| w.to_bits()).collect::<Vec<_>>(), t.1)), &picture).hash(&mut h);
         (&s, d.lang, st, open, inside.map(|i| note && i < md::kind(&s, st).1), o.zoom.to_bits(), self.area.w, o.wrap, &comp, d.tab, self.plain, r.len() > LONG || parts(d, at.0) > 1).hash(&mut h);
         let sheet = Self::sheeted(d, o);
-        (&d.base, o.swatch, o.tint, sheet.then_some(&self.cols), sheet && at.0 == 0).hash(&mut h);
+        (&bare, txt, &d.base, o.swatch, o.tint, sheet.then_some(&self.cols), sheet && at.0 == 0).hash(&mut h);
         let key = h.finish();
         if let Some(r2) = self.cache.get(&key) { return (r.start, r2.clone()); }
         if self.cache.len() > 500 { self.cache.clear(); }
-        let row = Rc::new(if note { self.note_row(cv, &s, st, inside, comp, o, table, picture) } else { self.code_row(cv, d, &s, st, comp, o, at.0) });
+        let row = Rc::new(if note { self.note_row(cv, &s, st, inside, comp, o, table, picture, &bare) } else { self.code_row(cv, d, &s, st, comp, o, at.0, txt.then_some(&bare)) });
         self.cache.insert(key, row.clone());
         (r.start, row)
     }
@@ -156,7 +159,7 @@ impl View {
                 let s = d.buf.line(l);
                 if md::divider(&s) { continue; }
                 let name = format!("{}{s}", if k == 0 { "#" } else { "" });
-                let m = match self.widths.get(&name) { Some(m) => m.clone(), None => { let row = self.note_row(cv, &s, 0, None, None, o, Some((Rc::new(vec![-1.0]), k == 0)), None); let m: Vec<f32> = notes::cells(&s).into_iter().map(|c| row.text.at(row.pos(c.end)).0 - row.text.at(row.pos(c.start)).0).collect(); self.widths.insert(name, m.clone()); m } };
+                let m = match self.widths.get(&name) { Some(m) => m.clone(), None => { let row = self.note_row(cv, &s, 0, None, None, o, Some((Rc::new(vec![-1.0]), k == 0)), None, &[]); let m: Vec<f32> = notes::cells(&s).into_iter().map(|c| row.text.at(row.pos(c.end)).0 - row.text.at(row.pos(c.start)).0).collect(); self.widths.insert(name, m.clone()); m } };
                 for (i, w) in m.into_iter().enumerate() { if i < v.len() { v[i] = v[i].max(w); } else { v.push(w); } }
             }
             let bar = 8.0 * cv.scale;
@@ -167,7 +170,8 @@ impl View {
         }
         w.map(|(a, w)| (w, a == l))
     }
-    fn code_row(&mut self, cv: &mut Canvas, d: &Doc, s: &str, st: u32, comp: Option<(usize, String)>, o: &Opts, l: usize) -> Row {
+    #[allow(clippy::too_many_arguments)]
+    fn code_row(&mut self, cv: &mut Canvas, d: &Doc, s: &str, st: u32, comp: Option<(usize, String)>, o: &Opts, l: usize, txt: Option<&Vec<usize>>) -> Row {
         let long = parts(d, l) > 1;
         let (kind, sheet) = (LANGS[d.lang].kind, Self::sheeted(d, o) && !long);
         let mut runs = vec![];
@@ -177,6 +181,7 @@ impl View {
         b.sheet = sheet;
         let mut looks = vec![];
         let mut i = 0;
+        if let Some(bare) = txt { runs.clear(); let done = md::kind(s, 0).0 == md::Line::Task(true); b.dressed(s, &md::spans_txt(s), 0, &[], bare, Wear { font, base: if done { MUTED } else { 0 }, done, first: false, tint: o.tint }, &mut looks); i = s.len(); }
         for (e, c) in runs { let a = b.u.len() as u32; b.put(i..e as usize, c); if c == lang::COM { looks.push(Look { at: a..b.u.len() as u32, font: Font { italic: true, ..font } }); } i = e as usize; }
         b.put(i..s.len(), 0);
         b.end();
@@ -208,7 +213,7 @@ impl View {
         r
     }
     #[allow(clippy::too_many_arguments)]
-    fn note_row(&mut self, cv: &mut Canvas, s: &str, st: u32, caret: Option<usize>, comp: Option<(usize, String)>, o: &Opts, table: Option<(Rc<Vec<f32>>, bool)>, picture: Option<(PathBuf, i32, i32)>) -> Row {
+    fn note_row(&mut self, cv: &mut Canvas, s: &str, st: u32, caret: Option<usize>, comp: Option<(usize, String)>, o: &Opts, table: Option<(Rc<Vec<f32>>, bool)>, picture: Option<(PathBuf, i32, i32)>, bare: &[usize]) -> Row {
         let z = o.zoom * o.note_size / 16.0;
         let (kind, n) = md::kind(s, st);
         let term = cv.ch().head == "Zakki Term";
@@ -237,28 +242,7 @@ impl View {
                 let sp = md::spans(s, n);
                 let first = kind == md::Line::Table && table.as_ref().is_some_and(|t| t.1);
                 let cols = if kind == md::Line::Table { notes::cells(s) } else { vec![] };
-                let mut cuts: Vec<usize> = sp.iter().flat_map(|p| [p.a, p.b, p.c, p.d]).chain([n, s.len()]).chain(cols.iter().flat_map(|c| [c.start - 1, c.start, c.end, (c.end + 1).min(s.len())])).collect();
-                cuts.sort(); cuts.dedup();
-                for w in cuts.windows(2) {
-                    let (a, e) = (w[0], w[1]);
-                    let on: Vec<&md::Span> = sp.iter().filter(|p| a >= p.a && e <= p.d).collect();
-                    let mark = on.iter().any(|p| e <= p.b && p.a < p.b || a >= p.c && p.c < p.d);
-                    if mark { if caret.is_some() { b.put(a..e, FAINT); } continue; }
-                    let bar = !cols.is_empty() && &s[a..e] == "|";
-                    let has = |st: md::Style| on.iter().any(|p| p.style == st);
-                    let u = b.u.len() as u32;
-                    b.put(a..e, if has(md::Style::Link) || has(md::Style::Url) || has(md::Style::Tag) { LINK } else if bar { FAINT } else {
-                        // What is done stays quiet, and on a highlight only plain words can be read well.
-                        let (bold, slant) = (has(md::Style::Bold) || has(md::Style::Both), has(md::Style::Italic) || has(md::Style::Both));
-                        if !o.tint || done || has(md::Style::Mark) { base } else if has(md::Style::Strike) { FAINT } else if has(md::Style::Code) { lang::STR } else if bold && slant { BOTH } else if bold { BOLD } else if slant { ITALIC } else { base }
-                    });
-                    let r = u..b.u.len() as u32;
-                    let code = has(md::Style::Code);
-                    let f = Font { fam: if code { Fam::Code } else { font.fam }, px: if code { font.px * 14.0 / 16.0 } else { font.px }, bold: font.bold || first && !bar || has(md::Style::Bold) || has(md::Style::Both), italic: font.italic || has(md::Style::Italic) || has(md::Style::Both) };
-                    if f != font { looks.push(Look { at: r.clone(), font: f }); }
-                    for p in on { b.deco.push((r.clone(), p.style)); }
-                }
-                if done { b.deco.push((0..b.u.len() as u32, md::Style::Strike)); }
+                b.dressed(s, &sp, n, &cols, bare, Wear { font, base, done, first, tint: o.tint }, &mut looks);
             }
         }
         b.end();
@@ -395,6 +379,13 @@ impl View {
                 let q = r.byte(under);
                 if let Some(sp) = md::spans(&line, n).iter().rev().find(|p| q >= p.b && q <= p.c && matches!(p.style, md::Style::Link | md::Style::Url | md::Style::Tag)) { if k != md::Line::Code && r.kind != md::Line::Code { let t = md::target(&line, sp).to_string(); on = match sp.style { md::Style::Link => On::Link(t), md::Style::Tag => On::Tag(t), _ => On::Url(t) }; } }
             }
+        }
+        if d.styled && d.is_txt() && !self.plain && !below && px >= 0.0 && px <= r.text.w && parts(d, s.at.0) == 1 {
+            let line = d.buf.line(s.at.0);
+            let q = r.byte(r.text.hit(px, py).min(r.map.len() as u32));
+            let box_at = line.len() - line.trim_start().len() + 2;
+            if matches!(md::kind(&line, 0).0, md::Line::Task(_)) && q >= box_at && q < box_at + 3 { on = On::Check(s.at.0); }
+            else if let Some(p) = md::spans_txt(&line).iter().find(|p| p.style == md::Style::Url && q >= p.b && q < p.c) { on = On::Url(md::target(&line, p).to_string()); }
         }
         if let Some((at, f, l, c)) = r.place.as_ref().filter(|_| !below && px >= 0.0 && px <= r.text.w) { let q = r.byte(r.text.hit(px, py)); if at.start <= q && q <= at.end { on = On::Place(f.clone(), *l, *c); } }
         if d.fold_at(s.at.0).is_some() && px > r.text.w && !below { on = On::Unfold(s.at.0); }
@@ -688,6 +679,8 @@ impl View {
 /// How many letters wide a text is. Those of Japanese and the like take two.
 fn letters(s: &str) -> usize { if s.is_ascii() { s.len() } else { s.chars().map(|c| if matches!(c as u32, 0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xff60 | 0x1f300..=0x1faff | 0x20000..=0x3ffff) { 2 } else { 1 }).sum() } }
 /// Puts the letters of a line together with the bytes they stand for.
+/// How words look before any style.
+struct Wear { font: Font, base: u8, done: bool, first: bool, tint: bool }
 struct Build<'a> { s: &'a str, u: Vec<u16>, map: Vec<u32>, class: Vec<(u32, u8)>, deco: Vec<(Range<u32>, md::Style)>, comp: Option<(usize, String)>, at: Range<u32>, /** Tabs stand between cells, so they are as wide as a letter. */ sheet: bool }
 impl<'a> Build<'a> {
     fn new(s: &'a str, comp: Option<(usize, String)>) -> Build<'a> { Build { s, u: Vec::with_capacity(s.len()), map: Vec::with_capacity(s.len()), class: vec![], deco: vec![], comp, at: 0..0, sheet: false } }
@@ -704,6 +697,33 @@ impl<'a> Build<'a> {
             for u in c.encode_utf16(&mut b) { self.u.push(*u); self.map.push(at as u32); }
             self.color(if odd { ODD } else { class });
         }
+    }
+    /// The words of a line with their styles, from `n` on. `bare` says which of them show their marks.
+    #[allow(clippy::too_many_arguments)]
+    fn dressed(&mut self, s: &str, sp: &[md::Span], n: usize, cols: &[Range<usize>], bare: &[usize], w: Wear, looks: &mut Vec<Look>) {
+        let Wear { font, base, done, first, .. } = w;
+        let mut cuts: Vec<usize> = sp.iter().flat_map(|p| [p.a, p.b, p.c, p.d]).chain([n, s.len()]).chain(cols.iter().flat_map(|c| [c.start - 1, c.start, c.end, (c.end + 1).min(s.len())])).collect();
+        cuts.sort(); cuts.dedup();
+        for c in cuts.windows(2) {
+            let (a, e) = (c[0], c[1]);
+            let on: Vec<&md::Span> = sp.iter().filter(|p| a >= p.a && e <= p.d).collect();
+            let mark = on.iter().any(|p| e <= p.b && p.a < p.b || a >= p.c && p.c < p.d);
+            if mark { if on.iter().any(|p| (e <= p.b && p.a < p.b || a >= p.c && p.c < p.d) && bare.contains(&p.a)) { self.put(a..e, FAINT); } continue; }
+            let bar = !cols.is_empty() && &s[a..e] == "|";
+            let has = |st: md::Style| on.iter().any(|p| p.style == st);
+            let u = self.u.len() as u32;
+            self.put(a..e, if has(md::Style::Link) || has(md::Style::Url) || has(md::Style::Tag) { LINK } else if bar { FAINT } else {
+                // What is done stays quiet, and on a highlight only plain words can be read well.
+                let (bold, slant) = (has(md::Style::Bold) || has(md::Style::Both), has(md::Style::Italic) || has(md::Style::Both));
+                if !w.tint || done || has(md::Style::Mark) { base } else if has(md::Style::Strike) { FAINT } else if has(md::Style::Code) { lang::STR } else if bold && slant { BOTH } else if bold { BOLD } else if slant { ITALIC } else { base }
+            });
+            let r = u..self.u.len() as u32;
+            let code = has(md::Style::Code);
+            let f = Font { fam: if code { Fam::Code } else { font.fam }, px: if code { font.px * 14.0 / 16.0 } else { font.px }, bold: font.bold || first && !bar || has(md::Style::Bold) || has(md::Style::Both), italic: font.italic || has(md::Style::Italic) || has(md::Style::Both) };
+            if f != font { looks.push(Look { at: r.clone(), font: f }); }
+            for p in on { self.deco.push((r.clone(), p.style)); }
+        }
+        if done { self.deco.push((0..self.u.len() as u32, md::Style::Strike)); }
     }
     fn end(&mut self) { self.compose(usize::MAX); self.color(0); }
     fn word(&mut self, s: &str, class: u8) { for u in s.encode_utf16() { self.u.push(u); self.map.push(0); } self.color(class); }

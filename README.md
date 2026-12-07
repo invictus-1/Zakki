@@ -30,7 +30,7 @@ For notes:
 - **Pictures.** Paste a screenshot into a note, or drop a picture on it.
 - **Tasks.** Alt+Shift+T lists the open tasks of all your notes, to tick off there.
 - **Reminders.** Write `@tomorrow 9:00` or `@friday` in a note, and Windows reminds you, even when Zakki is closed. This needs Zakki to be installed.
-- **Calendar.** Alt+Shift+C shows the month. Click a day to open its note.
+- **Calendar.** Alt+Shift+C shows the month. Click a day to open its note, or right-click it to add a note, a task or a reminder.
 - **Templates.** Ctrl+Shift+N starts a meeting, a shopping list, a journal, or a template of your own.
 - **Tables.** Columns line themselves up. Tab goes to the next cell, Enter makes a new row.
 - **Names and tags.** When a note gets a new name, the links to it follow. Click a tag to see its notes.
@@ -42,6 +42,9 @@ For notes:
 Small comforts:
 
 - **Sums.** Type `12*4=` in a note and press Tab for the answer.
+- **A small bar.** Bold, lists, tasks, reminders and more, one click away above notes and text files.
+- **Bold in text files too.** Format a `.txt` file and it stays plain text: other programs show the marks, Zakki shows the bold words.
+- **It asks first.** Closing a tab or Zakki with unsaved changes asks whether to save.
 - **The keys you know.** Ctrl+B, Ctrl+I and Ctrl+U for bold, italic and underline in notes, and Ctrl+K for a link.
 - **Coloured bold and italic.** In notes, bold, italic, code and crossed-out words each have a colour that fits the theme.
 - **Your own theme.** A few colours in a text file, and the window changes as you type. Zakki can also go along with Windows' light and dark.

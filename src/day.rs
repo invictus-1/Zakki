@@ -124,6 +124,18 @@ pub fn read(s: &str, now: i64) -> Option<(usize, i64, bool)> {
     // "Monday", said on a Monday, is the next one once the time is over.
     Some((n, if names && t < now { t + 7 * DAY } else { t }, loose))
 }
+/// "Dentist 14:30" or "9am call": the words, and the minute of the day. Nine in the morning if none is named.
+pub fn timed(q: &str) -> (String, i64) {
+    let q = q.trim();
+    for (i, _) in q.char_indices().filter(|(i, c)| c.is_ascii_digit() && (*i == 0 || q[..*i].ends_with(char::is_whitespace))) {
+        if let Some((n, t)) = hour(&q[i..]) {
+            let a = q[..i].trim_end();
+            let a = a.strip_suffix(" at").or_else(|| a.strip_suffix(" @")).unwrap_or(if matches!(a, "at" | "@") { "" } else { a });
+            return (format!("{} {}", a.trim_end_matches([',', ' ']), q[i + n..].trim_start_matches([',', ' '])).trim().into(), t);
+        }
+    }
+    (q.into(), 9 * 60)
+}
 /// The reminder in a line of a note, if there is one: where it stands.
 pub fn find(s: &str) -> Option<std::ops::Range<usize>> {
     s.match_indices('@').find_map(|(i, _)| (i == 0 || s[..i].ends_with(|c: char| c.is_whitespace() || c == '(')).then(|| read(&s[i + 1..], 0)).flatten().map(|r| i..i + 1 + r.0))

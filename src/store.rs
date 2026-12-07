@@ -4,7 +4,7 @@ use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, P
 
 #[derive(Clone)]
 pub struct Set {
-    /** Goes along with light and dark in Windows, with a theme for each. */ pub follow: bool, pub day: usize, pub night: usize, /** The answer to a sum is offered. */ pub sums: bool, /** The line being written stays in the middle. */ pub middle: bool, /** Bold and italic words in notes have colours. */ pub tint: bool, /** How wide the side panel is. */ pub side_w: f32,
+    /** Goes along with light and dark in Windows, with a theme for each. */ pub follow: bool, pub day: usize, pub night: usize, /** The answer to a sum is offered. */ pub sums: bool, /** The line being written stays in the middle. */ pub middle: bool, /** Bold and italic words in notes have colours. */ pub tint: bool, /** How wide the side panel is. */ pub side_w: f32, /** The small bar over notes and text. */ pub bar: bool, /** Asks before something unsaved is closed. */ pub ask: bool, /** Text files that show their bold words. */ pub styled: Vec<PathBuf>,
     pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
     pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool, /** Earlier versions of files are kept. */ pub past: bool, /** Before a password is pasted into a note. */ pub warn: bool, /** Marks for what changed since the last commit. */ pub git: bool, /** Table files with their columns lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool,
     pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
@@ -15,7 +15,7 @@ pub struct Set {
 pub const SIDE_W: f32 = 232.0;
 pub const SIDE_LEAST: f32 = 176.0;
 pub const SIDE_MOST: f32 = 640.0;
-impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, bar: true, ask: true, styled: vec![], theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
@@ -25,7 +25,7 @@ impl Set {
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
             let on = v == "1";
             match k {
-                "theme" => s.theme = theme::by_id(v).unwrap_or(0), "follow" => s.follow = on, "day" => s.day = theme::by_id(v).unwrap_or(1), "night" => s.night = theme::by_id(v).unwrap_or(0), "sums" => s.sums = on, "middle" => s.middle = on, "tint" => s.tint = on, "side_w" => s.side_w = v.parse().ok().filter(|w: &f32| w.is_finite()).unwrap_or(SIDE_W).clamp(SIDE_LEAST, SIDE_MOST),
+                "theme" => s.theme = theme::by_id(v).unwrap_or(0), "follow" => s.follow = on, "day" => s.day = theme::by_id(v).unwrap_or(1), "night" => s.night = theme::by_id(v).unwrap_or(0), "sums" => s.sums = on, "middle" => s.middle = on, "tint" => s.tint = on, "bar" => s.bar = on, "ask" => s.ask = on, "styled" => s.styled.push(v.into()), "side_w" => s.side_w = v.parse().ok().filter(|w: &f32| w.is_finite()).unwrap_or(SIDE_W).clamp(SIDE_LEAST, SIDE_MOST),
                 "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
                 "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
                 "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(5),
@@ -47,7 +47,8 @@ impl Set {
         if let Some(r) = self.rect { o += &format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]); }
         if let Some(f) = &self.folder { o += &format!("folder={}\n", f.display()); }
         for (k, v) in &self.keys { o += &format!("key.{k}={v}\n"); }
-        o += &format!("follow={}\nday={}\nnight={}\nsums={}\nmiddle={}\ntint={}\nside_w={}\n", b(self.follow), theme::of(self.day).0.id, theme::of(self.night).0.id, b(self.sums), b(self.middle), b(self.tint), self.side_w.round());
+        o += &format!("follow={}\nday={}\nnight={}\nsums={}\nmiddle={}\ntint={}\nside_w={}\nbar={}\nask={}\n", b(self.follow), theme::of(self.day).0.id, theme::of(self.night).0.id, b(self.sums), b(self.middle), b(self.tint), self.side_w.round(), b(self.bar), b(self.ask));
+        for p in &self.styled { o += &format!("styled={}\n", p.display()); }
         o += &format!("pairs={}\nhints={}\nspell={}\ntabs_side={}\npast={}\nwarn={}\ngit={}\nsheet={}\nswatch={}\n", b(self.pairs), b(self.hints), b(self.spell), b(self.tabs_side), b(self.past), b(self.warn), b(self.git), b(self.sheet), b(self.swatch));
         for p in &self.more { o += &format!("more={}\n", p.display()); }
         if self.offered { o += "offered=1\n"; }
@@ -277,7 +278,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Set { theme: 3, follow: true, day: 5, night: 6, sums: false, middle: true, tint: false, side_w: 300.0, wrap: true, size: 15.0, paper: Paper::Grid, keys: vec![("save".into(), "F9".into())], recent: vec!["C:\\a=b.txt".into()], runs: vec![("python".into(), "py -X a=b \"$(FULL_CURRENT_PATH)\"".into())], offered: true, rect: Some([1, -2, 3, 4]), ..Set::default() };
+        let s = Set { theme: 3, follow: true, day: 5, night: 6, sums: false, middle: true, tint: false, side_w: 300.0, bar: false, ask: false, styled: vec!["C:/a b.txt".into()], wrap: true, size: 15.0, paper: Paper::Grid, keys: vec![("save".into(), "F9".into())], recent: vec!["C:\\a=b.txt".into()], runs: vec![("python".into(), "py -X a=b \"$(FULL_CURRENT_PATH)\"".into())], offered: true, rect: Some([1, -2, 3, 4]), ..Set::default() };
         assert_eq!(Set::read(&s.text()).text(), s.text());
         assert_eq!(Set::read("theme=gone\nsize=x\ntab=0\nrect=1,2").tab, 1);
     }

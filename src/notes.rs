@@ -56,6 +56,12 @@ fn template(name: &str) -> Option<String> {
     own.or_else(|| BUILT.iter().find(|b| b.0 == name).map(|b| b.1.into()))
 }
 /// Fills in a template. Gives the text and where the caret goes.
+/// How the note of a day starts: the person's own template called Daily, or only its title.
+pub fn daily(n: i64) -> String {
+    let t = day::title(n);
+    let own = templates().into_iter().find(|x| x.1 && x.0.eq_ignore_ascii_case("daily")).and_then(|x| template(&x.0)).map(|s| filled(&s, n).0);
+    match own { Some(s) if md::title(&s).contains(&t) => s, s => format!("# {t}\n\n{}", s.unwrap_or_default()) }
+}
 fn filled(t: &str, day: i64) -> (String, usize) {
     let s = t.replace("{date}", &day::title(day)).replace("{time}", &day::clock(day::now()));
     match s.find("{here}") { Some(i) => (s.replacen("{here}", "", 1), i), None => { let n = s.len(); (s, n) } }

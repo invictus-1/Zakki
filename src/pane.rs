@@ -331,7 +331,7 @@ mod tests {
         // Going to a tab that is in the other half goes to that half.
         a.show(k);
         assert!(a.doc().id == id && a.split.as_ref().unwrap().id != id);
-        a.close(id);
+        a.close_now(id);
         a.render();
         assert!(a.tabs.iter().all(|t| t.d.id != id));
     }

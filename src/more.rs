@@ -213,7 +213,7 @@ impl App {
         let there: Vec<_> = files.iter().filter(|f| f.0.is_file()).collect();
         let gone = files.len() - there.len();
         if there.is_empty() { return self.say("None of its files are there any more"); }
-        if what == 1 { let v: Vec<u64> = self.tabs.iter().filter(|t| !t.d.pinned && !there.iter().any(|f| t.d.path.as_ref().is_some_and(|p| crate::find::same(p, &f.0)))).map(|t| t.d.id).collect(); for d in v { self.close(d); } }
+        if what == 1 { let v: Vec<u64> = self.tabs.iter().filter(|t| !t.d.pinned && !there.iter().any(|f| t.d.path.as_ref().is_some_and(|p| crate::find::same(p, &f.0)))).map(|t| t.d.id).collect(); for d in v { self.close_now(d); } }
         for (p, top, color) in &there {
             if self.has(p).is_some() { continue; }
             let mut d = Doc::new("");
