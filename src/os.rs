@@ -45,6 +45,30 @@ pub fn clip_set(h: HWND, s: &str) -> bool {
     }
 }
 
+/// Text in several shapes at once: plain, as a web page, and as RTF.
+pub fn clip_rich(h: HWND, s: &str, html: &[u8], rtf: Option<&str>) -> bool {
+    unsafe {
+        if !clip(h) { return false; }
+        EmptyClipboard();
+        let put = |kind: u32, b: &[u8]| {
+            let m = GlobalAlloc(GMEM_MOVEABLE, b.len());
+            if m.is_null() { return false; }
+            let p = GlobalLock(m) as *mut u8;
+            if p.is_null() { GlobalFree(m); return false; }
+            std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+            GlobalUnlock(m);
+            let ok = !SetClipboardData(kind, m).is_null();
+            if !ok { GlobalFree(m); }
+            ok
+        };
+        let ok = put(CF_UNICODETEXT as u32, &wide(s).iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>());
+        put(RegisterClipboardFormatW(wide("HTML Format").as_ptr()), html);
+        if let Some(r) = rtf { put(RegisterClipboardFormatW(wide("Rich Text Format").as_ptr()), format!("{r}\0").as_bytes()); }
+        CloseClipboard();
+        ok
+    }
+}
+
 // ---- file boxes ----
 
 pub enum Ask { Open, Folder, Save(String) }
@@ -165,6 +189,22 @@ pub fn looks() -> &'static str {
         if SystemParametersInfoW(SPI_GETHIGHCONTRAST, c.cbSize, &mut c as *mut _ as *mut _, 0) != 0 && c.dwFlags & HCF_HIGHCONTRASTON != 0 { return "contrast"; }
     }
     if reg_get_num(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme") == Some(0) { "sumi" } else { "genko" }
+}
+
+/// The languages that the person set in Windows, the first one first.
+pub fn languages() -> Vec<String> {
+    let (mut b, mut n) = (vec![0u16; 2048], 4096);
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide("Control Panel\\International\\User Profile").as_ptr(), wide("Languages").as_ptr(), RRF_RT_REG_MULTI_SZ, null_mut(), b.as_mut_ptr() as *mut _, &mut n) } == 0;
+    let mut v: Vec<String> = if ok { b.split(|c| *c == 0).take_while(|s| !s.is_empty()).map(String::from_utf16_lossy).collect() } else { vec![] };
+    if v.is_empty() { let mut u = [0u16; 85]; unsafe { windows_sys::Win32::Globalization::GetUserDefaultLocaleName(u.as_mut_ptr(), 85); } v = vec![text(&u), "en-US".into()]; }
+    v
+}
+
+/// Shows a new window in front. Tests ask for one that leaves the keyboard where it is.
+pub fn front(h: HWND, how: Option<i32>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_SHOWNOACTIVATE};
+    let quiet = std::env::var_os("ZAKKI_QUIET").is_some();
+    unsafe { if let Some(n) = how { ShowWindow(h, if quiet { SW_SHOWNOACTIVATE } else { n }); } if !quiet { SetForegroundWindow(h); } }
 }
 
 // ---- the registry ----

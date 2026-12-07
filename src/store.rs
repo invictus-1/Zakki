@@ -5,12 +5,12 @@ use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, P
 #[derive(Clone)]
 pub struct Set {
     pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
-    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool,
+    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool,
     pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
-    pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>,
+    pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>, /** Folders beside the first one. */ pub more: Vec<PathBuf>,
     /** What runs a file of each language. */ pub runs: Vec<(String, String)>, /** Notepad++'s tabs were offered. */ pub offered: bool, pub rect: Option<[i32; 4]>, pub max: bool, pub top: bool, pub sign: (String, String),
 }
-impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Default for Set { fn default() -> Set { Set { theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
@@ -23,11 +23,11 @@ impl Set {
                 "theme" => s.theme = THEMES.iter().position(|t| t.id == v).unwrap_or(0),
                 "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
                 "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
-                "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(2),
-                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on,
+                "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(3),
+                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on, "pairs" => s.pairs = on, "hints" => s.hints = on, "spell" => s.spell = on, "tabs_side" => s.tabs_side = on,
                 "look" => s.look = on, "by_itself" => s.by_itself = on, "looked" => s.looked = v.parse().unwrap_or(0), "spaces" => s.spaces = on, "tab" => s.tab = v.parse().unwrap_or(4).clamp(1, 16),
                 "npp" => s.npp = on, "offered" => s.offered = on, "max" => s.max = on, "top" => s.top = on,
-                "recent" => s.recent.push(v.into()), "pin" => s.pins.push(v.into()), "folder" => s.folder = Some(v.into()),
+                "recent" => s.recent.push(v.into()), "pin" => s.pins.push(v.into()), "folder" => s.folder = Some(v.into()), "more" => s.more.push(v.into()),
                 "sign_path" => s.sign.0 = v.into(), "sign_tag" => s.sign.1 = v.into(),
                 "rect" => { let n: Vec<i32> = v.split(',').filter_map(|n| n.parse().ok()).collect(); s.rect = n.try_into().ok(); }
                 _ => if let Some(id) = k.strip_prefix("key.") { s.keys.push((id.into(), v.into())); } else if let Some(id) = k.strip_prefix("run.") { s.runs.push((id.into(), v.into())); }
@@ -42,6 +42,8 @@ impl Set {
         if let Some(r) = self.rect { o += &format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]); }
         if let Some(f) = &self.folder { o += &format!("folder={}\n", f.display()); }
         for (k, v) in &self.keys { o += &format!("key.{k}={v}\n"); }
+        o += &format!("pairs={}\nhints={}\nspell={}\ntabs_side={}\n", b(self.pairs), b(self.hints), b(self.spell), b(self.tabs_side));
+        for p in &self.more { o += &format!("more={}\n", p.display()); }
         if self.offered { o += "offered=1\n"; }
         for (k, v) in &self.runs { o += &format!("run.{k}={v}\n"); }
         for p in &self.recent { o += &format!("recent={}\n", p.display()); }
@@ -130,7 +132,7 @@ pub fn pack(d: &Doc, own: bool) -> String {
     let b = |v: bool| if v { "1" } else { "0" }.to_string();
     let m = d.main();
     let t = d.disk.and_then(|t| t.0.duration_since(SystemTime::UNIX_EPOCH).ok().map(|s| format!("{}.{}.{}", s.as_secs(), s.subsec_nanos(), t.1))).unwrap_or_default();
-    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex)].join("\t")
+    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex), b(d.ro), d.color.to_string(), d.paints.iter().map(|p| format!("{}{}", p.1, p.0)).collect::<Vec<_>>().join("\u{1f}")].join("\t")
 }
 /// The document again, still without its text.
 pub fn unpack(l: &str) -> Option<(Doc, bool)> {
@@ -156,6 +158,9 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
     let t: Vec<u64> = f[19].split('.').filter_map(|n| n.parse().ok()).collect();
     if t.len() == 3 { d.disk = Some((SystemTime::UNIX_EPOCH + std::time::Duration::new(t[0], t[1] as u32 % 1_000_000_000), t[2])); }
     d.hex = f.get(20) == Some(&"1");
+    d.ro = f.get(21) == Some(&"1");
+    d.color = f.get(22).and_then(|c| c.parse().ok()).unwrap_or(0);
+    d.paints = f.get(23).map_or(vec![], |p| p.split('\u{1f}').filter_map(|w| Some((w.get(1..).filter(|w| !w.is_empty())?.to_string(), w[..1].parse().ok()?))).collect());
     Some((d, on(15)))
 }
 /// Reads a file once more the way it was read before. If that encoding does not fit it now, the file says what it is.
@@ -270,7 +275,7 @@ mod tests {
         assert!(wake(&mut d, own) && d.hex && d.locked);
         // As 1.0.0 wrote it down, without knowing about numbers.
         let old = pack(&d, false);
-        let (mut d, own) = unpack(old.rsplit_once('\t').unwrap().0).unwrap();
+        let (mut d, own) = unpack(&old.split('\t').take(20).collect::<Vec<_>>().join("\t")).unwrap();
         assert!(wake(&mut d, own) && d.hex && d.locked);
         // Typing goes over what is there, and at the end it adds.
         let put = |d: &mut Doc, at: usize, s: &str| { d.sels = vec![Sel::at(at)]; s.chars().all(|c| d.hex_type(c)) };

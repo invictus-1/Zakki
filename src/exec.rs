@@ -149,10 +149,10 @@ impl App {
 
     // ---- macros ----
 
-    fn keep_macros(&self) { let t = pack(&self.macros); let _ = os::write(&macro_file(), false, |w| w.write_all(t.as_bytes())); }
+    pub fn keep_macros(&self) { let t = pack(&self.macros); let _ = os::write(&macro_file(), false, |w| w.write_all(t.as_bytes())); }
     pub fn read_macros(&mut self) { if let Ok(t) = fs::read_to_string(macro_file()) { self.macros = unpack(&t); } }
     pub fn name_macro(&mut self, n: &str) {
-        let n = n.trim().to_string();
+        let n = n.trim().replace('=', "-");
         if n.is_empty() || self.steps.is_empty() { return; }
         self.macros.retain(|m| m.0 != n);
         self.macros.push((n.clone(), self.steps.clone()));
@@ -163,8 +163,8 @@ impl App {
     /// Plays a kept macro, or lets go of it.
     pub fn use_macro(&mut self, n: &str, drop: bool) {
         let Some(i) = self.macros.iter().position(|m| m.0 == n) else { return };
-        if drop { self.macros.remove(i); self.keep_macros(); return self.say(format!("Macro “{n}” is gone")); }
-        if self.recording { return; }
+        if drop { self.macros.remove(i); self.keep_macros(); let id = format!("macro:{n}"); if self.set.keys.iter().any(|k| k.0 == id) { self.set.keys.retain(|k| k.0 != id); self.save_set(); } return self.say(format!("Macro “{n}” is gone")); }
+        if self.recording || self.playing { return; }
         self.steps = self.macros[i].1.clone();
         self.run("play");
     }
@@ -224,9 +224,11 @@ impl App {
         self.set.offered = true;
         self.set.save();
         self.after.push(After::Keep);
+        let macros = self.npp_macros().0;
         let s = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         let more = if own > 0 { format!(", {own} with unsaved text") } else { String::new() };
-        let more = if langs > 0 { format!("{more}, and {}", s(langs, "language file")) } else { more };
+        let also: Vec<String> = [(langs, "language file"), (macros, "macro")].into_iter().filter(|x| x.0 > 0).map(|x| s(x.0, x.1)).collect();
+        let more = if also.is_empty() { more } else { format!("{more}, with {}", also.join(" and ")) };
         self.tell("npp", 0, false, format!("{} came over from Notepad++{more}. Nothing was changed there.", s(n, "tab")), &[]);
     }
 }
@@ -236,7 +238,7 @@ fn pack(v: &[(String, Vec<Rec>)]) -> String {
     let mut o = String::new();
     for (n, steps) in v {
         o += &format!("[{n}]\n");
-        for s in steps { o += &match s { Rec::Key(k, c, s, a) => format!("key {k} {} {} {}\n", *c as u8, *s as u8, *a as u8), Rec::Type(t) => format!("type {}\n", t.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r")) }; }
+        for s in steps { o += &match s { Rec::Key(k, c, s, a) => format!("key {k} {} {} {}\n", *c as u8, *s as u8, *a as u8), Rec::Type(t) => format!("type {}\n", t.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r")), Rec::Do(c) => format!("do {c}\n") }; }
     }
     o
 }
@@ -246,6 +248,7 @@ fn unpack(t: &str) -> Vec<(String, Vec<Rec>)> {
         if let Some(n) = l.strip_prefix('[').and_then(|l| l.trim_end_matches('\r').strip_suffix(']')) { v.push((n.into(), vec![])); continue; }
         let Some(m) = v.last_mut() else { continue };
         if let Some(k) = l.strip_prefix("key ") { let n: Vec<u32> = k.split_whitespace().filter_map(|n| n.parse().ok()).collect(); if let [k, c, s, a] = n[..] { m.1.push(Rec::Key(k, c == 1, s == 1, a == 1)); } }
+        if let Some(c) = l.strip_prefix("do ") { m.1.push(Rec::Do(c.trim().into())); }
         if let Some(s) = l.strip_prefix("type ") {
             let (mut o, mut it) = (String::new(), s.chars());
             while let Some(c) = it.next() { o.push(if c == '\\' { match it.next() { Some('n') => '\n', Some('r') => '\r', Some(c) => c, None => '\\' } } else { c }); }
@@ -260,7 +263,7 @@ mod tests {
     use super::*;
     #[test]
     fn macros_come_back() {
-        let v = vec![("To a list".to_string(), vec![Rec::Type("- a\\b ".into()), Rec::Key(40, false, true, false)]), ("日本".into(), vec![Rec::Type("[x]".into())])];
+        let v = vec![("To a list".to_string(), vec![Rec::Type("- a\\b ".into()), Rec::Key(40, false, true, false), Rec::Do("trim".into())]), ("日本".into(), vec![Rec::Type("[x]".into())])];
         assert_eq!(format!("{:?}", unpack(&pack(&v))), format!("{v:?}"));
     }
     #[test]

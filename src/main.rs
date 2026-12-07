@@ -16,17 +16,20 @@ mod glyphs;
 mod input;
 mod lang;
 mod md;
+mod more;
 mod npp;
 mod os;
 mod pane;
 mod path;
 mod print;
 mod quick;
+mod rich;
 mod run;
 mod scene;
 mod setup;
 #[cfg(test)]
 mod shots;
+mod spell;
 mod store;
 mod tools;
 mod update;
@@ -289,7 +292,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             let u: Vec<u16> = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
             let s = String::from_utf16_lossy(&u);
             let ok = with(h, |a| if d.dwData == INBOX { quick::add(a, &s) } else { open_all(a, &s); true }) == Some(true);
-            if d.dwData == OPEN { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } SetForegroundWindow(h); }
+            if d.dwData == OPEN { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } os::front(h, None); }
             redraw(h);
             return ok as LRESULT;
         }
@@ -449,9 +452,8 @@ fn window(quick: bool, want: String, alone: bool) {
         frame_colors(h);
         // The frame is worked out again now that the top belongs to the window.
         SetWindowPos(h, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
-        ShowWindow(h, if max && !quick { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
+        os::front(h, Some(if max && !quick { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }));
         UpdateWindow(h);
-        SetForegroundWindow(h);
         busy(h);
         if let Some(p) = std::env::var_os("ZAKKI_TIMES") { let _ = std::fs::write(p, format!("{:.1} ms to the first picture\n", os::age())); }
         PostMessageW(h, WM_SETTLE, 0, 0);

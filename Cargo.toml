@@ -1,6 +1,6 @@
 [package]
 name = "zakki"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 description = "One light editor for notes, text and code"
@@ -25,7 +25,7 @@ features = [
 # Text (DirectWrite) and the screen reader interfaces, which windows-sys leaves out.
 [dependencies.windows]
 version = "0.62.2"
-features = ["Win32_Graphics_DirectWrite", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem"]
+features = ["Win32_Globalization", "Win32_Graphics_DirectWrite", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem"]
 
 [build-dependencies]
 serde_json = "1"

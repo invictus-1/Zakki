@@ -321,7 +321,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if let Some(Some(a)) = a { act(h, a); }
         }
         WM_STEP => { with(|s| s.step = wp); }
-        WM_END => { let r = END.lock().unwrap().take(); with(|s| s.end = r); if with(|s| s.notepad || s.mode == Mode::Remove) == Some(true) { SetForegroundWindow(h); } }
+        WM_END => { let r = END.lock().unwrap().take(); with(|s| s.end = r); if with(|s| s.notepad || s.mode == Mode::Remove) == Some(true) { os::front(h, None); } }
         WM_GETOBJECT => return access::ask(h, wp, lp).unwrap_or_else(|| DefWindowProcW(h, m, wp, lp)),
         access::WM_ACCESS => {
             match (wp, with(|s| (0..s.hits.len()).find(|i| access::id(("setup", *i)) == lp as u64).map(|i| (i, s.hits[i].1))).flatten()) { (access::PRESS | access::MORE, Some((_, a))) => act(h, a), (access::FOCUS, Some((i, _))) => { with(|s| (s.at, s.keys) = (i, true)); } _ => {} }
@@ -372,8 +372,7 @@ pub fn run(mode: Mode) {
         let c = with(|s| s.th().line_strong).unwrap_or(0);
         let c = (c >> 16 & 255) | (c & 0xff00) | (c & 255) << 16;
         DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR as u32, &c as *const _ as *const _, 4);
-        ShowWindow(h, SW_SHOWNORMAL);
-        SetForegroundWindow(h);
+        os::front(h, Some(SW_SHOWNORMAL));
         let (mut msg, mut last): (MSG, Instant) = (std::mem::zeroed(), Instant::now());
         loop {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 { if msg.message == WM_QUIT { return; } TranslateMessage(&msg); DispatchMessageW(&msg); }

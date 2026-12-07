@@ -1,6 +1,6 @@
 //! The page: where each line of a text goes, drawing it, and which place a click means.
 //! Only lines on screen are ever laid out. A very long line is cut into parts, so a 5 MB line is as quick as a short one.
-use crate::{buf::Buf, diff::{self, Hunk}, doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, path, Theme};
+use crate::{buf::Buf, diff::{self, Hunk}, doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, more::{painted, HUES}, path, spell, Theme};
 use std::{collections::HashMap, hash::{Hash, Hasher}, ops::Range, rc::Rc};
 
 /// A line, and which part of it.
@@ -14,7 +14,7 @@ pub const BAR: f32 = 12.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Paper { Plain, Ruled, Grid }
 #[derive(Clone)]
-pub struct Opts { pub zoom: f32, pub wrap: bool, pub marks: bool, pub numbers: bool, pub map: bool, pub paper: Paper, pub size: f32, pub note_size: f32, pub focus: bool }
+pub struct Opts { pub zoom: f32, pub wrap: bool, pub marks: bool, pub numbers: bool, pub map: bool, pub paper: Paper, pub size: f32, pub note_size: f32, pub spell: bool, pub focus: bool }
 
 /// Colours beside the languages' own.
 const FAINT: u8 = 20;
@@ -74,7 +74,7 @@ impl Row {
     fn byte(&self, pos: u32) -> usize { self.map.get(pos as usize).map_or(self.len, |m| *m as usize) }
     fn class_at(&self, p: u32) -> u8 { self.class.get(self.class.partition_point(|c| c.0 <= p)).map_or(0, |c| c.1) }
 }
-fn ink(t: &Theme, c: u8) -> u32 { match c { lang::KEY => t.syn_keyword, lang::STR => t.syn_string, lang::NUM => t.syn_number, lang::COM => t.syn_comment, lang::FUN => t.syn_function, lang::TYPE => t.syn_type, lang::PROP => t.syn_property, lang::PRE => t.syn_preproc, FAINT => t.ink_faint, MUTED => t.ink_muted, LINK => t.second, ODD => t.warn, _ => t.ink } }
+pub fn ink(t: &Theme, c: u8) -> u32 { match c { lang::KEY => t.syn_keyword, lang::STR => t.syn_string, lang::NUM => t.syn_number, lang::COM => t.syn_comment, lang::FUN => t.syn_function, lang::TYPE => t.syn_type, lang::PROP => t.syn_property, lang::PRE => t.syn_preproc, FAINT => t.ink_faint, MUTED => t.ink_muted, LINK => t.second, ODD => t.warn, _ => t.ink } }
 
 impl View {
     fn note(&self, d: &Doc) -> bool { d.is_note() && !self.plain }
@@ -434,6 +434,23 @@ impl View {
             md::Style::Code => for b in r.text.boxes(a.clone()) { let q = rect(&b); let h = (q.h as f32 * 0.78) as i32; cv.boxed(R::new(q.x - cv.px(4.0), q.y + (q.h - h) / 2, q.w + cv.px(8.0), h), 2.0, t.surface, t.line, 1.0); },
             _ => {}
         } }
+        // Words that keep a colour. Each colour has its own line too, for eyes that see colours differently.
+        if !d.paints.is_empty() {
+            let line = d.buf.slice(s.start..end);
+            for (w, c) in &d.paints {
+                let h = HUES[(*c as usize).clamp(1, HUES.len()) - 1].1;
+                for m in painted(&line, w).take(500) { for b in r.text.boxes(r.pos(m.start)..r.pos(m.end)) {
+                    let q = rect(&b);
+                    let n = cv.px(2.0).max(1);
+                    let y = if note { q.y + (q.h as f32 * 0.82) as i32 } else { q.bottom() - n };
+                    cv.tint(R::new(q.x, q.y + 1, q.w, y - q.y - 1), h, 66);
+                    let (dash, gap) = match c { 3 => (n, n), 4 => (n * 4, n * 2), _ => (q.w, 0) };
+                    let mut x = q.x;
+                    while x < q.right() { cv.fill(R::new(x, y, dash.min(q.right() - x).max(1), if *c == 5 { n * 2 } else { n }), h); x += (dash + gap).max(1); }
+                    if *c == 2 { cv.fill(R::new(q.x, y - n * 2, q.w, n), h); }
+                } }
+            }
+        }
         let part = |a: usize, b: usize| r.pos(a.max(s.start) - s.start)..r.pos(b.min(end) - s.start);
         if find.is_some() || twin.is_some() {
             let line = d.buf.slice(s.start..end);
@@ -454,6 +471,14 @@ impl View {
         if let (Some(g), true) = (base, note) { let c = blend(g, t.page, 70); for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] { cv.draw(&r.text, x0 + dx * k, y0 + dy * k, |_| c); } }
         cv.draw(&r.text, x0, y0, |p| ink(t, r.class_at(p)));
         for (a, st) in &r.deco { if matches!(st, md::Style::Strike | md::Style::Link | md::Style::Url) { for b in r.text.boxes(a.clone()) { let q = rect(&b); let y = if *st == md::Style::Strike { q.y + q.h / 2 + cv.px(1.0) } else { q.y + (q.h as f32 * 0.79) as i32 }; cv.fill(R::new(q.x, y, q.w, cv.px(1.0).max(1)), if *st == md::Style::Strike { t.ink_muted } else { t.second }); } } }
+        if note && o.spell && !d.locked && !matches!(r.kind, md::Line::Code | md::Line::Fence(_) | md::Line::Rule) && parts(d, s.at.0) == 1 {
+            let line = d.buf.slice(s.start..end);
+            for w in spell::of(&line) {
+                // Not while it is still being written.
+                if o.focus && d.sels.iter().any(|q| q.h >= s.start + w.start && q.h <= s.start + w.end) || spell::right(&line[w.clone()]) { continue; }
+                for b in r.text.boxes(r.pos(w.start)..r.pos(w.end)) { let q = rect(&b); let n = cv.px(1.0).max(1); let y = q.y + (q.h as f32 * 0.80) as i32; for (i, x) in (q.x..q.right()).step_by(2 * n as usize).enumerate() { cv.fill(R::new(x, y + [0, 1, 2, 1][i % 4] * n, 2 * n, n), t.danger); } }
+            }
+        }
         if r.comp.end > r.comp.start { for b in r.text.boxes(r.comp.clone()) { let q = rect(&b); cv.fill(R::new(q.x, q.bottom() - cv.px(3.0), q.w, cv.px(2.0).max(1)), t.accent); } }
         if o.marks && !note {
             for (i, m) in r.map.iter().enumerate() {

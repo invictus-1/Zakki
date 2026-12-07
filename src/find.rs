@@ -91,13 +91,15 @@ pub fn in_text(f: &Finder, s: &str) -> (Vec<Hit>, usize) {
     (out, v.len())
 }
 /// Searches a folder. `open` holds texts that are open here and may not be saved yet.
-pub fn start(f: Finder, root: PathBuf, mask: String, open: Vec<(PathBuf, String)>, wake: impl Fn() + Send + Sync + 'static) -> (mpsc::Receiver<News>, Arc<AtomicBool>) {
+pub fn start(f: Finder, roots: Vec<PathBuf>, mask: String, open: Vec<(PathBuf, String)>, wake: impl Fn() + Send + Sync + 'static) -> (mpsc::Receiver<News>, Arc<AtomicBool>) {
     let (send, get) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     std::thread::spawn(move || {
         let mut v = vec![];
-        files(&root, &mask, &s, |p| v.push(p));
+        for root in &roots { files(root, &mask, &s, |p| v.push(p)); }
+        // A folder inside another one counts once.
+        if roots.len() > 1 { let mut seen = std::collections::HashSet::new(); v.retain(|p: &PathBuf| seen.insert(p.to_string_lossy().to_lowercase())); }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let total = std::sync::atomic::AtomicUsize::new(0);
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
@@ -147,7 +149,7 @@ mod tests {
         std::fs::write(d.join("b.rs"), "needle needle").unwrap();
         std::fs::write(d.join("c.bin"), b"needle\0").unwrap();
         std::fs::write(d.join("node_modules/d.txt"), "needle").unwrap();
-        let (get, _) = start(f("needle", true, false, false), d.clone(), "".into(), vec![(d.join("a.txt"), "needle\nneedle\nneedle".into())], || {});
+        let (get, _) = start(f("needle", true, false, false), vec![d.clone(), d.clone()], "".into(), vec![(d.join("a.txt"), "needle\nneedle\nneedle".into())], || {});
         let mut n = 0;
         for x in get { if let News::File(f) = x { n += f.total; } }
         assert_eq!(n, 5, "the open text counts, not the file under it");

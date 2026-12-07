@@ -52,6 +52,20 @@ fn shots() {
         while a.d().undo(true) {}
         a.run("split-down");
         a.words = None;
+        a.d().paints = vec![("gap".into(), 1), ("last_key".into(), 2), ("Duration".into(), 3), ("self".into(), 4), ("away".into(), 5)];
+        a.d().color = 3;
+        a.tabs[0].d.color = 1;
+        a.run("tab-list");
+        let end = CODE.find("away: Duration,").unwrap() + 15;
+        a.d().sels = vec![Sel::at(end)];
+        a.d().insert("\n    fn test(count: u32, gap: Duration) {}
+    x: test(1, ", crate::doc::Why::Other);
+        a.hint = None;
+        a.hint(true);
+        snap(&mut a, "paint");
+        while a.d().undo(true) {}
+        a.d().paints.clear();
+        a.act(Act::Panel(0));
         if i > 1 { continue; }
         a.run("find");
         a.fields[0].set("gap");

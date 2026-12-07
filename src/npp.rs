@@ -1,6 +1,6 @@
 //! What Notepad++ leaves on a PC: its open tabs with their unsaved text, its recent files, and the languages people made for it.
 //! All of it is only read, never changed.
-use crate::{enc, lang};
+use crate::{app::Rec, cmds, enc, lang};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 
 pub struct Tag { pub name: String, pub at: HashMap<String, String>, pub text: String }
@@ -70,6 +70,43 @@ pub fn look(dir: &Path) -> Found {
     Found { tabs, recent, langs }
 }
 
+/// One step of a recorded macro. None if Zakki has nothing like it.
+fn step(t: &Tag) -> Option<Rec> {
+    let n = |k: &str| t.at.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    let key = |k: u32, c: bool, s: u32| Some(Rec::Key(k, c, s & 1 == 1, false));
+    let cmd = |c: &str| Some(Rec::Do(c.into()));
+    let m = n("message");
+    match (n("type"), m) {
+        (1, 2170) => t.at.get("sParam").map(|s| Rec::Type(s.clone())),
+        // Each of these comes in twos: to go there, and to select up to there.
+        (0, 2300 | 2301) => key(0x28, false, m), (0, 2302 | 2303) => key(0x26, false, m), (0, 2304 | 2305) => key(0x25, false, m), (0, 2306 | 2307) => key(0x27, false, m),
+        (0, 2308 | 2309) => key(0x25, true, m), (0, 2310 | 2311) => key(0x27, true, m), (0, 2312 | 2313 | 2345 | 2346) => key(0x24, false, if m > 2340 { m + 1 } else { m }), (0, 2314 | 2315) => key(0x23, false, m),
+        (0, 2316 | 2317) => key(0x24, true, m), (0, 2318 | 2319) => key(0x23, true, m), (0, 2320 | 2321) => key(0x21, false, m), (0, 2322 | 2323) => key(0x22, false, m),
+        (0, 2331 | 2332) => key(0x24, false, m + 1), (0, 2347 | 2348) => key(0x23, false, m + 1), (0, 2349 | 2453) => key(0x24, false, 0), (0, 2450 | 2454) => key(0x24, false, 1), (0, 2451) => key(0x23, false, 0), (0, 2452) => key(0x23, false, 1),
+        (0, 2325) => key(27, false, 0), (0, 2326 | 2344) => key(8, false, 0), (0, 2327) => key(9, false, 0), (0, 2328) => key(9, false, 1), (0, 2329) => key(13, false, 0), (0, 2335) => key(8, true, 0), (0, 2336) => key(46, true, 0), (0, 2180) => key(46, false, 0), (0, 2395) => key(8, true, 1),
+        (0, 2337) => cmd("cut-line"), (0, 2338) => cmd("delete-line"), (0, 2339) => cmd("swap-line"), (0, 2340) => cmd("lower"), (0, 2341) => cmd("upper"), (0, 2404 | 2469) => cmd("duplicate"), (0, 2455) => cmd("copy-line"), (0, 2013) => cmd("all"), (0, 2176) => cmd("undo"), (0, 2011) => cmd("redo"), (0, 2177) => cmd("cut"), (0, 2178) => cmd("copy"), (0, 2179) => cmd("paste"), (0, 2620) => cmd("line-up"), (0, 2621) => cmd("line-down"),
+        (2, _) => cmd(match n("wParam") {
+            41006 => "save", 41007 => "save-all", 42001 => "cut", 42002 => "copy", 42003 => "undo", 42004 => "redo", 42005 => "paste", 42006 => return key(46, false, 0), 42007 => "all", 42008 => "indent", 42009 => "unindent", 42010 => "duplicate", 42011 => "swap-line", 42012 => "split", 42013 => "join", 42014 => "line-up", 42015 => "line-down", 42016 => "upper", 42017 => "lower",
+            42022 => "comment", 42024 => "trim", 42043 => "trim-both", 42046 => "tabs-to-spaces", 42054 => "spaces-to-tabs", 42055 | 42056 => "no-empty", 42057 => "line-above", 42058 => "line-below", 42059 => "sort", 42060 => "sort-down", 42061 => "sort-number", 42067 => "title", 42069 => "sentence", 42071 => "swap", 42079 => "dedupe", 42083 => "reverse",
+            _ => return None,
+        }),
+        _ => None,
+    }
+}
+type Macro = (String, Vec<Rec>, Option<String>);
+/// The macros that can be played here, with their keys, and how many could not be read that way. Half a macro would do harm, so it is all or nothing.
+pub fn macros(dir: &Path) -> (Vec<Macro>, usize) {
+    let mut v: Vec<(Macro, bool)> = vec![];
+    for t in read(&dir.join("shortcuts.xml")).map_or(vec![], |s| tags(&s)) {
+        let yes = |k: &str| t.at.get(k).is_some_and(|v| v == "yes");
+        if t.name == "Macro" { let k = t.at.get("Key").and_then(|k| k.parse().ok()).unwrap_or(0); let name = t.at.get("name").map_or("", |n| n.trim()).replace('=', "-"); v.push(((if name.is_empty() { "Macro".into() } else { name }, vec![], if k > 0 && (yes("Ctrl") || yes("Alt") || (0x70..=0x87).contains(&k)) { cmds::chord(k, yes("Ctrl"), yes("Shift"), yes("Alt")) } else { None }), true)); continue; }
+        let Some((m, fine)) = v.last_mut().filter(|_| t.name == "Action") else { continue };
+        match (step(&t), m.1.last_mut()) { (Some(Rec::Type(s)), Some(Rec::Type(l))) => l.push_str(&s), (Some(s), _) => m.1.push(s), (None, _) => *fine = false }
+    }
+    let odd = v.iter().filter(|m| !m.1).count();
+    (v.into_iter().filter(|m| m.1 && !m.0 .1.is_empty()).map(|m| m.0).collect(), odd)
+}
+
 /// The languages in one of Notepad++'s language files.
 pub fn languages(xml: &str) -> Vec<lang::Own> {
     let mut v: Vec<lang::Own> = vec![];
@@ -123,6 +160,10 @@ mod tests {
         let a = d.join("a.txt");
         fs::write(d.join("session.xml"), format!("<?xml version=\"1.0\"?><NotepadPlus><Session activeView=\"0\"><mainView activeIndex=\"0\"><File firstVisibleLine=\"3\" lang=\"XML\" filename=\"{0}\" backupFilePath=\"\" /><File filename=\"new 1\" backupFilePath=\"C:\\gone\\new 1@x\" /><File filename=\"C:\\gone &amp; lost.txt\" backupFilePath=\"\" /></mainView><subView><File filename=\"{0}\" /></subView></Session></NotepadPlus>", a.display())).unwrap();
         fs::write(d.join("config.xml"), "<NotepadPlus><GUIConfigs><GUIConfig name=\"a>b\">x</GUIConfig></GUIConfigs><History nbMaxFile=\"10\"><File filename=\"C:\\x &amp; y.txt\" /></History></NotepadPlus>").unwrap();
+        fs::write(d.join("shortcuts.xml"), "<NotepadPlus><InternalCommands /><Macros><Macro name=\"To a=list\" Ctrl=\"yes\" Alt=\"no\" Shift=\"yes\" Key=\"75\"><Action type=\"0\" message=\"2331\" wParam=\"0\" lParam=\"0\" sParam=\"\" /><Action type=\"1\" message=\"2170\" sParam=\"-\" /><Action type=\"1\" message=\"2170\" sParam=\" \" /><Action type=\"0\" message=\"2301\" /><Action type=\"2\" message=\"0\" wParam=\"42024\" /></Macro><Macro name=\"Find\" Key=\"0\"><Action type=\"3\" message=\"1700\" /></Macro></Macros></NotepadPlus>").unwrap();
+        let (m, odd) = macros(&d);
+        assert_eq!((m.len(), odd, m[0].0.as_str(), m[0].2.as_deref()), (1, 1, "To a-list", Some("Ctrl+Shift+K")));
+        assert_eq!(format!("{:?}", m[0].1), "[Key(36, false, false, false), Type(\"- \"), Key(40, false, true, false), Do(\"trim\")]");
         let f = look(&d);
         assert_eq!(f.tabs.iter().map(|t| (t.name.as_str(), t.path.is_some(), t.text.as_deref(), t.top)).collect::<Vec<_>>(), [("a.txt", true, None, 3), ("new 1", false, Some("never saved, 日本"), 0)]);
         assert_eq!(f.recent, [PathBuf::from("C:\\x & y.txt")]);

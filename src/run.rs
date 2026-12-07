@@ -5,6 +5,8 @@ use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
+/// What changes the text, so a read-only tab says no to it.
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "bold", "italic", "highlight", "task", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "hex-add", "hex-cut"];
 const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "highlight", "task", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden"];
 
 impl App {
@@ -18,6 +20,14 @@ impl App {
             Act::Macro(n, drop) => self.use_macro(&n, drop),
             Act::NameMacro(n) => self.name_macro(&n),
             Act::NameLang(n) => self.make_lang(&n),
+            Act::Column(q, n) => self.fill_column(&q, n),
+            Act::Put(s) => self.put_in(&s),
+            Act::Color(c) => { self.d().color = c; self.after.push(After::Keep); }
+            Act::NameSet(n) => self.keep_set(&n),
+            Act::Tabs(n, k) => self.use_set(&n, k),
+            Act::DropFolder(p) => self.drop_folder(&p),
+            Act::Spell(w, true) => crate::spell::learn(&w),
+            Act::Spell(w, _) => if let Some((r, _)) = self.misspelt() { let (rev, id) = (self.doc().rev, self.doc().id); self.d().apply(vec![(r, w)], Then::End, Why::Other); self.touched(rev, id); },
             Act::Word(k) => self.take_word(k),
             Act::Divide | Act::No | Act::Page | Act::Bar | Act::Map | Act::Gutter | Act::Roll(_) => {}
             Act::Away => { self.over = Over::None; self.catching = None; self.ring = None; self.focus = if self.every.on { Focus::Find } else { Focus::Page }; }
@@ -69,10 +79,10 @@ impl App {
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, _ => return };
+        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(move |_| crate::quick::helper(on)), "wrap" | "marks" => self.forget(), _ => {} }
+        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(move |_| crate::quick::helper(on)), "wrap" | "marks" => self.forget(), "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -131,8 +141,33 @@ impl App {
     pub fn run(&mut self, id: &'static str) {
         // The small window only edits. Closing it puts the note in the inbox.
         if self.quick && !QUICK.contains(&id) { if matches!(id, "close" | "quit" | "save") { self.after.push(After::Quit); } return; }
+        if let Some(n) = id.strip_prefix("macro:") { return self.use_macro(n, false); }
+        if self.doc().ro && CHANGES.contains(&id) { return self.say(RO); }
         let (rev, doc, i) = (self.doc().rev, self.doc().id, self.cur);
         match id {
+            "ro" => { let d = self.d(); d.ro = !d.ro; let on = d.ro; self.say(if on { "This tab is read-only now" } else { "This tab can be changed again" }); self.after.push(After::Keep); }
+            "hide" => { if self.d().hide_lines() { self.say("Hidden. A click on “lines” brings them back."); } else { self.say("Select the lines first. The very first line always stays."); } return; }
+            "column" => if self.doc().locked { self.say("This file cannot be changed here") } else { self.pal(Pal::Column, "") },
+            "chars" => self.pal(Pal::Chars, ""),
+            "hint" => return self.hint(true),
+            "spell" => { self.switch(id); let on = self.set.spell; self.say(if on { "Spelling is checked in notes" } else { "Spelling is not checked" }); }
+            "tabs-side" => self.switch("tabs_side"),
+            "hex-add" | "hex-cut" => if !self.d().hex_edit(id == "hex-add") { self.say("That is for files shown as numbers"); },
+            "paint1" => self.paint(1), "paint2" => self.paint(2), "paint3" => self.paint(3), "paint4" => self.paint(4), "paint5" => self.paint(5),
+            "paint-off" => { self.d().paints.clear(); self.after.push(After::Keep); }
+            "copy-rich" => self.copy_rich(),
+            "export" => {
+                let d = self.doc();
+                if d.hex || d.buf.len() > 8 << 20 { return self.say("That is for text that is not too big"); }
+                let (name, dir) = (format!("{}.html", store::file_name(&d.name)), d.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()));
+                self.call(move |h| { let v = os::ask(h, os::Ask::Save(name), dir.as_deref()); crate::with(h, |a| if let (Some(p), Some(i)) = (v.first(), a.find(doc)) { if a.has(p).is_some() { a.say("That file is open here. Choose another name."); } else { a.show(i); a.export(p); } }); })
+            }
+            "tab-color" => self.pal(Pal::Color, ""),
+            "set-keep" => self.pal(Pal::SetName, ""),
+            "sets" | "sets-only" | "set-drop" => if App::sets().is_empty() { self.say("No sets of tabs are kept yet"); } else { self.pal(Pal::Sets(match id { "sets" => 0, "sets-only" => 1, _ => 2 }), ""); },
+            "add-folder" => { let dir = self.set.folder.clone(); self.call(move |h| { let v = os::ask(h, os::Ask::Folder, dir.as_deref()); crate::with(h, |a| if let Some(p) = v.into_iter().next() { a.add_folder(p); if a.every.on { a.search_all(); } }); }) }
+            "drop-folder" => if self.set.folder.is_none() { self.say("No folder is open"); } else { self.pal(Pal::Folders, ""); },
+            "npp-macros" => { let (n, odd) = self.npp_macros(); self.say(if n + odd == 0 { "No new macros were found".into() } else { format!("{} came over{}", many(n, "macro"), if odd > 0 { format!(". {odd} use something that Zakki does not have") } else { String::new() }) }); }
             "new" => self.blank(),
             "open" => { let dir = self.doc().path.as_ref().and_then(|p| p.parent()).map(|p| p.to_path_buf()); self.call(move |h| { let v = os::ask(h, os::Ask::Open, dir.as_deref()); crate::with(h, |a| for p in v { a.open(&p); }); }) }
             "open-folder" => { let dir = self.set.folder.clone(); self.call(move |h| { let v = os::ask(h, os::Ask::Folder, dir.as_deref()); crate::with(h, |a| if let Some(p) = v.first() { a.open(p); a.save_set(); if a.every.on { a.search_all(); } } else if a.set.folder.is_none() { a.set.panel = 0; }); }) }
@@ -315,7 +350,7 @@ impl App {
             "bookmark-clear" => self.d().marks.clear(),
 
             "side" | "wrap" | "numbers" | "map" | "marks" => self.switch(id),
-            "notes" | "folder" | "outline" => { self.set.side = true; self.act(Act::Panel(match id { "notes" => 0, "folder" => 1, _ => 2 })); }
+            "notes" | "folder" | "outline" | "tab-list" => { self.set.side = true; self.act(Act::Panel(match id { "notes" => 0, "folder" => 1, "outline" => 2, _ => 3 })); }
             "bigger" => self.zoomed(1),
             "smaller" => self.zoomed(-1),
             "normal" => { self.zoom = 1.0; self.forget(); }
@@ -361,7 +396,7 @@ impl App {
         let id = self.doc().id;
         for _ in 0..if to_end { 100_000 } else { 1 } {
             let left = self.doc().buf.len() - self.doc().main().h;
-            for r in &m { if self.doc().id != id { break; } match r { Rec::Key(k, c, s, a) => { self.key(*k, *c, *s, *a); } Rec::Type(t) => self.write_in(t) } }
+            for r in &m { if self.doc().id != id { break; } match r { Rec::Key(k, c, s, a) => { self.key(*k, *c, *s, *a); } Rec::Type(t) => { let t = enc::with_eol(t, self.doc().eol); self.write_in(&t); } Rec::Do(c) => if let Some(c) = crate::cmds::by(c) { self.run(c.id); } } }
             // It stops when it no longer gets any further.
             let d = self.doc();
             if d.id != id || d.main().h >= d.buf.len() || d.buf.len() - d.main().h >= left { break; }

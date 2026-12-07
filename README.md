@@ -20,7 +20,7 @@ A *zakki* (雑記) is a notebook for whatever comes to mind.
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
 - **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps.
-- **Light.** On our test PC it is on screen in about 60 ms once it has run before, uses about 31 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
+- **Light.** On our test PC it is on screen in about 60 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
 
 Also from Notepad++:
 
@@ -28,13 +28,21 @@ Also from Notepad++:
 - **Compare.** Ctrl+Alt+C compares two texts, Ctrl+Alt+D the text with its saved file. A difference can be copied to the other half.
 - **Finish the word.** Tab takes the word that is offered. It only adds the missing letters.
 - **Run.** Shift+F5 runs the file or a command and shows what it says.
-- **Bytes.** Files that are not text are shown as hex. Up to 4 MB, they can be typed over.
-- **Macros and languages.** Macros can be kept under a name. Languages of your own use the same files as Notepad++.
+- **Bytes.** Files that are not text are shown as hex. Up to 4 MB, they can be typed over, added and removed.
+- **Macros and languages.** Macros can be kept under a name and get a key, and Notepad++'s macros can come along. Languages of your own use the same files as Notepad++.
+- **Help while you type.** Brackets and quotes close themselves, and a hint shows what a function expects. Both can be turned off.
+- **Spelling.** Notes are checked with Windows' own dictionaries, on your PC. Right-click a word for suggestions.
+- **Colours that stay.** Alt+1 to Alt+5 mark a word everywhere in the file. Tabs can have a colour too, and can be listed at the side.
+- **Columns.** Alt+C puts numbers, letters or dates down a column.
+- **Sets of tabs.** Keep the tabs you have open under a name, and open them again later.
+- **Coloured code for Word or email.** Copy it with its colours, or save it as a web page.
 - **Moving over.** Zakki can bring over Notepad++'s open tabs, with their unsaved text. It changes nothing there.
 
 Notepad++ plugins cannot run in Zakki.
 
 ![Two versions of a file side by side, with the differences marked](docs/compare.png)
+
+![Coloured words, coloured tabs, the list of tabs and a hint about a function](docs/paint.png)
 
 ![Rust code in colour, with line numbers and a document map](docs/code.png)
 

@@ -39,6 +39,8 @@ pub struct Doc {
     pub folds: Vec<(usize, usize)>, pub marks: BTreeSet<usize>, pub changed: Vec<(usize, usize, Mark)>,
     pub top: usize, pub top_part: usize, pub off: f32, pub left: f32,
     pub tab: usize, pub spaces: bool, pub over: bool,
+    /** The person wants this tab left as it is. */ pub ro: bool, /** Its tab's colour, 0 for none. */ pub color: u8, /** Words that keep a colour, and which. */ pub paints: Vec<(String, u8)>,
+    /** Closing brackets that Zakki put in. Only these are stepped over. */ closers: Vec<usize>,
 }
 
 pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = AtomicU64::new(0); let t = SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64); t * 64 + N.fetch_add(1, Ordering::Relaxed) % 64 }
@@ -46,13 +48,13 @@ pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = Atomi
 impl Doc {
     pub fn new(text: &str) -> Doc {
         Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
-            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false }
+            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], closers: vec![] }
     }
     /// What the opened file says about being changed.
     pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }
     /// Types over a number or a letter of a file that is shown as numbers. At its end, the file gets longer.
     pub fn hex_type(&mut self, c: char) -> bool {
-        if !self.hex || self.part || !c.is_ascii() || c.is_control() { return false; }
+        if !self.hex || self.part || self.ro || !c.is_ascii() || c.is_control() { return false; }
         let p = self.main().h;
         let l = self.buf.line_of(p);
         let (start, row) = (self.buf.line_start(l), self.buf.line(l));
@@ -124,7 +126,7 @@ impl Doc {
 
     /// `edits` are in order and do not overlap.
     pub fn apply(&mut self, edits: Vec<(Range<usize>, String)>, then: Then, why: Why) {
-        if self.locked || edits.is_empty() { return; }
+        if self.locked || self.ro || edits.is_empty() { return; }
         debug_assert!(edits.windows(2).all(|w| w[0].0.end <= w[1].0.start));
         let before = self.sels.clone();
         let many = edits.len() > 500;
@@ -142,6 +144,7 @@ impl Doc {
         }
         ops.reverse();
         if many { let (a, b) = (self.buf.line_of(edits[0].0.start), edits.len()); self.changed = vec![(a, a + b.min(self.buf.lines() - a), Mark::Changed)]; }
+        if !self.closers.is_empty() { self.closers = self.closers.iter().filter_map(|c| { let mut d = 0isize; for (r, s) in &edits { if *c >= r.end { d += s.len() as isize - r.len() as isize; } else if *c >= r.start { return None; } else { break; } } Some((*c as isize + d) as usize) }).collect(); }
         let mut d = 0isize;
         let places: Vec<Sel> = edits.iter().map(|(r, s)| { let a = (r.start as isize + d) as usize; d += s.len() as isize - r.len() as isize; Sel::new(a, a + s.len()) }).collect();
         self.sels = match then {
@@ -168,7 +171,8 @@ impl Doc {
     }
     fn touch(&mut self) { self.rev += 1; self.touched = Instant::now(); }
     pub fn undo(&mut self, back: bool) -> bool {
-        if self.locked && (!self.hex || self.part) { return false; }
+        if self.ro || self.locked && (!self.hex || self.part) { return false; }
+        self.closers.clear();
         let Some(s) = (if back { self.undo.pop() } else { self.redo.pop() }) else { return false };
         match &s.act {
             Act::Whole(a, b) => { self.buf = if back { a } else { b }.clone(); self.lines_moved(0, usize::MAX, 0); }
@@ -351,6 +355,99 @@ impl Doc {
         let v = self.sorted();
         if v.len() > 1 && parts.len() == v.len() { self.apply(v.iter().zip(parts).map(|(x, p)| (x.range(), p.into())).collect(), Then::End, Why::Other); } else { self.insert(s, Why::Other); }
     }
+    /// Types a bracket or a quote together with the one that closes it. With words selected, it goes around them. False if the letter is just a letter here.
+    pub fn pair(&mut self, c: char) -> bool {
+        let kind = LANGS[self.lang].kind;
+        if self.over || self.locked || self.ro || !c.is_ascii_punctuation() || kind == Kind::Text { return false; }
+        let (v, note) = (self.sorted(), kind == Kind::Note);
+        if !self.closers.is_empty() { let on: Vec<usize> = v.iter().map(|s| self.buf.line_of(s.h)).collect(); let old = std::mem::take(&mut self.closers); self.closers = old.into_iter().filter(|c| *c < self.buf.len() && on.contains(&self.buf.line_of(*c))).collect(); }
+        // Over the closing one that Zakki put in itself. One that the person typed is never swallowed.
+        if v.iter().all(|s| s.empty() && self.closers.contains(&s.h) && self.buf.byte(s.h) == c as u8) { self.closers.retain(|p| !v.iter().any(|s| s.h == *p)); self.each(false, |_, s| s.h + 1); return true; }
+        let close = match c { '(' => ')', '[' => ']', '{' if !note => '}', '"' | '\'' if !note => c, '`' => c, '*' | '=' if note => c, _ => return false };
+        if v.iter().all(|s| !s.empty()) {
+            let mut e = vec![];
+            for s in &v { let r = s.range(); e.push((r.start..r.start, c.to_string())); e.push((r.end..r.end, close.to_string())); }
+            let to = v.iter().enumerate().map(|(i, s)| Sel::new(s.a + 2 * i + 1, s.h + 2 * i + 1)).collect();
+            self.apply(e, Then::At(to), Why::Other);
+            return true;
+        }
+        let quote = c == close;
+        if note || v.iter().any(|s| !s.empty()) || quote && !lang::quotes(self.lang).contains(c) { return false; }
+        for s in &v {
+            let l = self.buf.line_of(s.h);
+            let a = self.buf.line_start(l);
+            if s.h - a > 4000 { return false; }
+            let (line, next) = (self.buf.slice(a..s.h), self.buf.slice(s.h..self.buf.floor((s.h + 4).min(self.buf.len())).max(s.h)));
+            if next.chars().next().is_some_and(|n| !n.is_whitespace() && !matches!(n, ')' | ']' | '}' | ',' | ';' | ':')) { return false; }
+            // Behind a letter a quote ends something, unless it is the f of Python's f"".
+            let word = &line[line.char_indices().rev().take_while(|c| c.1.is_alphanumeric() || c.1 == '_').last().map_or(line.len(), |c| c.0)..];
+            if quote && (line.ends_with([c, '\\']) || !word.is_empty() && (word.len() > 2 || !word.chars().all(|c| "rbfuRBFUL".contains(c)))) { return false; }
+            let st = self.state(l);
+            let mut runs = vec![];
+            lang::paint(self.lang, &line, st, &mut runs);
+            // Inside a text or a comment, an open end means that it goes on.
+            if let Some(r) = runs.last().filter(|r| matches!(r.1, lang::COM | lang::STR)) { let mut more = vec![]; lang::paint(self.lang, &format!("{line}a"), st, &mut more); if more.last().is_some_and(|m| m.1 == r.1) { return false; } }
+        }
+        let to: Vec<Sel> = v.iter().enumerate().map(|(i, s)| Sel::at(s.h + 2 * i + 1)).collect();
+        let at: Vec<usize> = to.iter().map(|s| s.h).collect();
+        self.apply(v.iter().map(|s| (s.h..s.h, format!("{c}{close}"))).collect(), Then::At(to), Why::Other);
+        self.closers.extend(at);
+        true
+    }
+    /// Puts something in the same column of many lines: at every caret, in the selected lines, or from the caret down. Short lines get spaces.
+    pub fn fill_column(&mut self, f: impl Fn(usize) -> String) -> usize {
+        let v = self.sorted();
+        if v.len() > 1 { let n = v.len(); self.apply(v.iter().enumerate().map(|(i, s)| (s.range(), f(i))).collect(), Then::End, Why::Other); return n; }
+        let r = v[0].range();
+        let a = self.buf.line_of(r.start);
+        let many = self.buf.line_of(r.end) > a;
+        let b = if many { *self.lines().last().unwrap() } else { let n = self.buf.lines() - 1; if n > a && self.buf.line_start(n) == self.buf.len() { n - 1 } else { n } };
+        let wide = |s: &str| s.chars().fold(0, |n, c| if c == '\t' { n + self.tab - n % self.tab } else { n + 1 });
+        let col = wide(&self.buf.slice(self.buf.line_start(a)..r.start));
+        let e: Vec<_> = (a..=b).enumerate().map(|(i, l)| {
+            let (p, s) = (self.buf.line_start(l), self.buf.line(l));
+            let (mut n, mut k) = (0, s.len());
+            for (j, c) in s.char_indices() { if n >= col { k = j; break; } n += if c == '\t' { self.tab - n % self.tab } else { 1 }; }
+            (p + k..p + k, if n < col { " ".repeat(col - n) } else { String::new() } + &f(i))
+        }).collect();
+        let n = e.len();
+        self.apply(e, Then::End, Why::Other);
+        // One caret again, behind the first.
+        let first = self.sorted()[0];
+        self.sels = vec![first];
+        n
+    }
+    /// Takes bytes out of a file that is shown as numbers, or puts a new 00 in.
+    pub fn hex_edit(&mut self, add: bool) -> bool {
+        if !self.hex || self.part || self.ro { return false; }
+        let index = |p: usize| { let l = self.buf.line_of(p); let col = p - self.buf.line_start(l); l * 16 + if col >= 59 { (col.max(60) - 60).min(15) } else { (0..16).find(|k| enc::hex_col(*k) + 1 >= col).unwrap_or(15) } };
+        let r = self.main().range();
+        let from = index(r.start);
+        let l = from / 16;
+        let a = self.buf.line_start(l);
+        let mut b: Vec<u8> = self.buf.slice(a..self.buf.len()).lines().flat_map(enc::hex_bytes).collect();
+        let k = from % 16;
+        if k > b.len() || k == b.len() && !add { return false; }
+        if add { b.insert(k, 0); } else { let to = if r.is_empty() { k + 1 } else { index(self.prev(r.end)) - l * 16 + 1 }; b.drain(k..to.clamp(k + 1, b.len())); }
+        let s: String = b.chunks(16).enumerate().map(|(i, r)| enc::hex_row((l + i) * 16, r) + "\n").collect();
+        let to = (a + enc::hex_col(k)).min(a + s.len());
+        self.locked = false;
+        let end = self.buf.len();
+        self.apply(vec![(a..end, s)], Then::At(vec![Sel::at(to)]), Why::Other);
+        self.locked = true;
+        true
+    }
+    /// Hides the selected lines under the one above them.
+    pub fn hide_lines(&mut self) -> bool {
+        let v = self.lines();
+        let (a, b) = (v[0].saturating_sub(1), v[v.len() - 1]);
+        if b <= a || self.huge() { return false; }
+        self.folds.retain(|f| f.1 < a || f.0 > b || f.0 < a && f.1 > b);
+        self.folds.push((a, b));
+        self.folds.sort();
+        self.sels = vec![Sel::at(self.buf.line_end(a))];
+        true
+    }
     pub fn typed(&mut self, c: char) {
         // A closing brace on an empty line goes back under its opening one.
         if matches!(c, '}' | ')' | ']') && !self.over && self.sels.len() == 1 && self.main().empty() && LANGS[self.lang].kind != Kind::Note {
@@ -407,6 +504,8 @@ impl Doc {
     }
     pub fn unit(&self) -> String { if self.spaces { " ".repeat(self.tab) } else { "\t".into() } }
     pub fn back(&mut self, word: bool) {
+        // An empty pair that Zakki made goes as a whole.
+        if !word && !self.closers.is_empty() && self.sels.iter().all(|s| s.empty() && s.h > 0 && self.closers.contains(&s.h) && matches!((self.buf.byte(s.h - 1), self.buf.byte(s.h)), (b'(', b')') | (b'[', b']') | (b'{', b'}') | (b'"', b'"') | (b'\'', b'\'') | (b'`', b'`'))) { let e = self.sorted().iter().map(|s| (s.h - 1..s.h + 1, String::new())).collect(); self.remove(e, Why::Other); return; }
         let edits: Vec<_> = self.sorted().iter().map(|x| {
             if !x.empty() { return (x.range(), String::new()); }
             let p = x.h;
@@ -535,6 +634,7 @@ impl Doc {
     }
     /// Replaces the whole text, keeping the caret near its line.
     pub fn rewrite(&mut self, s: &str) {
+        if self.ro || self.locked { return; }
         let s = enc::with_eol(s, self.eol);
         let l = self.buf.line_of(self.main().h);
         let len = self.buf.len();
@@ -543,7 +643,7 @@ impl Doc {
         if let Some(u) = self.undo.last_mut() { u.after = self.sels.clone(); }
     }
     pub fn set_eol(&mut self, eol: Eol) {
-        if self.buf.len() > 200 << 20 || eol == self.eol { return; }
+        if self.buf.len() > 200 << 20 || eol == self.eol || self.ro { return; }
         let s = self.buf.all().replace("\r\n", "\n");
         self.eol = eol;
         let l = self.buf.line_of(self.main().h);
@@ -687,6 +787,83 @@ mod tests {
     fn at(d: &mut Doc, v: &[usize]) { d.sels = v.iter().map(|p| Sel::at(*p)).collect(); }
 
     /// What this program was made for: nothing in front of the caret is ever replaced.
+    /// Closing brackets come by themselves, but nothing that somebody typed is ever swallowed or replaced.
+    #[test]
+    fn brackets_close_themselves() {
+        let code = |s: &str, at: usize, l: &str| { let mut d = Doc::new(s); d.lang = lang::by_id(l); d.sels = vec![Sel::at(at)]; d };
+        let go = |d: &mut Doc, s: &str| { for c in s.chars() { if !d.pair(c) { d.typed(c); } } };
+        let mut d = code("", 0, "rust");
+        go(&mut d, "f(a[1], \"x\")");
+        assert_eq!(d.buf.all(), "f(a[1], \"x\")");
+        // A bracket that was there before stays, and a new one is added.
+        let mut d = code("f)", 1, "rust");
+        go(&mut d, ")");
+        assert_eq!(d.buf.all(), "f))");
+        // Backspace takes an empty pair, but only one that was made here.
+        let mut d = code("", 0, "js");
+        go(&mut d, "(");
+        assert_eq!((d.buf.all().as_str(), d.main().h), ("()", 1));
+        d.back(false);
+        assert_eq!(d.buf.all(), "");
+        let mut d = code("()", 1, "js");
+        d.back(false);
+        assert_eq!(d.buf.all(), ")");
+        // In front of a word, in a comment, in a text and after a letter there is only what was typed.
+        for (s, at, c, want) in [("word", 0, "(", "(word"), ("// a ", 5, "(", "// a ("), ("\"a ", 3, "(", "\"a ("), ("don", 3, "'", "don'"), ("x = \"\"", 6, "\"", "x = \"\"\"")] { let mut d = code(s, at, "js"); go(&mut d, c); assert_eq!(d.buf.all(), want); }
+        let mut d = code("print(f)", 7, "python");
+        go(&mut d, "\"");
+        assert_eq!(d.buf.all(), "print(f\"\")");
+        let mut d = code("a b", 0, "js");
+        d.sels = vec![Sel::new(0, 1), Sel::new(3, 2)];
+        go(&mut d, "(");
+        assert_eq!((d.buf.all().as_str(), d.sels[0].range(), d.sels[1].range()), ("(a) (b)", 1..2, 5..6));
+        assert!(d.undo(true) && d.buf.all() == "a b");
+        // Plain text and notes are left alone.
+        let mut d = Doc::new("");
+        go(&mut d, "(it's \"a\")");
+        assert_eq!(d.buf.all(), "(it's \"a\")");
+        // Text that changes before the closing one moves it along.
+        let mut d = code("ab\n", 3, "js");
+        go(&mut d, "(");
+        d.sels = vec![Sel::at(0)];
+        d.insert("zz", Why::Other);
+        d.sels = vec![Sel::at(6)];
+        go(&mut d, ")x");
+        assert_eq!(d.buf.all(), "zzab\n()x");
+    }
+    #[test]
+    fn columns_lines_and_bytes() {
+        let mut d = Doc::new("abcd\n\nab\nabcdef\n");
+        d.sels = vec![Sel::at(3)];
+        assert_eq!(d.fill_column(|i| format!("<{i}>")), 4);
+        assert_eq!(d.buf.all(), "abc<0>d\n   <1>\nab <2>\nabc<3>def\n");
+        assert!(d.undo(true));
+        d.sels = vec![Sel::new(5, 8)];
+        d.fill_column(|_| "- ".into());
+        assert_eq!(d.buf.all(), "abcd\n- \n- ab\nabcdef\n");
+        d.sels = vec![Sel::new(5, 9)];
+        assert!(d.hide_lines() && d.down(0) == Some(3));
+        d.ro = true;
+        d.insert("x", Why::Type);
+        d.rewrite("y");
+        assert!(!d.undo(true) && d.buf.all().starts_with("abcd"));
+        let p = std::env::temp_dir().join(format!("zakki bytes {}", std::process::id()));
+        std::fs::write(&p, (0..40u8).collect::<Vec<_>>()).unwrap();
+        let mut d = Doc::new("");
+        d.buf = enc::open_hex(&p).unwrap().buf;
+        d.take(true, false);
+        let all = |d: &Doc| d.buf.all().lines().flat_map(enc::hex_bytes).collect::<Vec<u8>>();
+        let row = d.buf.line_start(1);
+        d.sels = vec![Sel::at(row + enc::hex_col(2))];
+        assert!(d.hex_edit(false));
+        assert_eq!(all(&d), (0..40u8).filter(|b| *b != 18).collect::<Vec<_>>());
+        assert!(d.hex_edit(true) && all(&d)[18] == 0 && all(&d).len() == 40);
+        d.sels = vec![Sel::new(enc::hex_col(0), enc::hex_col(3) + 2)];
+        assert!(d.hex_edit(false) && all(&d)[0] == 4 && d.buf.line(0) == enc::hex_row(0, &all(&d)[..16]));
+        while d.undo(true) {}
+        assert_eq!(all(&d), (0..40u8).collect::<Vec<_>>());
+        std::fs::remove_file(p).unwrap();
+    }
     #[test]
     fn typing_and_pasting_never_eat_text() {
         for s in ["hello world", "日本語テキスト", "a👩‍👩‍👧b", "שלום עולם", "e\u{301}a"] {

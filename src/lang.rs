@@ -220,6 +220,8 @@ pub fn load_own(dir: &std::path::Path) -> usize {
     n
 }
 /// Words that the language itself has.
+/// The quotes that start a text in this language, without those that can also be something else.
+pub fn quotes(i: usize) -> String { let l = &LANGS[i]; l.q.chars().filter(|c| *c != '\'' || l.flags & (RUST | PRIME) == 0).collect() }
 pub fn known(i: usize) -> Vec<&'static str> { words(i).keys().copied().collect() }
 pub fn by_id(id: &str) -> usize { LANGS.iter().position(|l| l.id == id).unwrap_or(1) }
 pub const NOTE: usize = 0;

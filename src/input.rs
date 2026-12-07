@@ -21,7 +21,7 @@ impl App {
             Drag::Roll(k, g) => { let r = &mut self.rolls[k]; let room = (r.r.h - r.thumb.h).max(1); r.top = ((y - g - r.r.y) as i64 * (r.all - r.r.h).max(0) as i64 / room as i64) as i32; self.roll_tidy(k); return true; }
             Drag::Tab(id) => {
                 // A tab goes where it is pulled, but pinned ones stay together.
-                if let (Some(Act::Tab(to)), Some(a)) = (self.at(x, y), self.find(id)) { if let Some(b) = self.find(to).filter(|b| *b != a && self.tabs[*b].d.pinned == self.tabs[a].d.pinned) { let r = self.hits.iter().find(|h| h.1 == Act::Tab(to)).map(|h| h.0).unwrap_or_default(); if if b > a { x > r.x + r.w / 2 } else { x < r.x + r.w / 2 } { let t = self.tabs.remove(a); self.tabs.insert(b, t); self.cur = self.find(id).unwrap_or(0); self.after.push(After::Keep); return true; } } }
+                if let (Some(Act::Tab(to)), Some(a)) = (self.at(x, y), self.find(id)) { if let Some(b) = self.find(to).filter(|b| *b != a && self.tabs[*b].d.pinned == self.tabs[a].d.pinned) { let r = self.hits.iter().find(|h| h.1 == Act::Tab(to) && h.0.has(x, y)).map(|h| h.0).unwrap_or_default(); let (p, half) = if r.y > self.cv.px(crate::draw::TITLE_H) { (y, r.y + r.h / 2) } else { (x, r.x + r.w / 2) }; if if b > a { p > half } else { p < half } { let t = self.tabs.remove(a); self.tabs.insert(b, t); self.cur = self.find(id).unwrap_or(0); self.after.push(After::Keep); return true; } } }
                 return false;
             }
             Drag::Split(g) => { if let Some(s) = &mut self.split { let a = s.all; s.share = (if s.down { (y - g - a.y) as f32 / a.h.max(1) as f32 } else { (x - g - a.x) as f32 / a.w.max(1) as f32 }).clamp(0.15, 0.85); } return true; }
@@ -122,11 +122,32 @@ impl App {
             _ => {}
         }
     }
-    pub fn page_menu(&mut self, x: i32, y: i32) { let n = if self.doc().is_note() { "note" } else { "page" }; self.menu(n, x, y); }
+    /// A wrong word at the caret has the right ones on top of the menu.
+    pub fn page_menu(&mut self, x: i32, y: i32) {
+        let n = if self.doc().is_note() { "note" } else { "page" };
+        self.menu(n, x, y);
+        let Some((_, w)) = self.misspelt() else { return };
+        let item = |title: String, act| Item { title, key: String::new(), act, on: false, dead: false, line: false };
+        let mut v: Vec<Item> = crate::spell::suggest(&w).into_iter().map(|s| item(s.clone(), Act::Spell(s, false))).collect();
+        if v.is_empty() { v.push(Item { dead: true, ..item("No other word is close".into(), Act::No) }); }
+        v.push(item(format!("“{w}” is right"), Act::Spell(w, true)));
+        if let Over::Menu { rows, .. } = &mut self.over { rows[0].line = true; rows.splice(0..0, v); }
+    }
+    /// The word at the caret, if it is not in the dictionary.
+    pub fn misspelt(&self) -> Option<(std::ops::Range<usize>, String)> {
+        let d = self.doc();
+        if !self.set.spell || !d.is_note() || d.locked || d.ro || d.sels.len() > 1 || d.buf.len() == 0 { return None; }
+        let m = d.main();
+        let l = d.buf.line_of(m.h);
+        let a = d.buf.line_start(l);
+        if d.buf.line_end(l).saturating_sub(a) > 4000 { return None; }
+        let s = d.buf.line(l);
+        crate::spell::of(&s).into_iter().find(|r| a + r.start <= m.range().start && m.range().end <= a + r.end).filter(|r| !crate::spell::right(&s[r.clone()])).map(|r| (a + r.start..a + r.end, s[r].to_string()))
+    }
     pub fn wheel(&mut self, by: f32, ctrl: bool, lines: f32) {
         if ctrl { if matches!(self.over, Over::None) { self.zoomed(if by > 0.0 { 1 } else { -1 }); } return; }
         let (x, y) = self.hover;
-        if let Some(Act::Tab(_) | Act::Shut(_)) = self.at(x, y) { self.tab_x -= (by * self.cv.px(84.0) as f32) as i32; return; }
+        if let (Some(Act::Tab(_) | Act::Shut(_)), true) = (self.at(x, y), y < self.cv.px(crate::draw::TITLE_H)) { self.tab_x -= (by * self.cv.px(84.0) as f32) as i32; return; }
         let top = !matches!(self.over, Over::None);
         for k in if top { vec![2, 3] } else { vec![0, 1] } { if self.rolls[k].r.has(x, y) && (k != 1 || self.every.on) { let n = self.cv.px(22.0) as f32 * lines; self.rolls[k].top -= (by * n) as i32; self.roll_tidy(k); return; } }
         if top || self.every.on { return; }
@@ -165,7 +186,7 @@ impl App {
             if !ctrl && !alt && !(0x70..=0x87).contains(&k) && k != 45 { self.say("Use Ctrl, Alt or an F key with it"); return true; }
             let taken = self.keymap.get(&c).copied().filter(|t| *t != id);
             self.set.keys.retain(|x| x.0 != id && Some(x.0.as_str()) != taken);
-            if let Some(t) = taken { self.set.keys.push((t.into(), String::new())); self.say(format!("{} has no keys now", cmds::by(t).map_or("", |c| c.title))); }
+            if let Some(t) = taken { self.set.keys.push((t.into(), String::new())); self.say(format!("{} has no keys now", cmds::title(t))); }
             self.set.keys.push((id.into(), c));
             self.catching = None;
             self.save_set();
@@ -223,6 +244,7 @@ impl App {
             if !alt { let was = self.fields[f].s.clone(); if self.fields[f].key(k, ctrl, shift) { if was != self.fields[f].s { self.field_changed(); } return true; } }
         }
         if self.word_key(k, ctrl, shift, alt) { return true; }
+        if k == 27 && !ctrl && !shift && !alt && self.hint_on() { self.hint = None; return true; }
         if let Some(id) = chord.as_ref().and_then(|c| self.keymap.get(c).copied()) {
             if self.recording && id != "record" { self.steps.push(Rec::Key(k, ctrl, shift, alt)); }
             self.run(id);
@@ -269,7 +291,9 @@ impl App {
         let o = self.opts();
         let d = &mut self.tabs[i].d;
         let locked = d.locked && matches!(k, 8 | 9 | 13 | 46);
+        if d.ro && (matches!(k, 8 | 9 | 13 | 46) || k == 45 && d.hex) { self.say(RO); return true; }
         match k {
+            46 | 45 if d.hex && !d.part && !ctrl && !shift => { if !d.hex_edit(k == 45) { self.say("There is no byte here"); } }
             0x25 if ctrl => d.each(shift, |d, s| d.prev_word(s.h)),
             0x27 if ctrl => d.each(shift, |d, s| d.next_word(s.h)),
             0x25 => d.each(shift, |d, s| if !shift && !s.empty() { s.range().start } else { d.prev(s.h) }),
@@ -294,10 +318,10 @@ impl App {
             }
             // Among numbers, Backspace only goes back.
             8 if locked && d.hex && !d.part => d.each(false, |d, s| d.prev(s.h)),
-            _ if locked && d.hex && !d.part => self.say("Numbers are typed over, not removed"),
+            _ if locked && d.hex && !d.part => self.say("Delete takes a byte out, Insert puts one in"),
             _ if locked => self.say("This file cannot be changed here"),
             8 if ctrl && shift => { let l = d.buf.line_start(d.buf.line_of(d.main().h)); let h = d.main().h; d.sels = vec![Sel::new(l, h)]; d.back(false); }
-            8 => { d.back(ctrl); self.touched(rev, id); if self.words.is_some() { self.suggest(false); } return true; }
+            8 => { d.back(ctrl); self.touched(rev, id); if self.words.is_some() { self.suggest(false); } if self.hint.is_some() { self.hint(false); } return true; }
             46 => d.delete(ctrl),
             9 if !ctrl => d.tab(shift),
             13 => { d.enter(); self.touched(rev, id); self.detect(); return true; }
@@ -308,6 +332,7 @@ impl App {
         }
         if self.tabs[i].d.rev == rev { self.reveal(false); }
         self.touched(rev, id);
+        if self.hint.is_some() { self.hint(false); }
         true
     }
     /// A letter from the keyboard.
@@ -321,6 +346,7 @@ impl App {
         self.lit = true;
         if self.focus != Focus::Page { self.ring = None; let f = self.focus as usize; self.fields[f].put(s); self.field_changed(); return; }
         let (rev, id) = (self.doc().rev, self.doc().id);
+        if self.doc().ro { return self.say(RO); }
         if self.doc().locked {
             let d = self.d();
             let fine = d.hex && !d.part && s.chars().all(|c| d.hex_type(c));
@@ -330,9 +356,11 @@ impl App {
         }
         if self.recording { match self.steps.last_mut() { Some(Rec::Type(t)) => t.push_str(s), _ => self.steps.push(Rec::Type(s.into())) } }
         let mut it = s.chars();
-        match (it.next(), it.next()) { (Some(c), None) => self.d().typed(c), _ => self.d().insert(s, Why::Type) }
+        let pairs = self.set.pairs && !self.recording && !self.playing && !self.quick;
+        match (it.next(), it.next()) { (Some(c), None) => { let d = self.d(); if !(pairs && d.pair(c)) { d.typed(c); } } _ => self.d().insert(s, Why::Type) }
         self.touched(rev, id);
         self.suggest(false);
+        if self.hint.is_some() || matches!(s, "(" | ",") { self.hint(false); }
     }
     /// Letters still being put together go in, where they were written, before anything else happens.
     pub fn commit(&mut self) { if !self.view.comp.is_empty() { let s = std::mem::take(&mut self.view.comp); self.write_in(&s); let h = self.window; self.call(move |_| unsafe { use windows_sys::Win32::UI::Input::Ime::*; let c = ImmGetContext(h as HWND); if !c.is_null() { ImmNotifyIME(c, NI_COMPOSITIONSTR, CPS_CANCEL, 0); ImmReleaseContext(h as HWND, c); } }); } }

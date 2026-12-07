@@ -1,6 +1,6 @@
 # Features
 
-What Zakki has to do to take over from both programs. **1.0** is what makes it a full replacement for daily use, **1.1** completes Notepad++, **Next** is planned, **Later** is extra.
+What Zakki has to do to take over from both programs. **1.0** is what makes it a full replacement for daily use, **1.1** and **1.2** complete Notepad++, **1.3** is about notes, **1.4** about safety, **1.5** about code and files, **1.6** about small comforts. **Later** is extra.
 
 ## Notes
 
@@ -11,8 +11,9 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Tasks, [[links]] between notes, #tags, highlights, code blocks | 1.0 |
 | Quick note over any app with Ctrl+Alt+N | 1.0 |
 | Search in all notes, pinned notes | 1.0 |
-| Today's note, list of notes that link here, pasted images | Next |
-| Always-on-top sticky notes | Next |
+| Today's note, list of notes that link here | 1.0 |
+| Spell check with Windows' own dictionaries | 1.2 |
+| Sticky notes, pasted pictures, all tasks in one list, reminders, calendar, templates, tables, tags, locked notes | 1.3 |
 
 ## Code and text
 
@@ -26,6 +27,8 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Format JSON, XML, HTML and CSS | 1.0 |
 | Files of several GB, read without loading them whole | 1.0 |
 | Split view, compare two files, completion from words in the file | 1.1 |
+| Brackets and quotes that close themselves, hints about functions, words marked in colours | 1.2 |
+| Hidden lines, read-only tabs, code copied with its colours, saving as a web page | 1.2 |
 | Own languages (Notepad++'s UDL files work), hex view and editing, follow a log as it grows | 1.1 |
 
 ## Finding
@@ -44,6 +47,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 | Sort, remove duplicates, join, split, move and duplicate lines; trim spaces | 1.0 |
 | Upper, lower, title and sentence case | 1.0 |
 | Macros: record, play, save, run to the end of the file | 1.1 |
+| Keys for saved macros, Notepad++'s macros, column editor, character table | 1.2 |
 | Numbered columns, Base64, URL encoding, MD5 and SHA checksums | 1.0 |
 | Run the file or a command and see its output | 1.1 |
 
@@ -53,6 +57,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 |---|---|
 | Tabs, pinned tabs, every tab restored | 1.0 |
 | Replace Notepad, file types, right-click “Open with Zakki” | 1.0 |
+| Sets of tabs, tab colours, tabs at the side, several project folders | 1.2 |
 | Printing, zoom, word wrap, always on top, focus mode | 1.0 |
 | Change any key; Notepad++ keys as a preset | 1.0 |
 | Brings over Notepad++'s open files and recent files | 1.1 |

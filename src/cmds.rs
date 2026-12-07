@@ -1,5 +1,5 @@
 //! Every command, in one table: what it is called, and its keys in Zakki and in the Notepad++ preset.
-use std::collections::HashMap;
+use std::{collections::{HashMap, HashSet}, sync::{LazyLock, Mutex}};
 
 pub struct Cmd { pub id: &'static str, pub title: &'static str, pub key: &'static str, pub npp: &'static str }
 const fn c(id: &'static str, title: &'static str, key: &'static str) -> Cmd { Cmd { id, title, key, npp: key } }
@@ -31,6 +31,9 @@ pub static CMDS: &[Cmd] = &[
     c("compare", "Compare with another text", "Ctrl+Alt+C"), c("compare-saved", "Compare with the saved file", "Ctrl+Alt+D"), c("compare-clip", "Compare with what was copied", ""), c("compare-off", "Stop comparing", ""), c("diff-next", "Next difference", "Alt+PageDown"), c("diff-prev", "Previous difference", "Alt+PageUp"), c("diff-take", "Copy the difference to the other half", ""), c("diff-spaces", "Ignore or count spaces", ""),
     c("words", "Finish the word", "Ctrl+Space"), c("hex", "Show as numbers (hex), or as text", ""), c("own-lang", "Make a language of your own", ""), c("add-lang", "Add a language file from Notepad++", ""), c("langs-folder", "Show the folder of your languages", ""), c("npp", "Bring over the tabs of Notepad++", ""),
     n("run", "Run a command on this file", "Shift+F5", "F5"), c("run-again", "Run it again", "Ctrl+F5"), c("run-stop", "Stop the program", ""), c("macro-save", "Keep the macro under a name", ""), c("macros", "Play a macro that is kept", "Ctrl+Alt+M"), c("macro-delete", "Delete a macro that is kept", ""),
+    c("ro", "Read-only on or off", ""), c("hide", "Hide the selected lines", ""), c("column", "Fill a column with text or numbers", "Alt+C"), c("chars", "Insert a special character", ""), c("hint", "Show what this function expects", "Ctrl+Shift+Space"), c("spell", "Check the spelling in notes", ""), c("hex-add", "Insert a byte (hex)", ""), c("hex-cut", "Remove bytes (hex)", ""),
+    n("paint1", "Colour this word red", "Alt+1", ""), n("paint2", "Colour this word orange", "Alt+2", ""), n("paint3", "Colour this word green", "Alt+3", ""), n("paint4", "Colour this word blue", "Alt+4", ""), n("paint5", "Colour this word purple", "Alt+5", ""), c("paint-off", "Take the colours off every word", ""), c("copy-rich", "Copy with its colours", ""), c("export", "Save a copy with its colours", ""),
+    c("tab-color", "Give this tab a colour", ""), c("tab-list", "Show the list of tabs", ""), c("tabs-side", "Tabs at the side, or on top", ""), c("set-keep", "Keep these tabs as a set", ""), c("sets", "Open a set of tabs", ""), c("sets-only", "Open a set instead of these tabs", ""), c("set-drop", "Delete a set of tabs", ""), c("add-folder", "Add a folder beside this one", ""), c("drop-folder", "Take a folder off the list", ""), c("npp-macros", "Bring over the macros of Notepad++", ""),
     c("theme", "Change the theme", ""), c("lang", "Change the language", ""), c("enc", "Change the encoding", ""), c("enc-open", "Read the file again in another encoding", ""), c("eol", "Change the line endings", ""), c("tabs", "Change the indent", ""),
     n("record", "Record a macro, or stop", "Ctrl+Shift+R", "Ctrl+Shift+R"), c("play", "Play the macro", "Ctrl+Alt+R"), c("play-end", "Play the macro to the end of the file", ""),
     c("quick", "Quick note", "Ctrl+Alt+N"), c("settings", "Settings", "Ctrl+,"), c("keys", "Change the keys", ""), c("update", "Check for updates", ""), c("notepad", "Use Zakki instead of Notepad", ""), c("quit", "Close Zakki", "Alt+F4"),
@@ -39,6 +42,17 @@ impl Cmd { const fn alt(mut self, npp: &'static str) -> Cmd { self.npp = npp; se
 /// Fixed by Windows or by habit. They are not in the list of keys.
 const ALSO: &[(&str, &str)] = &[("Ctrl+Shift+Z", "redo"), ("Alt+Backspace", "undo"), ("Ctrl+Insert", "copy"), ("Shift+Insert", "paste"), ("Shift+Delete", "cut"), ("Ctrl+F4", "close"), ("Ctrl+Shift+Tab", "tab-prev")];
 
+/// Macros that are kept can have keys too. Their ids are made while Zakki runs.
+pub fn own(id: &str) -> Option<&'static str> {
+    static S: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Default::default);
+    if !id.starts_with("macro:") { return by(id).map(|c| c.id); }
+    let mut s = S.lock().unwrap();
+    if let Some(i) = s.get(id) { return Some(i); }
+    let i: &'static str = Box::leak(id.to_string().into_boxed_str());
+    s.insert(i);
+    Some(i)
+}
+pub fn title(id: &str) -> String { id.strip_prefix("macro:").map_or_else(|| by(id).map_or("", |c| c.title).into(), |n| format!("Play “{n}”")) }
 pub fn by(id: &str) -> Option<&'static Cmd> { CMDS.iter().find(|c| c.id == id) }
 /// The keys of a command now: the person's own, the preset's, or Zakki's.
 pub fn key_of<'a>(c: &Cmd, own: &'a [(String, String)], npp: bool) -> &'a str where { own.iter().find(|k| k.0 == c.id).map_or(if npp { c.npp } else { c.key }, |k| &k.1) }
@@ -46,7 +60,7 @@ pub fn keymap(own: &[(String, String)], npp: bool) -> HashMap<String, &'static s
     let mut m: HashMap<String, &'static str> = ALSO.iter().map(|(k, c)| (k.to_string(), *c)).collect();
     for c in CMDS { let k = key_of(c, own, npp); if !k.is_empty() { m.insert(k.into(), c.id); } }
     // A key the person chose wins over one that was there.
-    for (id, k) in own { if let (Some(c), false) = (by(id), k.is_empty()) { m.insert(k.clone(), c.id); } }
+    for (id, k) in own { if let (Some(c), false) = (self::own(id), k.is_empty()) { m.insert(k.clone(), c); } }
     m
 }
 /// A key press in words, such as "Ctrl+Shift+P".
@@ -79,5 +93,6 @@ mod tests {
         assert_eq!(n, ids.len());
         assert_eq!(chord(0x50, true, true, false).unwrap(), "Ctrl+Shift+P");
         assert_eq!(keymap(&[("save".into(), "F9".into())], false)["F9"], "save");
+        assert_eq!((keymap(&[("macro:a b".into(), "F9".into())], false)["F9"], title("macro:a b").as_str()), ("macro:a b", "Play “a b”"));
     }
 }
