@@ -36,7 +36,7 @@ pub fn is_installed() -> Option<PathBuf> { let (e, me) = (Place::real().exe(), s
 fn close_open() -> bool {
     quick::stop();
     for i in 0..200 {
-        let v: Vec<_> = [crate::CLASS, quick::CLASS, crate::stick::CLASS, crate::ring::CLASS].into_iter().flat_map(|c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
+        let v: Vec<_> = [crate::class(), quick::CLASS, crate::stick::CLASS, crate::ring::CLASS].into_iter().flat_map(|c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
         if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return true; }
         if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } }
         std::thread::sleep(Duration::from_millis(50));
@@ -122,9 +122,10 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static s
         // This very file is running. It can be moved, and goes a moment after this ends.
         let to = std::env::temp_dir().join(format!("zakki-{}.tmp", std::process::id()));
         if std::fs::rename(&f, &to).is_err() { return Err("Zakki's file is in use. Try again in a moment."); }
-        let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\cmd.exe");
+        let (cmd, ping) = (os::windows("System32\\cmd.exe"), os::windows("System32\\ping.exe"));
+        let ping = ping.display();
         let t = to.display().to_string();
-        if !t.contains(['%', '&', '^', '"']) { os::begin(&cmd, &format!("/d /c \"for /l %i in (1,1,60) do @if exist \"{t}\" (ping -n 2 127.0.0.1 >nul & del /f /q \"{t}\" >nul 2>nul)\""), 0x0800_0000); }
+        if !t.contains(['%', '&', '^', '"']) { os::begin(&cmd, &format!("/d /c \"for /l %i in (1,1,60) do @if exist \"{t}\" ({ping} -n 2 127.0.0.1 >nul & del /f /q \"{t}\" >nul 2>nul)\""), 0x0800_0000); }
     }
     let _ = std::fs::remove_dir(&p.dir);
     os::reg_drop(HKEY_CURRENT_USER, &p.entry());

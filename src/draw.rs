@@ -76,8 +76,8 @@ impl App {
         let t = self.cv.th();
         let on = self.focus == f && self.ring.is_none() && self.active;
         let mut v = self.fields[f as usize].clone();
-        if f == Focus::Pal && self.secret { let n = |b: usize| v.s[..b].chars().count() * 3; (v.a, v.h) = (n(v.a), n(v.h)); v.s = "•".repeat(v.s.chars().count()); }
         if on && !self.view.comp.is_empty() { let c = self.view.comp.clone(); v.put(&c); }
+        if f == Focus::Pal && self.secret { let n = |b: usize| v.s[..b].chars().count() * 3; (v.a, v.h) = (n(v.a), n(v.h)); v.s = "•".repeat(v.s.chars().count()); }
         let u: Vec<u16> = v.s.encode_utf16().collect();
         let text = self.cv.place(&u, font, &[], None, font.px * 1.4, 0.0);
         let p = |b: usize| v.s[..b].encode_utf16().count() as u32;
@@ -693,7 +693,7 @@ impl App {
         q.top(rows as i32 * high + self.cv.px(10.0));
         // What comes next, under the month.
         let now = day::now();
-        let v: Vec<day::Due> = self.due.iter().filter(|d| d.at >= now).take(20).cloned().collect();
+        let v: Vec<day::Due> = day::coming(&self.due, now).into_iter().take(20).collect();
         if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y, q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, "Click a day to open its note. Right-click it to add a note, a task or a reminder. Write @tomorrow 9:00 in any note to be reminded."); return; }
         for d in v {
             if q.h < self.cv.px(42.0) { break; }
@@ -705,10 +705,14 @@ impl App {
             self.last().help = when.clone();
             self.row_back(b, false, hot, t.second);
             let mut x = b.inset(self.cv.px(5.0));
+            let n = self.cv.px(24.0);
+            let shut = x.tail(n).mid(n, n);
+            x.tail(self.cv.px(4.0));
             let one = x.top(b.h / 2 - self.cv.px(5.0));
             self.cv.text(CAP_STRONG, one, t.second, &when);
             self.cv.text(BODY, x, t.ink, &text);
             self.ringed(b, &a);
+            self.icon_btn(shut, path::CLOSE, 12.0, "Remove this reminder", Act::Unremind(d.path.clone(), d.line.clone()), false, false);
         }
     }
     /// The list in the sidebar stands in for the tabs on top, as long as it can be seen.
@@ -1191,6 +1195,7 @@ impl App {
         self.toggle(q, "Colour bold and italic words in notes", "In colours of the theme. Code and crossed-out words have their own too.", Act::Set("tint"), s.tint, false);
         self.toggle(q, "Show what a link leads to", "While the mouse rests on it: the first lines of a note, or where an address really goes. Nothing is opened or downloaded.", Act::Set("peek"), s.peek, false);
         self.toggle(q, "Keep the line you write in the middle", "Like a typewriter: the page moves, and your eyes stay where they are.", Act::Set("middle"), s.middle, false);
+        self.toggle(q, "Open text files like notes", "For .txt files: long lines go on below, and there are no line numbers. One that holds code or a log still opens as code. A right click changes a single file.", Act::Set("soft"), s.soft, false);
         self.toggle(q, "Word wrap", "Long lines of code go on below. Notes always do.", Act::Set("wrap"), s.wrap, false);
         self.toggle(q, "Line numbers", "", Act::Set("numbers"), s.numbers, false);
         self.toggle(q, "Document map", "A small picture of the whole file beside it.", Act::Set("map"), s.map, false);
@@ -1292,6 +1297,12 @@ impl App {
         let r = q.top(self.cv.px(30.0));
         let w = self.button_w("See every version on GitHub");
         self.button(R::new(r.x - self.cv.px(10.0), r.y, w, r.h), "See every version on GitHub", Act::Do("news"), Ghost, false);
+        let two = self.button_w("Licence and thanks");
+        self.button(R::new(r.x - self.cv.px(10.0) + w, r.y, two, r.h), "Licence and thanks", Act::Do("licence"), Ghost, false);
+        q.top(self.cv.px(6.0));
+        let c = "Zakki is free, under the GPLv3 with additional terms. If you paid someone for it, the money didn't go to the people who made it.";
+        let h = self.cv.words(CAPTION, *q, t.ink_muted, 16.0, c);
+        q.top(h);
     }
     /// Progress as squares of manuscript paper, filled one by one.
     fn cells(&mut self, r: R, v: f32) { let t = self.cv.th(); let (n, g) = (28, self.cv.px(3.0)); let w = ((r.w - (n - 1) * g) / n).min(r.h); for i in 0..n { let c = R::new(r.x + i * (w + g), r.y, w, w); if i < (v * n as f32).round() as i32 { self.cv.round(c, 2.0, t.accent); } else { self.cv.boxed(c, 2.0, t.surface_sunken, t.line_strong, 1.0); } } }

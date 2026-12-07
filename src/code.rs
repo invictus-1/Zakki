@@ -76,7 +76,7 @@ pub fn separator(s: &str) -> u8 {
 }
 pub fn number(s: &str, sep: u8) -> Option<f64> {
     let t: String = s.trim().trim_matches(['$', '€', '£', '¥', '%', ' ', '\u{a0}']).into();
-    let t = if sep == b';' && t.matches(',').count() == 1 && !t.contains('.') { t.replace(',', ".") } else { t.replace([',', '_', '\u{a0}'], "") };
+    let t = if sep == b';' && t.matches(',').count() == 1 && t.rfind('.') < t.find(',') { t.replace('.', "").replace(',', ".") } else { t.replace([',', '_', '\u{a0}'], "") };
     if t.is_empty() || t.contains(|c: char| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E')) { return None; }
     t.parse().ok()
 }
@@ -87,10 +87,14 @@ pub fn sorted(t: &str, sep: u8, col: usize, down: bool) -> (String, bool) {
     let body = if end { t.trim_end_matches('\n').trim_end_matches('\r') } else { t };
     // A row can be more than one line.
     let (mut rows, mut st): (Vec<(String, String)>, u32) = (vec![], 0);
+    let mut ending = eol;
     for l in body.split('\n') {
+        // Inside a cell, each line keeps the ending it has.
+        let inner = ending;
+        ending = if l.ends_with('\r') { "\r\n" } else { "\n" };
         let l = l.strip_suffix('\r').unwrap_or(l);
         let (c, next) = cells(l, sep, st);
-        if st & 1 == 1 { if let Some(r) = rows.last_mut() { r.0 += eol; r.0 += l; if let Some(k) = col.checked_sub(first(st)).filter(|k| *k > 0 || r.1.is_empty()) { if let Some(x) = c.get(k) { r.1 = cell(&l[x.clone()]); } } } } else { rows.push((l.into(), c.get(col).map_or(String::new(), |x| cell(&l[x.clone()])))); }
+        if st & 1 == 1 { if let Some(r) = rows.last_mut() { r.0 += inner; r.0 += l; if let Some(k) = col.checked_sub(first(st)).filter(|k| *k > 0 || r.1.is_empty()) { if let Some(x) = c.get(k) { r.1 = cell(&l[x.clone()]); } } } } else { rows.push((l.into(), c.get(col).map_or(String::new(), |x| cell(&l[x.clone()])))); }
         st = next;
     }
     let nums = |v: &[(String, String)]| { let n = v.iter().filter(|r| !r.1.is_empty()).count(); n > 0 && v.iter().filter(|r| number(&r.1, sep).is_some()).count() * 10 >= n * 9 };
@@ -181,7 +185,9 @@ fn place_in(s: &str, dir: &Path, there: &dyn Fn(&Path) -> bool) -> Option<Place>
             if tries > 24 { return None; }
             let p = Path::new(n);
             if n.as_bytes().get(1) == Some(&b':') || n.starts_with(['/', '\\']) { if n.as_bytes().get(1) == Some(&b':') && there(p) { return Some((a..end, p.into(), line, col)); } continue; }
-            for d in dir.ancestors().take(5) { let q = d.join(n.trim_start_matches("./").trim_start_matches(".\\")); if there(&q) { return Some((a..end, q, line, col)); } }
+            let n = n.trim_start_matches("./").trim_start_matches(".\\");
+            if n.starts_with(['/', '\\']) { continue; }
+            for d in dir.ancestors().take(5) { let q = d.join(n); if there(&q) { return Some((a..end, q, line, col)); } }
         }
     }
     None

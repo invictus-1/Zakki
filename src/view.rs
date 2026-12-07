@@ -40,7 +40,7 @@ pub struct Row {
 }
 pub struct Seen { pub at: At, pub y: f32, pub start: usize, pub row: Rc<Row> }
 #[derive(Default)]
-pub struct View { /** The widths of the tables in sight, for one state of the text. */ tables: ((u64, u64, i32, u32), HashMap<usize, (usize, Rc<Vec<f32>>)>), widths: HashMap<String, Vec<f32>>, cache: HashMap<u64, Rc<Row>>, pub seen: Vec<Seen>, /** The page without its gutter, map and bar. */ pub area: R, pub gutter: R, pub map: R, pub bar: R, pub thumb: R, left: f32, wide: f32, pub comp: String, map_top: usize, /** Notes as plain lines, for comparing. */ pub plain: bool, pub side: Option<Side>, pub carets: Vec<R>, map_rows: HashMap<u64, Rc<lang::Runs>>, /** How many letters wide the columns of a table file are, and what that was worked out for. */ cols: Rc<Vec<u16>>, cols_of: (u64, u64, usize, usize) }
+pub struct View { /** The widths of the tables in sight, for one state of the text. */ tables: ((u64, u64, i32, u32), HashMap<usize, (usize, Rc<Vec<f32>>)>), widths: HashMap<String, Vec<f32>>, cache: HashMap<u64, Rc<Row>>, pub seen: Vec<Seen>, /** The page without its gutter, map and bar. */ pub area: R, pub gutter: R, pub map: R, pub bar: R, pub thumb: R, left: f32, wide: f32, pub comp: String, /** The part of it that is being chosen, and the caret in it. */ pub comp_part: Range<u32>, pub comp_at: u32, map_top: usize, /** Notes as plain lines, for comparing. */ pub plain: bool, pub side: Option<Side>, pub carets: Vec<R>, map_rows: HashMap<u64, Rc<lang::Runs>>, /** How many letters wide the columns of a table file are, and what that was worked out for. */ cols: Rc<Vec<u16>>, cols_of: (u64, u64, usize, usize) }
 
 /// One text of two that are compared, and the other one. `back`: this is the second.
 pub struct Side { pub hunks: Rc<Vec<Hunk>>, pub back: bool, pub other: Buf }
@@ -85,8 +85,12 @@ pub fn ink(t: &Theme, c: u8) -> u32 { match c { lang::KEY => t.syn_keyword, lang
 
 impl View {
     fn note(&self, d: &Doc) -> bool { d.is_note() && !self.plain }
+    /// A text file that looks like a note, though every sign in it stays as it is.
+    fn soft(&self, d: &Doc) -> bool { d.soft && d.is_txt() && !self.plain && self.side.is_none() }
+    /// Words on paper, not code beside numbers.
+    fn leaf(&self, d: &Doc) -> bool { self.note(d) || self.soft(d) }
     fn sheeted(d: &Doc, o: &Opts) -> bool { o.sheet && LANGS[d.lang].kind == Kind::Csv && !d.hex }
-    fn wraps(&self, d: &Doc, o: &Opts) -> bool { self.note(d) || o.wrap && !Self::sheeted(d, o) }
+    fn wraps(&self, d: &Doc, o: &Opts) -> bool { self.leaf(d) || o.wrap && !Self::sheeted(d, o) }
     /// How wide the columns are. A long file is read once; after that they only grow for what is in sight.
     fn measure(&mut self, d: &Doc) {
         let key = (d.id, d.rev, d.lang, d.top);
@@ -123,14 +127,14 @@ impl View {
         let txt = d.styled && d.is_txt() && !self.plain && self.side.is_none() && parts(d, at.0) == 1;
         // Marks such as ** only show while the caret is at their words.
         let bare: Vec<usize> = if o.focus && (open || txt) { let near: Vec<Range<usize>> = d.sels.iter().map(|s| s.range()).filter(|s| s.start >= r.start && s.end <= r.end).map(|s| s.start - r.start..s.end - r.start).collect(); if near.is_empty() { vec![] } else { md::read(&s, if txt { 0 } else { md::kind(&s, st).1 }, txt).iter().filter(|p| near.iter().any(|n| p.a <= n.start && n.end <= p.d)).map(|p| p.a).collect() } } else { vec![] };
-        let comp = if here && !self.comp.is_empty() { Some((head - r.start, self.comp.clone())) } else { None };
+        let comp = if here && o.focus && !self.comp.is_empty() { Some((head - r.start, self.comp.clone())) } else { None };
         let table = if note && st == 0 && md::table(&s) { self.table(cv, d, at.0, o) } else { None };
         let picture = if note && st == 0 { self.picture(cv, d, &s) } else { None };
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (table.as_ref().map(|t| (t.0.iter().map(|w| w.to_bits()).collect::<Vec<_>>(), t.1)), &picture).hash(&mut h);
         (&s, d.lang, st, open, inside.map(|i| note && i < md::kind(&s, st).1), o.zoom.to_bits(), self.area.w, o.wrap, &comp, d.tab, self.plain, r.len() > LONG || parts(d, at.0) > 1).hash(&mut h);
         let sheet = Self::sheeted(d, o);
-        (&bare, txt, &d.base, o.swatch, o.tint, sheet.then_some(&self.cols), sheet && at.0 == 0).hash(&mut h);
+        (&bare, txt, self.soft(d), d.txt == lang::Txt::Even, &d.base, o.swatch, o.tint, sheet.then_some(&self.cols), sheet && at.0 == 0).hash(&mut h);
         let key = h.finish();
         if let Some(r2) = self.cache.get(&key) { return (r.start, r2.clone()); }
         if self.cache.len() > 500 { self.cache.clear(); }
@@ -176,7 +180,8 @@ impl View {
         let (kind, sheet) = (LANGS[d.lang].kind, Self::sheeted(d, o) && !long);
         let mut runs = vec![];
         lang::paint(d.lang, s, st, &mut runs);
-        let font = Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false };
+        let (soft, z) = (self.soft(d), o.zoom * o.note_size / 16.0);
+        let font = if !soft { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } } else if d.txt == lang::Txt::Even { Font { fam: Fam::Code, px: 14.0 * z, bold: false, italic: false } } else { Font { fam: Fam::Sans, px: 16.0 * z, bold: false, italic: false } };
         let mut b = Build::new(s, comp);
         b.sheet = sheet;
         let mut looks = vec![];
@@ -187,9 +192,9 @@ impl View {
         b.end();
         // The names on top of a table are strong.
         if sheet && l == 0 { looks.push(Look { at: 0..b.u.len() as u32, font: Font { bold: true, ..font } }); }
-        let width = (o.wrap && !sheet || long).then(|| (self.area.w as f32 / cv.scale - 24.0).max(60.0));
+        let width = (soft || o.wrap && !sheet || long).then(|| (self.area.w as f32 / cv.scale - if soft { 0.0 } else { 24.0 }).max(60.0));
         let one = Self::code_w(cv, o);
-        let (tab, high) = (one * d.tab as f32 / cv.scale, 22.0 * o.size / 14.0 * o.zoom);
+        let (tab, high) = if soft && d.txt != lang::Txt::Even { (32.0 * z, 28.0 * z) } else if soft { (one * d.tab as f32 / cv.scale * 14.0 * z / (o.size * o.zoom), 28.0 * z) } else { (one * d.tab as f32 / cv.scale, 22.0 * o.size / 14.0 * o.zoom) };
         let pos = |byte: usize| b.map.partition_point(|m| (*m as usize) < byte) as u32;
         let mut gaps = vec![];
         if sheet && st & 1 == 0 {
@@ -209,6 +214,8 @@ impl View {
         let text = cv.place(&b.u, font, &looks, width, high, tab);
         let mut r = b.done(text, md::Line::Text, 0.0, 0.0);
         r.swatch = swatch;
+        // Whole rules, so the words sit on the lines of the paper.
+        if soft { let k = z * cv.scale; r.h = (r.text.h / (28.0 * k)).round().max(1.0) * (28.0 * k).round(); }
         r.place = match &d.base[..] { [dir] => code::place(s, dir), [_, _] => s.strip_prefix("    ").map(|n| (4..s.len(), n.into(), 0, 0)), _ => None };
         r
     }
@@ -278,7 +285,7 @@ impl View {
         let old = self.area.w;
         if Self::sheeted(d, o) { self.measure(d); }
         self.bar = pane.tail(cv.px(BAR));
-        let note = self.note(d);
+        let note = self.leaf(d);
         self.map = if o.map && !note && !d.huge() && LANGS[d.lang].kind != Kind::Text && pane.w > cv.px(420.0) { pane.tail(cv.px(84.0)) } else { R::default() };
         if note {
             let (w, m) = (cv.px(680.0 * (o.zoom * o.note_size / 16.0).max(1.0)), cv.px(24.0));
@@ -319,7 +326,7 @@ impl View {
         let at = block(d, p);
         let (start, row) = self.row(cv, d, at, o);
         let (x, y, h) = row.text.at(row.pos(p - start));
-        let (y, room) = (y + row.pad + self.gap(cv, d, at, o).0, self.area.h as f32 - self.pad(cv, self.note(d)) - h * 1.5);
+        let (y, room) = (y + row.pad + self.gap(cv, d, at, o).0, self.area.h as f32 - self.pad(cv, self.leaf(d)) - h * 1.5);
         let above = |v: &mut View, cv: &mut Canvas, d: &mut Doc, mut room: f32| { // the place this far above the caret
             let mut a = at;
             let mut off = y;
@@ -359,7 +366,7 @@ impl View {
         if !end && y < 1.0 { return d.home(p); }
         if end && row.text.at(row.pos(q - start)).1 > y { d.prev(q) } else { q }
     }
-    pub fn rows_on_page(&self, cv: &Canvas, d: &Doc, o: &Opts) -> i32 { (self.area.h as f32 / self.line_h(cv, self.note(d), o)) as i32 }
+    pub fn rows_on_page(&self, cv: &Canvas, d: &Doc, o: &Opts) -> i32 { (self.area.h as f32 / self.line_h(cv, self.leaf(d), o)) as i32 }
     /// The place in the text under a point, and what else is there.
     pub fn hit(&self, d: &Doc, x: i32, y: i32) -> (usize, On) {
         let Some(s) = self.seen.iter().rev().find(|s| y as f32 >= s.y).or(self.seen.first()) else { return (0, On::Text) };
@@ -370,7 +377,7 @@ impl View {
         let below = py > r.h - r.pad;
         let mut on = On::Text;
         if let Some((f, w, h)) = &r.pic { let top = s.y + r.h - *h as f32 - 4.0; if px >= 0.0 && px < *w as f32 && y as f32 >= top && (y as f32) < s.y + r.h { return (p, On::Picture(f.clone())); } }
-        if self.note(d) && !below {
+        if self.note(d) && !below && parts(d, s.at.0) == 1 {
             if matches!(r.kind, md::Line::Task(_)) && r.x > 0.0 && px < 0.0 && px > -r.x { on = On::Check(s.at.0); }
             else if px >= 0.0 && px <= r.text.w {
                 let line = d.buf.line(s.at.0);
@@ -417,7 +424,7 @@ impl View {
     pub fn draw(&mut self, cv: &mut Canvas, d: &mut Doc, pane: R, o: &Opts, find: Option<&Finder>, caret: bool, hover: (i32, i32)) {
         self.arrange(cv, d, pane, o);
         let t = cv.th();
-        let note = self.note(d);
+        let (note, hint) = (self.leaf(d), self.note(d));
         cv.fill(pane, t.page);
         self.seen.clear();
         self.carets.clear();
@@ -459,13 +466,13 @@ impl View {
         let seen = std::mem::take(&mut self.seen);
         for s in &seen { self.draw_row(cv, d, s, o, find, pair, twin.as_deref(), cur, unit); }
         // An empty note says what it is for.
-        if d.buf.len() == 0 && self.comp.is_empty() { if let Some(s) = seen.first() { let f = if note { Font { fam: Fam::Sans, px: o.note_size * o.zoom, bold: false, italic: false } } else { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } }; if note { cv.text(f, R::new(self.area.x + cv.px(3.0), s.y as i32, self.area.w, unit as i32), t.ink_faint, if d.shut { "This note is locked" } else { "Write something down" }); } } }
+        if d.buf.len() == 0 && self.comp.is_empty() { if let Some(s) = seen.first() { let f = if note { Font { fam: Fam::Sans, px: o.note_size * o.zoom, bold: false, italic: false } } else { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } }; if hint { cv.text(f, R::new(self.area.x + cv.px(3.0), s.y as i32, self.area.w, unit as i32), t.ink_faint, if d.shut { "This note is locked" } else { "Write something down" }); } } }
         if o.focus {
             for q in &d.sels {
                 let b = block(d, q.h);
                 let Some(s) = seen.iter().find(|s| s.at == b) else { continue };
                 let mut pos = s.row.pos(q.h - s.start);
-                if q.h == main.h { pos += s.row.comp.end - s.row.comp.start; }
+                if q.h == main.h { pos += (s.row.comp.end - s.row.comp.start).min(self.comp_at); }
                 let (x, y, h) = s.row.text.at(pos);
                 let ch = (o.size * o.zoom * cv.scale * 1.3).max(h * 0.0);
                 let tall = if note { (h * 0.78).min(match s.row.kind { md::Line::Head(1) => 36.0, md::Line::Head(2) => 26.0, _ => 22.0 } * o.zoom * o.note_size / 16.0 * cv.scale) } else { ch.min(h) };
@@ -478,6 +485,7 @@ impl View {
         }
         cv.unclip(inner);
         if !note { self.draw_gutter(cv, d, &seen, o, cur, hover); }
+        else if !hint { for s in seen.iter().filter(|s| s.at.1 == 0 && d.marks.contains(&s.at.0)) { let n = cv.px(12.0); cv.icon(path::BOOKMARK, self.area.x - cv.px(20.0), s.y as i32 + (unit as i32 - n) / 2, n, t.second); } }
         if self.map.w > 0 { self.draw_map(cv, d, seen.len()); }
         self.seen = seen;
         // The bar shows the place among the lines, which is known even for a huge file.
@@ -502,7 +510,7 @@ impl View {
     fn draw_row(&self, cv: &mut Canvas, d: &Doc, s: &Seen, o: &Opts, find: Option<&Finder>, pair: Option<(usize, usize)>, twin: Option<&str>, cur: usize, unit: f32) {
         let t = cv.th();
         let r = &s.row;
-        let note = self.note(d);
+        let note = self.leaf(d);
         let k = cv.scale;
         let (x0, y0) = (self.area.x as f32 + r.x - self.left, s.y + r.pad);
         let len = r.len;
@@ -598,7 +606,9 @@ impl View {
         if let Some((a, b)) = pair { for p in [a, b] { if p >= s.start && p < end { for b in r.text.boxes(part(p, p + 1)) { let q = rect(&b); cv.ring(R::new(q.x - 1, q.y + 2, q.w + 2, q.h - 4), 2.0, t.accent_ink, 1.0); } } } }
         let base = match r.kind { md::Line::Head(_) => cv.ch().glow, _ => None };
         if let (Some(g), true) = (base, note) { let c = blend(g, t.page, 70); for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] { cv.draw(&r.text, x0 + dx * k, y0 + dy * k, |_| c); } }
-        cv.draw(&r.text, x0, y0, |p| ink(t, r.class_at(p)));
+        // Quiet words are as strong as the others where they are selected, and links where they are highlighted.
+        let lit: Vec<Range<u32>> = d.sels.iter().map(|q| q.range()).filter(|m| !m.is_empty() && m.start < end && m.end > s.start).map(|m| part(m.start, m.end)).collect();
+        cv.draw(&r.text, x0, y0, |p| { let c = r.class_at(p); if matches!(c, FAINT | MUTED) && lit.iter().any(|l| l.contains(&p)) || c == LINK && r.deco.iter().any(|x| matches!(x.1, md::Style::Mark | md::Style::Hue(_)) && x.0.contains(&p)) { t.ink } else { ink(t, c) } });
         for (p, c) in &r.swatch {
             let Some(q) = r.text.boxes(*p..*p + 1).first().map(rect) else { continue };
             let n = (o.size * o.zoom * k * 0.8).round() as i32;
@@ -615,7 +625,10 @@ impl View {
                 for b in r.text.boxes(r.pos(w.start)..r.pos(w.end)) { let q = rect(&b); let n = cv.px(1.0).max(1); let y = q.y + (q.h as f32 * 0.80) as i32; for (i, x) in (q.x..q.right()).step_by(2 * n as usize).enumerate() { cv.fill(R::new(x, y + [0, 1, 2, 1][i % 4] * n, 2 * n, n), t.danger); } }
             }
         }
-        if r.comp.end > r.comp.start { for b in r.text.boxes(r.comp.clone()) { let q = rect(&b); cv.fill(R::new(q.x, q.bottom() - cv.px(3.0), q.w, cv.px(2.0).max(1)), t.accent); } }
+        if r.comp.end > r.comp.start {
+            let now = r.comp.start + self.comp_part.start..(r.comp.start + self.comp_part.end).min(r.comp.end);
+            for (p, thick) in [(r.comp.clone(), if now.is_empty() { 2.0 } else { 1.0 }), (now, 3.0)] { if p.start < p.end { for b in r.text.boxes(p) { let q = rect(&b); let n = cv.px(thick).max(1); cv.fill(R::new(q.x, q.bottom() - cv.px(1.0) - n, q.w, n), t.accent); } } }
+        }
         if o.marks && !note {
             for (i, m) in r.map.iter().enumerate() {
                 let c = d.buf.byte(s.start + *m as usize);

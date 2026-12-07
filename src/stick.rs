@@ -48,7 +48,7 @@ pub fn drop_it(p: &Path) { if let Some(s) = of(p) { let _ = fs::remove_file(&s.f
 pub fn moved(old: &Path, new: &Path) { if let Some(mut s) = of(old) { s.path = new.into(); s.save(); tell(WM_STICKS, 0); } }
 /// Posts to every other window of Zakki.
 pub fn tell(m: u32, me: isize) {
-    for c in if m == WM_STICKS { vec![CLASS] } else { vec![CLASS, crate::CLASS] } {
+    for c in if m == WM_STICKS { vec![CLASS] } else { vec![CLASS, crate::class()] } {
         let mut h = null_mut();
         loop { h = unsafe { FindWindowExW(null_mut(), h, c, null()) }; if h.is_null() { break; } if h as isize != me { unsafe { PostMessageW(h, m, 0, 0); } } }
     }

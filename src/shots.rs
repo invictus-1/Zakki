@@ -42,7 +42,7 @@ fn shots() {
     for i in 0..THEMES.len() {
         let id = THEMES[i].id;
         let mut a = app(i, 1.0);
-        let mut snap = |a: &mut App, n: &str| { a.render(); a.render(); a.cv.png(&dir.join(format!("{n}-{id}.png"))); };
+        let snap = |a: &mut App, n: &str| { a.render(); a.render(); a.cv.png(&dir.join(format!("{n}-{id}.png"))); };
         a.d().sels = vec![Sel::at(11)];
         snap(&mut a, "note");
         // A table, tags, a picture, and the two new lists.
@@ -138,6 +138,15 @@ fn shots() {
         a.act(Act::Away);
         snap(&mut a, "css");
         a.drop_tab(a.cur);
+        text(&mut a, &["Trip", "", &"Things to remember for the trip, in one long line that goes on below. ".repeat(5), "", "- call Aya", "- tickets: 2"].join(&String::from(10 as char)), "trip.txt", "text");
+        a.d().sels = vec![Sel::new(7, 40)];
+        snap(&mut a, "txt");
+        a.drop_tab(a.cur);
+        a.over = Over::Settings;
+        a.act(Act::Chapter(3));
+        snap(&mut a, "updates");
+        a.act(Act::Away);
+        if i == 0 { a.run("licence"); snap(&mut a, "licence"); a.drop_tab(a.cur); }
         if i > 1 { continue; }
         a.run("find");
         a.fields[0].set("gap");

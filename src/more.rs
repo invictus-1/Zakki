@@ -178,7 +178,7 @@ impl App {
         let text = d.buf.slice(r.clone());
         let t = rich::light();
         let (html, rtf) = if d.is_note() { (rich::note_html(&text), None) } else { (rich::code_html(d, r.clone(), t, false), Some(rich::code_rtf(d, r, t))) };
-        let ok = os::clip_rich(self.window as HWND, &enc::with_eol(&text, enc::Eol::Crlf), &rich::clip(&html), rtf.as_deref());
+        let ok = os::clip_rich(self.window as HWND, &enc::with_eol(&text, enc::Eol::Crlf), &rich::clip(&html), rtf.as_deref(), self.doc().key.is_some());
         self.say(if ok { "Copied with its colours" } else { "Another program is holding the clipboard. Try again." });
     }
     /// Writes a copy with colours to a file: a web page, or RTF if its name ends that way.
@@ -283,7 +283,7 @@ mod tests {
         let mut d = Doc::new("fn add(a: u32,\n    b: Vec<(u8, u8)>,\n) -> u32 { 0 }\nimpl X { }\n    pub fn go(&self, to: &str, n: i32) {\n\nx.go(\"a, b\", \nadd(1, (2, 3\nif (a\n");
         d.lang = lang::by_id("rust");
         a.add(d);
-        let mut at = |a: &mut App, s: &str| { let t = a.doc().buf.all(); let p = t.find(s).unwrap() + s.len(); a.d().sels = vec![crate::doc::Sel::at(p)]; a.hint(false); a.hint.as_ref().map(|h| (h.text.clone(), h.text[h.now.clone()].to_string())) };
+        let at = |a: &mut App, s: &str| { let t = a.doc().buf.all(); let p = t.find(s).unwrap() + s.len(); a.d().sels = vec![crate::doc::Sel::at(p)]; a.hint(false); a.hint.as_ref().map(|h| (h.text.clone(), h.text[h.now.clone()].to_string())) };
         assert_eq!(at(&mut a, "x.go(\"a, b\", "), Some(("go(to: &str, n: i32)".into(), "n: i32".into())));
         assert_eq!(at(&mut a, "add(1, (2"), Some(("add(a: u32, b: Vec<(u8, u8)>)".into(), "b: Vec<(u8, u8)>".into())));
         assert_eq!(at(&mut a, "pub fn go("), None);

@@ -46,7 +46,7 @@ pub struct Doc {
     /** Its file is locked with this. */ pub key: Option<std::sync::Arc<crate::lock::Key>>, /** Locked, and the password is not known yet. */ pub shut: bool, /** The title that other notes link to. */ pub was: Option<String>,
     /** Closing brackets that Zakki put in. Only these are stepped over. */ closers: Vec<usize>,
     /** The places of a snippet, and the number that is being filled in. */ pub stops: Vec<(u32, Range<usize>)>, pub stop: u32, /** The folder a program ran in, for the files that its output names. Two: what is compared. */ pub base: Vec<PathBuf>, /** What changed since the last commit. */ pub git: Option<crate::git::Marks>,
-    /** Only some lines are shown. */ pub sift: Option<Sift>, /** A text file that shows its bold words. */ pub styled: bool, /** The file this was found out for. */ pub styled_for: Option<PathBuf>, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
+    /** Only some lines are shown. */ pub sift: Option<Sift>, /** A text file that shows its bold words. */ pub styled: bool, /** The file this was found out for. */ pub styled_for: Option<PathBuf>, /** A text file that looks like a note. Worked out before each picture. */ pub soft: bool, /** What was chosen for this file. */ pub as_note: Option<bool>, /** How its text wants to be shown. */ pub txt: lang::Txt, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
 }
 
 pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = AtomicU64::new(0); let t = SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64); t * 64 + N.fetch_add(1, Ordering::Relaxed) % 64 }
@@ -54,7 +54,7 @@ pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = Atomi
 impl Doc {
     pub fn new(text: &str) -> Doc {
         Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
-            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, styled: false, styled_for: None, flat: false }
+            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, styled: false, styled_for: None, soft: false, as_note: None, txt: lang::Txt::Words, flat: false }
     }
     /// What the opened file says about being changed.
     pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }
@@ -203,6 +203,8 @@ impl Doc {
         if !self.dirty() { self.changed.clear(); }
         self.tidy();
         self.touch();
+        // Old Mac line endings were taken back: the text has its own again.
+        if self.eol == Eol::Cr && self.buf.lines() > 1 && self.buf.line_start(1) > self.buf.line_end(0) + 1 { self.eol = Eol::Crlf; }
         true
     }
     pub fn can_undo(&self) -> (bool, bool) { (!self.undo.is_empty(), !self.redo.is_empty()) }
@@ -649,9 +651,10 @@ impl Doc {
         true
     }
     /// Replaces the whole text, keeping the caret near its line.
-    pub fn rewrite(&mut self, s: &str) {
+    pub fn rewrite(&mut self, s: &str) { let s = enc::with_eol(s, self.eol); self.rewrite_as(s); }
+    /// The same, with the line endings that the new text has.
+    pub fn rewrite_as(&mut self, s: String) {
         if self.ro || self.locked { return; }
-        let s = enc::with_eol(s, self.eol);
         let l = self.buf.line_of(self.main().h);
         let len = self.buf.len();
         self.apply(vec![(0..len, s)], Then::End, Why::Other);

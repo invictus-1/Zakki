@@ -20,12 +20,34 @@ fn marks(old: &[u64], new: &[u64]) -> Marks {
     }
     v
 }
+/// Whether only reading this repository stays on this PC. Its own settings could name a file on somebody's server, and Windows would sign in there.
+fn harmless(top: &Path) -> bool {
+    let far = |s: &str| { let s = s.trim().trim_matches('"').as_bytes(); s.len() > 1 && matches!(s[0], b'/' | b'\\') && matches!(s[1], b'/' | b'\\') };
+    let mut dirs = vec![top.join(".git")];
+    if !dirs[0].is_dir() {
+        let Ok(t) = std::fs::read_to_string(&dirs[0]) else { return false };
+        let to = t.trim().trim_start_matches("gitdir:").trim().to_string();
+        if far(&to) { return false; }
+        dirs = vec![top.join(to)];
+    }
+    if let Ok(t) = std::fs::read_to_string(dirs[0].join("commondir")) { if far(&t) { return false; } let d = dirs[0].join(t.trim()); dirs.push(d); }
+    dirs.iter().all(|d| ["config", "config.worktree"].iter().all(|f| match std::fs::read(d.join(f)) {
+        Ok(b) => { let t = String::from_utf8_lossy(&b).to_lowercase(); // A value may go on in the next line, and have quotes in its middle.
+            let joined = t.replace('"', "").replace("\\\r\n", "").replace("\\\n", "");
+            !["[include", "promisor", "partialclone"].iter().any(|w| t.contains(w)) && !joined.split('=').skip(1).any(far) }
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }) && !d.join("objects/info/alternates").exists())
+}
 /// The file in the last commit, if it is in one.
 fn committed(p: &Path) -> Option<Vec<u8>> {
     let dir = p.parent()?;
-    if p.to_string_lossy().starts_with("\\\\") || !dir.ancestors().any(|d| d.join(".git").exists()) { return None; }
+    if p.to_string_lossy().starts_with("\\\\") { return None; }
+    // All of them: git goes on upwards if the nearest one is not really a repository.
+    let mut tops = dir.ancestors().filter(|d| d.join(".git").exists()).peekable();
+    tops.peek()?;
+    if !tops.all(harmless) { return None; }
     // Nothing that a repository could have set up runs here, and nothing is fetched.
-    let mut c = Command::new("git").args(["-c", "core.fsmonitor=false", "cat-file", "blob"]).arg(format!("HEAD:./{}", p.file_name()?.to_str()?)).current_dir(dir)
+    let mut c = Command::new("git").args(["-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "cat-file", "blob"]).arg(format!("HEAD:./{}", p.file_name()?.to_str()?)).current_dir(dir)
         .env("GIT_NO_LAZY_FETCH", "1").env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").creation_flags(0x0800_0000).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut b = vec![];
     let _ = c.stdout.take()?.take(BIG as u64 * 4 + 1).read_to_end(&mut b);
@@ -187,7 +209,7 @@ mod tests {
         // A click on a name puts the two beside each other. One that is there only once just opens.
         let mut x = crate::shots::app(0, 1.0);
         x.folders_came(t.join("a"), t.join("b"), s.clone());
-        let mut click = |x: &mut App, name: &str| { x.render(); x.render(); let l = s.lines().position(|l| l.trim() == name).unwrap(); let y = x.view.seen.iter().find(|r| r.at.0 == l).unwrap().y as i32 + 8; let at = x.view.area.x + x.cv.px(40.0); x.mouse_down(at, y, 1, false, false, false); };
+        let click = |x: &mut App, name: &str| { x.render(); x.render(); let l = s.lines().position(|l| l.trim() == name).unwrap(); let y = x.view.seen.iter().find(|r| r.at.0 == l).unwrap().y as i32 + 8; let at = x.view.area.x + x.cv.px(40.0); x.mouse_down(at, y, 1, false, false, false); };
         click(&mut x, "x.txt");
         assert_eq!(x.compare.as_ref().unwrap().hunks.len(), 1);
         x.compare_off();
@@ -229,5 +251,42 @@ f
 "));
         x.run("sift-off");
         assert_eq!(seen(&x).len(), 7);
+    }
+}
+
+#[cfg(test)]
+mod repos {
+    use super::*;
+    use std::fs;
+    fn git(dir: &Path, args: &[&str]) -> bool { Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]).args(args).current_dir(dir).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) }
+    /// Ordinary repositories work, and one that points to a server is not touched.
+    #[test]
+    fn only_harmless_ones() {
+        let d = std::env::temp_dir().join(format!("zakki repos {}", std::process::id()));
+        let one = d.join("one");
+        fs::create_dir_all(one.join("in")).unwrap();
+        fs::write(one.join("in/a.txt"), "hello").unwrap();
+        if !git(&one, &["init"]) { return; }
+        assert!(git(&one, &["remote", "add", "origin", "https://example.com/a=b.git"]) && git(&one, &["add", "."]) && git(&one, &["commit", "-m", "x"]) && git(&one, &["worktree", "add", "../two"]) && git(&d, &["clone", "one", "three"]));
+        for r in ["one", "two", "three"] { assert_eq!(committed(&d.join(r).join("in/a.txt")).as_deref(), Some(&b"hello"[..]), "{r}"); }
+        let c = one.join(".git/config");
+        let was = fs::read_to_string(&c).unwrap();
+        for bad in ["[core]\n worktree = //0.0.0.0/x", "[core]\n worktree = \"\\\\\\\\0.0.0.0\\\\x\"", "[core]\n worktree = \\\n//0.0.0.0/x", "[core]\n worktree = \\\r\n//0.0.0.0/x", "[core]\n worktree = \"/\"/0.0.0.0/x", "[x \"=\"][core]worktree=//0.0.0.0/x", "[Include]\n path = a", "[includeIf \"gitdir:x\"]\n path = a", "[remote \"o\"]\n promisor = true"] {
+            fs::write(&c, format!("{was}\n{bad}\n")).unwrap();
+            for r in [&one, &d.join("two")] { assert!(!harmless(r), "{bad}"); }
+            assert!(committed(&one.join("in/a.txt")).is_none());
+        }
+        // An empty one in between does not hide it.
+        fs::write(&c, format!("{was}\n[core]\n worktree = //0.0.0.0/x\n")).unwrap();
+        fs::create_dir_all(one.join("in/.git")).unwrap();
+        assert!(committed(&one.join("in/a.txt")).is_none());
+        fs::write(&c, &was).unwrap();
+        assert!(committed(&one.join("in/a.txt")).is_some());
+        fs::write(one.join(".git/objects/info/alternates"), "../../x").unwrap();
+        assert!(!harmless(&one));
+        let f = d.join("far");
+        fs::create_dir_all(&f).unwrap();
+        fs::write(f.join(".git"), "gitdir: //0.0.0.0/x").unwrap();
+        assert!(!harmless(&f));
     }
 }

@@ -1,11 +1,13 @@
 //! The card that a reminder shows in the corner of the screen: got it, or again in a while.
 //! What it shows is in <home>/ringing.txt until the person has answered, so a restart loses nothing.
-use crate::{access::{self, Node, Role, Tree}, day::{self, Due, DAY}, gfx::*, os, peek, quick, store::Set};
+use crate::{access::{self, Node, Role, Tree}, day::{self, Due, DAY}, gfx::*, os, path, peek, quick, stick, store::Set};
 use std::{cell::RefCell, path::PathBuf, ptr::{null, null_mut}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{Diagnostics::Debug::MessageBeep, LibraryLoader::GetModuleHandleW}, UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
 
 pub const CLASS: PCWSTR = w!("ZakkiRing");
 const WM_MORE: u32 = WM_APP + 1;
+/// To Zakki's windows: a reminder rang or was answered, so their list is another.
+pub const WM_DUE: u32 = WM_APP + 6;
 const MOST: usize = 4;
 fn file() -> PathBuf { os::home().join("ringing.txt") }
 pub fn any() -> bool { !day::list(&file()).is_empty() }
@@ -19,7 +21,7 @@ pub fn busy() -> bool { let mut s = 0; unsafe { SHQueryUserNotificationState(&mu
 pub fn show() { let h = there(); if !h.is_null() { unsafe { PostMessageW(h, WM_MORE, 0, 0); } } else if let Ok(e) = std::env::current_exe() { os::start(&e, "--remind"); } }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum A { Open(usize), Fine(usize), /** Again at this time. */ Later(usize, Again) }
+enum A { /** Got it, for all that can be seen. */ Shut, Open(usize), Fine(usize), /** Again at this time. */ Later(usize, Again) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Again { Soon, Hour, Morning }
 fn when(a: Again, now: i64) -> i64 { match a { Again::Soon => now + 10, Again::Hour => now + 60, Again::Morning => (now.div_euclid(DAY) + 1) * DAY + 9 * 60 } }
@@ -45,6 +47,8 @@ impl Card {
         let mut q = all.inset(pad);
         q.y = self.cv.px(10.0);
         let mut top = q.top(self.cv.px(24.0));
+        let n = self.cv.px(24.0);
+        let shut = top.tail(n);
         let k = top.lead(self.cv.px(36.0));
         self.cv.text(Font { px: 14.0, ..crate::draw::DISPLAY }, k, t.accent_ink, "雑記");
         self.cv.text(CAPTION, top, t.ink_muted, if self.list.len() == 1 { "Reminder" } else { "Reminders" });
@@ -74,6 +78,13 @@ impl Card {
             }
             q.top(self.cv.px(16.0));
         }
+        let hot = shut.has(self.mouse.0, self.mouse.1);
+        let (rad, z) = (self.cv.ch().r, self.cv.px(12.0));
+        if hot { self.cv.round(shut, rad, t.surface_raised); }
+        let m = shut.mid(z, z);
+        self.cv.icon(path::CLOSE, m.x, m.y, z, if hot { t.ink } else { t.ink_muted });
+        if self.keys && self.at == self.hits.len() { self.cv.ring(shut, rad, t.focus, 2.0); }
+        self.hits.push((shut, A::Shut, "Close".into()));
         if more > 0 { let r = q.top(self.cv.px(20.0)); self.cv.text(CAPTION, r, t.ink_muted, &format!("and {more} more")); }
     }
     fn describe(&self) -> Tree {
@@ -97,18 +108,20 @@ unsafe fn put(h: HWND) {
     InvalidateRect(h, null(), 0);
 }
 unsafe fn act(h: HWND, a: A) {
-    let (A::Open(i) | A::Fine(i) | A::Later(i, _)) = a;
-    let Some(Some(d)) = with(|s| (i < s.list.len()).then(|| s.list.remove(i))) else { return };
-    if let A::Later(_, how) = a { day::later(Due { at: when(how, day::now()), ..d.clone() }); }
+    let Some(v) = with(|s| match a { A::Shut => s.list.drain(..s.list.len().min(MOST)).collect::<Vec<_>>(), A::Open(i) | A::Fine(i) | A::Later(i, _) => if i < s.list.len() { vec![s.list.remove(i)] } else { vec![] } }).filter(|v| !v.is_empty()) else { return };
+    // Away first: the files may take a moment, when an antivirus looks at them.
+    if with(|s| s.list.is_empty()) == Some(true) { ShowWindow(h, SW_HIDE); }
+    if let (A::Later(_, how), Some(d)) = (a, v.first()) { day::later(Due { at: when(how, day::now()), ..d.clone() }); }
     // Others may have come in since.
     let mut l = day::list(&file());
-    l.retain(|o| o.path != d.path || o.line != d.line);
+    l.retain(|o| !v.iter().any(|d| o.path == d.path && o.line == d.line));
     day::put_list(&file(), &l);
-    if a == A::Open(i) { if let Some(p) = std::env::current_exe().ok().and_then(|x| os::start(&x, &day::place(&d))) { AllowSetForegroundWindow(p); } }
+    if let (A::Open(_), Some(d)) = (a, v.first()) { if let Some(p) = std::env::current_exe().ok().and_then(|x| os::start(&x, &day::place(d))) { AllowSetForegroundWindow(p); } }
     let left = l.len();
     with(|s| { s.list = l; s.press = None; s.keys = false; });
     quick::poke();
-    if left == 0 { DestroyWindow(h); } else { put(h); }
+    stick::tell(WM_DUE, 0);
+    if left == 0 { DestroyWindow(h); } else { put(h); ShowWindow(h, SW_SHOWNOACTIVATE); }
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {

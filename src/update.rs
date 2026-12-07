@@ -24,8 +24,7 @@ fn number(v: &str) -> Option<(u32, u32, u32)> { let mut n = v.trim_start_matches
 fn stand_in() -> Option<String> { std::env::var("ZAKKI_UPDATE_FROM").ok().filter(|_| cfg!(debug_assertions)) }
 fn mine() -> String { std::env::var("ZAKKI_FAKE_VERSION").ok().filter(|_| cfg!(debug_assertions)).unwrap_or(VERSION.into()) }
 fn curl(url: &str, seconds: u32) -> Command {
-    let windows = std::env::var_os("SystemRoot").map_or_else(|| "C:\\Windows".into(), PathBuf::from);
-    let mut c = Command::new(windows.join("System32\\curl.exe"));
+    let mut c = Command::new(os::windows("System32\\curl.exe"));
     let (url, way) = match stand_in() { Some(base) => (format!("{base}/{}", url.trim_start_matches("https://").split_once('/').map_or("", |p| p.1)), "=http"), None => (url.into(), "=https") };
     // -q first: no settings from a .curlrc. Redirects may not leave HTTPS either.
     c.args(["-q", "-sSL", "--proto", way, "--proto-redir", way, "--max-redirs", "5", "--connect-timeout", "10", "--max-time", &seconds.to_string(), "-A", "Zakki", &url]);
@@ -82,6 +81,15 @@ fn parse(json: &str) -> Option<Release> {
     Some(r)
 }
 
+/// The version inside a setup. Its signature covers this, but not what GitHub calls the release: an old setup must not come back as a new one.
+fn inside(f: &Path) -> Option<(u32, u32, u32)> {
+    let b = std::fs::read(f).ok()?;
+    let n = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let i = memchr::memmem::rfind(&b, &[0xbd, 0x04, 0xef, 0xfe, 0, 0, 1, 0])?;
+    let (hi, lo) = (n(i + 8)?, n(i + 12)?);
+    Some((hi >> 16, hi & 0xffff, lo >> 16))
+}
+fn right(f: &Path, v: &str) -> bool { stand_in().is_some() || inside(f).is_some() && inside(f) == number(v) }
 fn folder() -> PathBuf { os::home().join("update") }
 /// Downloads the setup and checks it, on a thread of its own.
 pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
@@ -89,7 +97,7 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
         let dir = folder();
         let file = dir.join(format!("Zakki-Setup-{}.exe", r.version));
         // Fetched the last time, and still good.
-        if std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) && genuine(&file) { return tell(News::Ready(file)); }
+        if std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) && genuine(&file) && right(&file, &r.version) { return tell(News::Ready(file)); }
         let _ = std::fs::remove_dir_all(&dir);
         let go = || -> Result<(), &'static str> {
             std::fs::create_dir_all(&dir).map_err(|_| "The update could not be saved")?;
@@ -105,13 +113,14 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
             if !done.success() || !sig.is_ok_and(|s| s.success()) { return Err("The download stopped"); }
             if !std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) { return Err("The download was damaged, so it was deleted"); }
             if !genuine(&file) { return Err("The update is not signed by Zakki, so it was deleted"); }
+            if !right(&file, &r.version) { return Err("The update is not the version it says, so it was deleted"); }
             Ok(())
         };
         match go() { Ok(()) => { tell(News::Part(100)); tell(News::Ready(file)); } Err(e) => { let _ = std::fs::remove_dir_all(&dir); tell(News::Failed(e.into())); } }
     });
 }
 /// Starts the setup, which waits for Zakki to close. `again` opens it afterwards.
-pub fn go(setup: &Path, again: bool) -> bool { genuine(setup) && os::start(setup, if again { "--update" } else { "--update --silent" }).is_some() }
+pub fn go(setup: &Path, again: bool) -> bool { genuine(setup) && (stand_in().is_some() || inside(setup) > number(VERSION)) && os::start(setup, if again { "--update" } else { "--update --silent" }).is_some() }
 /// A setup that brought this version, or an older one, is done with.
 pub fn tidy() { for f in std::fs::read_dir(folder()).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().into_owned(); if n.strip_prefix("Zakki-Setup-").and_then(|v| number(v.strip_suffix(".sig").unwrap_or(v).strip_suffix(".exe")?)) <= number(VERSION) { let _ = std::fs::remove_file(f.path()); } } let _ = std::fs::remove_dir(folder()); }
 
@@ -160,7 +169,7 @@ pub fn from_args(a: &[String]) -> Option<i32> {
     let secret = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".zakki-release").join("update.key");
     match a.get(1)?.as_str() {
         "--new-key" => { if secret.exists() { return Some(2); } let (s, p) = new_key()?; std::fs::create_dir_all(secret.parent()?).ok()?; Some((std::fs::write(&secret, s).is_err() || std::fs::write(a.get(2)?, p).is_err()) as i32) }
-        "--sign" => { let f = Path::new(a.get(2)?); let s = sign(&std::fs::read(&secret).ok()?, &std::fs::read(f).ok()?)?; std::fs::write(sig_of(f), s).ok()?; Some(!genuine(f) as i32) }
+        "--sign" => { let f = Path::new(a.get(2)?); let s = sign(&std::fs::read(&secret).ok()?, &std::fs::read(f).ok()?)?; std::fs::write(sig_of(f), s).ok()?; Some(!(genuine(f) && right(f, VERSION)) as i32) }
         _ => None,
     }
 }

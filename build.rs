@@ -70,7 +70,7 @@ fn resources(ico: &[u8]) -> Vec<u8> {
     let (hi, lo) = (v[0] << 16 | v[1], v[2] << 16);
     let fixed: Vec<u8> = [0xfeef_04bd, 0x10000, hi, lo, hi, lo, 0x3f, 0, 0x40004, 1, 0, 0, 0].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
     let text = |k: &str, s: &str| node(k, 1, s.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()).collect(), &[]);
-    let strings = [text("CompanyName", "invictus-1"), text("FileDescription", "Zakki"), text("FileVersion", &version), text("LegalCopyright", "MIT License"), text("OriginalFilename", "zakki.exe"), text("ProductName", "Zakki"), text("ProductVersion", &version)];
+    let strings = [text("CompanyName", "invictus-1"), text("FileDescription", "Zakki"), text("FileVersion", &version), text("LegalCopyright", "© 2026 invictus-1. GPLv3 with additional terms"), text("OriginalFilename", "zakki.exe"), text("ProductName", "Zakki"), text("ProductVersion", &version)];
     let table = node("StringFileInfo", 1, vec![], &[node("040904b0", 1, vec![], &strings)]);
     let lang = node("VarFileInfo", 1, vec![], &[node("Translation", 0, vec![0x09, 0x04, 0xb0, 0x04], &[])]);
     resource(&mut out, 16, 1, &node("VS_VERSION_INFO", 0, fixed, &[table, lang]));

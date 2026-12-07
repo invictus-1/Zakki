@@ -54,7 +54,9 @@ pub fn clip_picture(h: HWND) -> Option<(bool, Vec<u8>)> {
         out
     }
 }
-pub fn clip_set(h: HWND, s: &str) -> bool {
+/// Keeps what is on the clipboard out of Windows' clipboard history, and off the person's other devices.
+unsafe fn unseen() { let m = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4); if !m.is_null() && SetClipboardData(RegisterClipboardFormatW(wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr()), m).is_null() { GlobalFree(m); } }
+pub fn clip_set(h: HWND, s: &str, secret: bool) -> bool {
     unsafe {
         if !clip(h) { return false; }
         let u = wide(s);
@@ -66,13 +68,14 @@ pub fn clip_set(h: HWND, s: &str) -> bool {
             if !p.is_null() { std::ptr::copy_nonoverlapping(u.as_ptr(), p, u.len()); GlobalUnlock(m); ok = !SetClipboardData(CF_UNICODETEXT as u32, m).is_null(); }
             if !ok { GlobalFree(m); }
         }
+        if secret { unseen(); }
         CloseClipboard();
         ok
     }
 }
 
 /// Text in several shapes at once: plain, as a web page, and as RTF.
-pub fn clip_rich(h: HWND, s: &str, html: &[u8], rtf: Option<&str>) -> bool {
+pub fn clip_rich(h: HWND, s: &str, html: &[u8], rtf: Option<&str>, secret: bool) -> bool {
     unsafe {
         if !clip(h) { return false; }
         EmptyClipboard();
@@ -90,6 +93,7 @@ pub fn clip_rich(h: HWND, s: &str, html: &[u8], rtf: Option<&str>) -> bool {
         let ok = put(CF_UNICODETEXT as u32, &wide(s).iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>());
         put(RegisterClipboardFormatW(wide("HTML Format").as_ptr()), html);
         if let Some(r) = rtf { put(RegisterClipboardFormatW(wide("Rich Text Format").as_ptr()), format!("{r}\0").as_bytes()); }
+        if secret { unseen(); }
         CloseClipboard();
         ok
     }
@@ -161,9 +165,11 @@ pub fn set_notes(p: &Path) -> io::Result<()> { write(&home().join(WHERE), false,
 /// Another window may have moved them.
 pub fn notes_again() { *NOTES.write().unwrap() = None; }
 pub fn run(h: HWND, verb: &str, file: &str, args: &str) -> bool { com(); let a = wide(args); unsafe { ShellExecuteW(h, wide(verb).as_ptr(), wide(file).as_ptr(), if args.is_empty() { null() } else { a.as_ptr() }, null(), SW_SHOWNORMAL) as isize > 32 } }
+/// A program of Windows itself. A bare name would also be looked for where a stranger's file was opened.
+pub fn windows(p: &str) -> PathBuf { let mut b = [0u16; 300]; let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(b.as_mut_ptr(), 300) }; (if n > 0 && n < 300 { PathBuf::from(text(&b)) } else { "C:\\Windows".into() }).join(p) }
 /// Only what a browser or a mail program opens. A note could link to anything, even a program.
 pub fn web(h: HWND, url: &str) -> bool { let u = url.to_lowercase(); let full = if u.starts_with("www.") { format!("https://{url}") } else { url.to_string() }; (u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || u.starts_with("www.")) && run(h, "open", &full, "") }
-pub fn reveal(h: HWND, p: &Path) { run(h, "open", "explorer.exe", &if p.is_dir() { format!("\"{}\"", p.display()) } else { format!("/select,\"{}\"", p.display()) }); }
+pub fn reveal(h: HWND, p: &Path) { run(h, "open", &windows("explorer.exe").to_string_lossy(), &if p.is_dir() { format!("\"{}\"", p.display()) } else { format!("/select,\"{}\"", p.display()) }); }
 /// To the Recycle Bin, so it can come back.
 pub fn recycle(p: &Path) -> bool {
     let mut f = wpath(p);
@@ -285,11 +291,26 @@ pub fn write(path: &Path, flush: bool, mut f: impl FnMut(&mut dyn io::Write) -> 
     let put = |file: fs::File, f: &mut dyn FnMut(&mut dyn io::Write) -> io::Result<()>| -> io::Result<()> { let mut w = io::BufWriter::with_capacity(1 << 16, file); f(&mut w)?; let file = w.into_inner().map_err(|e| e.into_error())?; if flush { file.sync_all()?; } Ok(()) };
     let old = fs::metadata(path).ok();
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) { return Err(io::ErrorKind::PermissionDenied.into()); }
-    if old.is_some() && names(path) > 1 { return put(fs::File::create(path)?, &mut f); }
+    // Into the same file: only once all of it is written down somewhere else. What is written may even come from that file.
+    let into = |f: &mut dyn FnMut(&mut dyn io::Write) -> io::Result<()>| -> io::Result<()> {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let mut to = fs::OpenOptions::new().write(true).open(path)?;
+        let spare = home().join(format!("write-{}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        if let Err(e) = fs::File::create(&spare).and_then(|s| put(s, f)) { let _ = fs::remove_file(&spare); return Err(e); }
+        // If this goes wrong, the spare file stays: it has everything.
+        let mut from = fs::File::open(&spare)?;
+        to.set_len(0)?;
+        io::copy(&mut from, &mut to)?;
+        if flush { to.sync_all()?; }
+        drop(from);
+        let _ = fs::remove_file(&spare);
+        Ok(())
+    };
+    if old.is_some() && names(path) > 1 { return into(&mut f); }
     let mut tmp = path.file_name().unwrap_or_default().to_os_string();
     tmp.push(format!(".{}~zakki", std::process::id()));
     let tmp = path.with_file_name(tmp);
-    let file = match fs::File::create(&tmp) { Ok(f) => f, Err(e) if old.is_some() => return match fs::OpenOptions::new().write(true).truncate(true).open(path) { Ok(file) => put(file, &mut f), Err(_) => Err(e) }, Err(e) => return Err(e) };
+    let file = match fs::File::create(&tmp) { Ok(f) => f, Err(e) if old.is_some() => return match fs::OpenOptions::new().write(true).open(path) { Ok(_) => into(&mut f), Err(_) => Err(e) }, Err(e) => return Err(e) };
     let done = put(file, &mut f).and_then(|_| {
         if old.is_none() { return fs::rename(&tmp, path); }
         let (a, b) = (wpath(path), wpath(&tmp));

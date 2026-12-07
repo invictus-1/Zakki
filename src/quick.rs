@@ -129,6 +129,7 @@ fn look(h: HWND) {
     os::notes_again();
     let v = day::due();
     ring::add(&v);
+    if !v.is_empty() { stick::tell(ring::WM_DUE, 0); }
     // On the whole screen a game or a film comes first: then only Windows tells of it, as quietly as it likes.
     let waits = ring::any() && ring::busy();
     if ring::any() && !waits { hide(h); if !v.is_empty() || !ring::open() { ring::show(); } }

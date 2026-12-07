@@ -279,37 +279,69 @@ pub fn detect(t: &str) -> Option<usize> {
     if t.starts_with(['{', '[']) && t.ends_with(['}', ']']) && crate::tools::json(t, 0).is_ok() { return Some(by_id("json")); }
     static RULES: OnceLock<Vec<(&str, usize, fancy_regex::Regex)>> = OnceLock::new();
     let rules = RULES.get_or_init(|| [
-        ("rust", 1, r"\bfn \w+\s*[(<]|\blet mut\b|^\s*impl\b.*\{|->\s*[\w&<]+.*\{|\b(?:println|vec|format|assert|assert_eq)!\(|^\s*(?:pub )?use [\w:]+(?:::|;)|^#!?\[\w+|\bmatch \w.*\{$"),
+        ("rust", 1, r"\bfn \w+\s*[(<]|\blet mut\b|^[ \t]*impl\b.*\{|->\s*[\w&<]+.*\{|\b(?:println|vec|format|assert|assert_eq)!\(|^[ \t]*(?:pub )?use [\w:]+(?:::|;)|^#!?\[\w+|\bmatch \w.*\{$"),
         ("js", 1, r"\b(?:const|let|var) [\w{\[][^=\n]* =(?!=)|\) =>|=> \{|\bfunction\b\s*\w*\(|===|!==|\bconsole\.\w+\(|^import .* from ['\x22]|\bdocument\.\w+|\brequire\(['\x22]"),
         ("ts", 2, r"^(?:export )?(?:interface|type) \w+(?:<.*>)? [={]|\b(?:const|let) \w+: \w+|\w\??: (?:string|number|boolean)\b|\bas const\b"),
         ("csharp", 2, r"^using [\w.]+;|^namespace [\w.]+|\bpublic (?:static|class|void|async|override)\b|\bConsole\.\w+\(|\bstring\[\] args"),
         ("java", 2, r"^import java[\w.]*;|^package [\w.]+;|\bpublic static void main|\bSystem\.out\.\w+\(|@Override"),
         ("cpp", 2, r"^#include\s*<\w+>|\bstd::\w+|\bcout\s*<<|^template\s*<|^using namespace "),
         ("c", 2, r"^#include\s*[<\x22]\w[\w/]*\.h[>\x22]|^#define \w+|\bint main\(|\bprintf\(\x22"),
-        ("python", 1, r"^\s*(?:async )?def \w+\(.*\).*:\s*$|^\s*(?:if|for|while|with|elif|class|try|except)\b.*:\s*$|^(?:import [\w., ]+|from [\w.]+ import .+)$|\bprint\(|\bself\.\w+|^if __name__"),
+        ("python", 1, r"^[ \t]*(?:async )?def \w+\(.*\).*:\s*$|^[ \t]*(?:if|for|while|with|elif|class|try|except)\b.*:\s*$|^(?:import [\w., ]+|from [\w.]+ import .+)$|\bprint\(|\bself\.\w+|^if __name__"),
         ("html", 1, r"</\w+>|<\w+(?: [\w-]+=\x22[^\x22]*\x22)+|<(?:br|hr|meta|link|img)\b[^>]*>"),
-        ("css", 1, r"^\s*[.#:@*]?[\w-]+[^{}\n;()]*\{\s*$|^\s*[\w-]+:\s[^;\n{]+;\s*$"),
-        ("sql", 3, r"^\s*\(?(?i:select\b[^;]{1,400}?\bfrom\b\s+\w|insert into \w|create (?:or replace )?(?:table|view|index|procedure|function) \w|alter table \w|update \w+ set |delete from \w|drop table \w)"),
+        ("css", 1, r"^[ \t]*[.#:@*]?[\w-]+[^{}\n;()]*\{\s*$|^[ \t]*[\w-]+:\s[^;\n{]+;\s*$"),
+        ("sql", 3, r"^[ \t]*\(?(?:SELECT\b[^;]{1,400}?\bFROM\b\s+\w|INSERT INTO \w|CREATE (?:OR REPLACE )?(?:TABLE|VIEW|INDEX|PROCEDURE|FUNCTION) \w|ALTER TABLE \w|UPDATE \w+ SET |DELETE FROM \w|DROP TABLE \w)|^[ \t]*\(?(?i:select\b[^;]{1,400}?\bfrom\b\s+\w|insert into \w|create (?:or replace )?(?:table|view|index|procedure|function) \w|alter table \w|update \w+ set |delete from \w|drop table \w)[^;]{0,400};"),
         ("go", 2, r"^package \w+$|^func (?:\(.*\) )?\w+\(|\w+ := |\bfmt\.\w+\(|^import \("),
-        ("bash", 2, r"^\s*(?:sudo |apt |apt-get |export \w+=|source )|\$\{?\w+\}?.*\bthen$|^\s*(?:fi|done|esac)$|^\s*if \[\[? "),
-        ("powershell", 2, r"^\s*\$\w+ = |\b(?:Get|Set|New|Remove|Write|Start|Stop|Invoke|Import)-[A-Z]\w+|\bparam\s*\("),
-        ("batch", 2, r"(?i)^@?echo off|^set \w+=|%~?\w+%|^\s*goto :?\w+"),
-        ("lua", 2, r"^\s*local \w+(?:, \w+)* =|^\s*(?:local )?function [\w.:]*\(.*\)\s*$|\bthen$"),
+        ("bash", 2, r"^[ \t]*(?:sudo |apt |apt-get |export \w+=|source )|\$\{?\w+\}?.*\bthen$|^[ \t]*(?:fi|done|esac)$|^[ \t]*if \[\[? "),
+        ("powershell", 2, r"^[ \t]*\$\w+ = |\b(?:Get|Set|New|Remove|Write|Start|Stop|Invoke|Import)-[A-Z]\w+|\bparam\s*\("),
+        ("batch", 2, r"(?i)^@?echo off|^set \w+=|%~?\w+%|^[ \t]*goto :?\w+"),
+        ("lua", 2, r"^[ \t]*local \w+(?:, \w+)* =|^[ \t]*(?:local )?function [\w.:]*\(.*\)\s*$|\bthen$"),
         ("ini", 1, r"^\[[\w. -]+\]\s*$|^[\w.-]+\s*=\s*\S.*$"),
-        ("yaml", 1, r"^\s*(?:- )?[\w-]+:(?: [\w\x22'./\[{-].*)?$"),
+        ("yaml", 1, r"^[ \t]*(?:- )?[\w-]+:(?: [\w\x22'./\[{-].*)?$"),
         ("diff", 2, r"^@@ -\d+|^diff --git|^\+\+\+ |^--- "),
-        ("ruby", 2, r"^\s*def \w+[?!]?(?:\(.*\))?$|\bdo \|\w+|^require ['\x22]|\bputs "),
+        ("ruby", 2, r"^[ \t]*def \w+[?!]?(?:\(.*\))?$|\bdo \|\w+|^require ['\x22]|\bputs "),
     ].into_iter().map(|(id, w, r)| (id, w, fancy_regex::Regex::new(&format!("(?m){r}")).expect(id))).collect());
     let lines = t.lines().filter(|l| !l.trim().is_empty()).count();
     let mut best = ("", 0, 0);
     for (id, w, r) in rules {
-        let n = r.find_iter(t).take(400).filter(|m| m.is_ok()).count();
+        let n = r.find_iter(t).map_while(|m| m.ok()).take(400).count();
         if n * w > best.1 { best = (id, n * w, n); }
     }
     // Lists such as "Milk: 2" and "a = b" are ordinary in notes, so those two need more.
     let loose = matches!(best.0, "yaml" | "ini");
     let ok = if loose { best.2 >= 4 && best.2 * 10 >= lines * 9 && !t.contains("- [") && t.lines().all(|l| l.len() < 120) && !t.lines().any(|l| l.ends_with('.')) } else { best.1 >= 3 && best.2 * 12 >= lines };
     ok.then(|| by_id(best.0))
+}
+
+/// How the text in a .txt file wants to be shown.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Txt { Words, /** Words that are lined up with spaces, so every letter must be as wide. */ Even, /** Meant for a program, though it is no language. */ Rough, Code(usize) }
+/// Whether a name is that of a text file that people write in.
+pub fn txt_name(name: &str) -> bool { name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("text")) }
+/// Code is only code here if most of its lines look like it. A few commands among words are still notes.
+pub fn txt(name: &str, t: &str) -> Txt {
+    let n = name.to_lowercase();
+    if n.starts_with("requirements") || n.starts_with("constraints") || matches!(n.as_str(), "robots.txt" | "ads.txt" | "humans.txt" | "llms.txt") { return Txt::Rough; }
+    let t = t[..crate::buf::floor(t, 20_000)].trim_start_matches('\u{feff}');
+    let lines: Vec<&str> = t.lines().filter(|l| !l.trim().is_empty()).collect();
+    let most = |f: &dyn Fn(&str) -> bool, of: usize, all: usize| lines.iter().filter(|l| f(l)).count() * all >= lines.len() * of;
+    // 2026-12-07 10:31:05 or [10:31:05.120] at the start of nearly every line.
+    let timed = |l: &str| { let h: Vec<u8> = l.bytes().take(40).collect(); let at = h.windows(8).position(|w| w[2] == b':' && w[5] == b':' && [0, 1, 3, 4, 6, 7].iter().all(|i| w[*i].is_ascii_digit())); at.is_some_and(|i| h[..i].iter().all(|c| !c.is_ascii_alphabetic() || *c == b'T')) };
+    if lines.len() >= 4 && most(&timed, 7, 10) { return Txt::Code(by_id("log")); }
+    if let Some(l) = detect(t) {
+        let id = LANGS[l].id;
+        // A first line such as <?xml, and JSON that reads well, leave no doubt.
+        let sure = id == "json" || by_file("", lines.first().unwrap_or(&"")).is_some();
+        let codey = |l: &str| {
+            let s = l.trim();
+            let item = s.starts_with("- ") || s.starts_with("* ") || s.starts_with("• ") || s.starts_with(|c: char| c.is_ascii_digit());
+            !item && (s.ends_with([';', '{', '}', ')', ',', '>', '\\', '(', '[', ']']) || s.len() != l.trim_end().len() || [" = ", " := ", "()", "==", "=>", "->", "+=", "::", "</"].iter().any(|w| s.contains(w)) || s.starts_with(['#', '$', '@', '<', '%']) || s.starts_with("//") || s.starts_with("--") || ["import ", "from ", "def ", "class ", "return ", "export ", "local ", "sudo ", "echo ", "set ", "if [", "fi", "done", "end", "else", "esac"].iter().any(|w| s.starts_with(w)) && !s.ends_with('.'))
+        };
+        let plain = match id { "yaml" => false, "ini" => lines.iter().any(|l| l.starts_with('[') && l.trim_end().ends_with(']')), "diff" => true, _ => most(&codey, 6, 10) };
+        if sure || plain { return Txt::Code(l); }
+    }
+    // Columns, boxes and pictures made of letters.
+    let drawn = |l: &str| { let s = l.trim(); s.contains("   ") || s.contains('\t') || s.contains(|c| matches!(c, '\u{2500}'..='\u{259f}')) || s.starts_with("+--") || s.starts_with("|") && s.ends_with("|") && s.len() > 2 };
+    if lines.iter().filter(|l| drawn(l)).count() >= 3 && most(&drawn, 15, 100) { Txt::Even } else { Txt::Words }
 }
 
 // ---- colouring ----
@@ -330,7 +362,7 @@ fn ident(c: u8) -> bool { c.is_ascii_alphanumeric() || c == b'_' || c >= 128 }
 pub fn paint(lang: usize, s: &str, st: u32, out: &mut Runs) -> u32 {
     let l = &LANGS[lang];
     // Nobody reads the colours of a line this long.
-    let b = &s.as_bytes()[..s.len().min(20_000)];
+    let b = &s.as_bytes()[..crate::buf::floor(s, 20_000)];
     let end = match l.kind {
         Kind::Text | Kind::Note => 0,
         Kind::Code => code(lang, b, 0, st, out),
@@ -659,6 +691,26 @@ pub fn outline(lang: usize, s: &str) -> Option<(usize, String)> {
     (!x.is_empty() && kind != Some(&KEY) && body && !x.starts_with(|c: char| c.is_ascii_digit()) && !r.starts_with('.') && !matches!(r.split(' ').next(), Some("return" | "else" | "if" | "throw" | "new" | "await" | "case" | "for" | "while" | "let" | "const" | "var" | "match" | "switch" | "with" | "use" | "using")) && (typed || pad > 0) && pad <= 12).then_some((pad / 4, x))
 }
 
+#[cfg(test)]
+mod txt_tests {
+    use super::*;
+    fn id(t: &str) -> &'static str { match txt("a.txt", t) { Txt::Code(l) => LANGS[l].id, Txt::Words => "words", Txt::Even => "even", Txt::Rough => "rough" } }
+    #[test]
+    fn notes_stay_notes() {
+        for t in ["", "Milk: 2\nEggs: 12\nBread: 1\nTea: 3\nRice: 4", "todo for the trip:\n- call Ana\n- if it rains:\n- buy tickets\nwith the others:\nfor later:\nif there is time:\nread the book",
+            "To fix the sound I ran Get-Service and then Restart-Service.\nIt worked after the second try.\nAsk about it next time.\nAlso Start-Sleep was needed once.", "Game ideas\n1. A lantern that talks (maybe)\n2. A map (hand drawn)\n3. Music by Sam (ask)\nselect a hero from the list, then update the score\nreally long line about nothing in particular that goes on and on",
+            "- fix the fn main() thing\n- let mut is needed\n- vec![] or not\n- use std::fs; maybe\nThat is all for today.", "a = apples\nb = bananas\nc = cherries\nd = dates\ne = elderberries", "買い物\n牛乳\n卵\n明日は早く起きる。", "09:30 woke up\n10:15 tea\n12:00 lunch\n15:45 walk\n"] { assert_eq!(id(t), "words", "{t}"); }
+    }
+    #[test]
+    fn code_is_code() {
+        for (want, t) in [("rust", "use std::fs;\n\nfn main() {\n    let mut n = 0;\n    for i in 0..9 {\n        n += i;\n    }\n    println!(\"{n}\");\n}\n"), ("python", "import os\n\ndef go(a):\n    for f in os.listdir(a):\n        print(f)\n    return 1\n\ngo('.')\n"),
+            ("json", "{\"a\": 1, \"b\": [1, 2, 3]}"), ("xml", "<?xml version=\"1.0\"?>\n<a>one</a>"), ("batch", "@echo off\nset A=1\necho %A%\ngoto end\n:end"), ("ini", "[video]\nwidth=1920\nheight=1080\nfull=1\nvsync=0\n"),
+            ("log", "2026-12-07 10:31:05 started\n2026-12-07 10:31:06 ready\n2026-12-07 10:31:09 error: no file\n2026-12-07 10:32:00 stopped"), ("log", "[10:31:05.120] a\n[10:31:06.120] b\n[10:31:07.120] c\n[10:31:08.120] d"),
+            ("js", "const a = 1;\nconst b = (x) => {\n  return x + a;\n};\nconsole.log(b(2));\n")] { assert_eq!(id(t), want, "{t}"); }
+        assert_eq!(id("Name      Price     Left\nTea       3         12\nRice      4         9\nMilk      1         0"), "even");
+        assert_eq!(txt("requirements-dev.txt", "flask==2\n"), Txt::Rough);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

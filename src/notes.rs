@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::HWND;
 
 /// What is in a note, besides its words.
 #[derive(Default, Clone, Debug, PartialEq)]
-pub struct Scan { /** Open ones: the line, and all of it. */ pub tasks: Vec<(usize, String)>, pub tags: Vec<String>, /** Where its links go, in small letters. */ pub links: Vec<String>, /** Lines with a reminder in them. */ pub due: Vec<String> }
+pub struct Scan { /** Open ones: the line, and all of it. */ pub tasks: Vec<(usize, String)>, pub tags: Vec<String>, /** Where its links go, in small letters. */ pub links: Vec<String>, /** Lines with a reminder in them. */ pub due: Vec<String>, /** The note could not be read just now, so nothing is known about it. */ pub unread: bool }
 pub fn scan(text: &str) -> Scan {
     let (mut o, mut st) = (Scan::default(), 0);
     for (i, s) in text.lines().enumerate() {
@@ -13,7 +13,7 @@ pub fn scan(text: &str) -> Scan {
         st = md::next(s, st);
         if matches!(k, md::Line::Code | md::Line::Fence(_)) || s.len() > 4000 { continue; }
         if k == md::Line::Task(false) { o.tasks.push((i, s.trim().into())); }
-        if k != md::Line::Task(true) && s.contains('@') && day::find(s).is_some() { o.due.push(s.trim().replace('\t', " ")); }
+        if k != md::Line::Task(true) && s.contains('@') && day::find(s).is_some() { o.due.push(day::plain_line(s)); }
         if !s.contains(['#', '[']) { continue; }
         for p in md::spans(s, n) { match p.style {
             md::Style::Tag => { let t = s[p.b + 1..p.c].trim_end_matches('/').to_string(); if !t.is_empty() && !o.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) { o.tags.push(t); } }
@@ -170,6 +170,17 @@ impl App {
         match done { Some((1, _)) => { for n in &mut self.notes { if find::same(&n.path, p) { std::sync::Arc::make_mut(&mut n.scan).tasks.retain(|x| x.0 != line); } } self.say("Done"); } _ => self.say("That task is not there any more") }
         self.read_notes();
     }
+    /// Takes the time out of a line, so it no longer reminds. The words stay.
+    pub fn unremind(&mut self, p: &Path, text: &str) {
+        let done = self.change(p, |t| {
+            let mut at = 0;
+            let mut st = 0;
+            for s in t.split_inclusive('\n') { let l = s.trim_end_matches(['\r', '\n']); let code = md::in_code(st).is_some(); st = md::next(l, st); if !code && day::plain_line(s) == text { return day::cut(s).map(|r| (at + r.start..at + r.end, String::new())).into_iter().collect(); } at += s.len(); }
+            vec![]
+        });
+        if matches!(done, Some((1, _))) { self.due.retain(|d| d.path != p || d.line != text); self.say("Reminder removed. Its line is still in the note."); } else { self.say("That reminder could not be removed. Open its note to change it."); }
+        self.read_notes();
+    }
     /// A task that comes again stays open for the next time. True if this is one.
     pub fn comes_again(&mut self, s: &str) -> bool {
         let Some(a) = day::again(s) else { return false };
@@ -227,7 +238,7 @@ impl App {
         let (mut n, mut undo) = (0, vec![]);
         for p in v { if let Some((k, b)) = self.change(&p, |t| relinked(t, &l, new)) { if k > 0 { n += 1; undo.extend(b.map(|b| (p, b))); } } }
         if n == 0 { return; }
-        self.every.undo = undo;
+        self.every.undo = undo.into_iter().map(|(p, b)| undoable(p, b)).collect();
         self.tell("files", 0, false, format!("Links to “{old}” now say “{new}”, in {n} note{}.", if n == 1 { "" } else { "s" }), &[("Undo", "undo-files")]);
         self.read_notes();
     }

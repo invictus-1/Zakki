@@ -104,6 +104,8 @@ pub fn markup(s: &str, step: usize, html: bool) -> Result<String, usize> {
                 let mut d = 0;
                 let mut mix = false;
                 for (u, _) in &v[k + 1..] { match u { T::Open(..) => { if d == 0 && inline(u) { mix = true; } d += 1; } T::Close(..) => { if d == 0 { break; } d -= 1; } _ if d == 0 && inline(u) => mix = true, _ => {} } if mix { break; } }
+                // Spaces that are all there is in an element are its value.
+                if !html { if let (Some((T::Text(s), _)), Some((T::Close(..), _))) = (v.get(k + 1), v.get(k + 2)) { mix |= !s.is_empty() && !s.contains('\n'); } }
                 if !mixed { pad(&mut out, stack.len(), &mut fresh); }
                 out.push_str(tag);
                 stack.push((n, *i, mix || mixed));
@@ -117,8 +119,7 @@ pub fn markup(s: &str, step: usize, html: bool) -> Result<String, usize> {
             }
             T::Alone(_, tag) => { if !mixed { pad(&mut out, stack.len(), &mut fresh); } out.push_str(tag); }
             T::Text(s) => if mixed {
-                let only = matches!(v.get(k + 1), Some((T::Close(..), _))) && matches!(v.get(k.wrapping_sub(1)), Some((T::Open(..), _)));
-                if only && !html { out.push_str(if s.contains('\n') { s } else { s.trim() }); } else { out.push_str(s); }
+                out.push_str(s);
             } else if !s.trim().is_empty() { pad(&mut out, stack.len(), &mut fresh); out.push_str(s.trim()); },
         }
         k += 1;
@@ -178,7 +179,14 @@ pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
 pub fn lines(id: &str, v: &[&str], tab: usize) -> Option<Vec<String>> {
     let own = |s: &&str| s.to_string();
     let sorted = |f: &dyn Fn(&&str, &&str) -> std::cmp::Ordering| { let mut v = v.to_vec(); v.sort_by(|a, b| f(a, b)); v.iter().map(own).collect() };
-    let num = |s: &str| -> f64 { let t = s.trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-'); t[..t.find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '.'))).unwrap_or(t.len())].parse().unwrap_or(f64::INFINITY) };
+    // The first number in the line. The dash in img-10 is no minus, and the comma in 1,200 is no end.
+    let num = |s: &str| -> f64 {
+        let Some(i) = s.find(|c: char| c.is_ascii_digit()) else { return f64::INFINITY };
+        let (b, mut t, mut k, mut dot) = (s.as_bytes(), String::new(), i, false);
+        while k < b.len() { match b[k] { c if c.is_ascii_digit() => t.push(c as char), b'.' if !dot && b.get(k + 1).is_some_and(|c| c.is_ascii_digit()) => { dot = true; t.push('.'); } b',' if !dot && b.len() >= k + 4 && b[k + 1..k + 4].iter().all(|c| c.is_ascii_digit()) && !b.get(k + 4).is_some_and(|c| c.is_ascii_digit()) => {} _ => break } k += 1; }
+        let minus = s[..i].ends_with('-') && !s[..i - 1].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ')'));
+        t.parse().map_or(f64::INFINITY, |n: f64| if minus { -n } else { n })
+    };
     Some(match id {
         "sort" => sorted(&|a, b| natural(a, b).then_with(|| a.cmp(b))),
         "sort-down" => sorted(&|a, b| natural(b, a).then_with(|| b.cmp(a))),
@@ -202,10 +210,13 @@ pub fn letters(id: &str, s: &str) -> Option<String> {
         "upper" => s.to_uppercase(),
         "lower" => s.to_lowercase(),
         "title" | "sentence" => {
-            let (mut up, mut out) = (true, String::with_capacity(s.len()));
+            // A full stop only ends a sentence if there is room behind it, not in example.com.
+            let (mut up, mut stop, mut out) = (true, false, String::with_capacity(s.len()));
             for c in s.chars() {
-                if c.is_alphanumeric() { if up { out.extend(c.to_uppercase()); } else { out.extend(c.to_lowercase()); } up = false; }
-                else { out.push(c); if id == "title" { up = !matches!(c, '\'' | '’'); } else if matches!(c, '.' | '!' | '?' | '\n' | '。') { up = true; } }
+                if c.is_alphanumeric() { if up { out.extend(c.to_uppercase()); } else { out.extend(c.to_lowercase()); } (up, stop) = (false, false); }
+                // An accent of its own belongs to the letter before it.
+                else if matches!(c, '\u{300}'..='\u{36f}') { out.push(c); }
+                else { out.push(c); if id == "title" { up = !matches!(c, '\'' | '’'); } else if matches!(c, '\n' | '。') || stop && c.is_whitespace() { up = true; } else if matches!(c, '.' | '!' | '?') { stop = true; } }
             }
             out
         }

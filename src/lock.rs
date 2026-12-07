@@ -83,6 +83,8 @@ impl App {
         crate::past::forget(&old);
         let gone = std::fs::remove_file(&old).is_ok();
         store::forget(id);
+        // Tabs of this note that were closed before have its text in their undo steps.
+        self.closed.retain(|c| { let mine = store::unpack(&c.0).is_some_and(|(d, _)| d.path.as_ref().is_some_and(|p| find::same(p, &old))); if mine { store::forget(c.1); } !mine });
         self.set.recent.retain(|r| !find::same(r, &old));
         self.set.pins.retain(|r| !find::same(r, &old));
         self.set.save();
@@ -92,7 +94,8 @@ impl App {
         self.guard();
         self.read_notes();
         self.after.push(After::Keep);
-        if gone { self.tell("shut", id, false, "Locked. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name and its pictures can still be seen.", &[("Close it now", "lock-now")]); } else { self.tell("shut", id, true, format!("A locked copy was made, but the old file could not be deleted: {}", old.display()), &[]); }
+        let zips = std::fs::read_dir(self.backups()).is_ok_and(|mut d| d.next().is_some());
+        if gone { self.tell("shut", id, false, format!("Locked. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name and its pictures can still be seen.{}", if zips { " Backups made before now still have it without a password." } else { "" }), &[("Close it now", "lock-now")]); } else { self.tell("shut", id, true, format!("A locked copy was made, but the old file could not be deleted: {}", old.display()), &[]); }
     }
     fn unlock(&mut self, pass: &str) {
         let i = self.cur;

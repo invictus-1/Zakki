@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "zakki"
-version = "1.9.1"
+version = "1.10.0"
 dependencies = [
  "encoding_rs",
  "fancy-regex",

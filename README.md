@@ -22,7 +22,7 @@ A *zakki* (雑記) is a notebook for whatever comes to mind.
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
 - **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
-- **Light.** On our test PC it is on screen in about 60 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
+- **Light.** On our test PC it is on screen in about 70 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
 
 For notes:
 
@@ -47,6 +47,7 @@ Small comforts:
 
 - **Sums.** Type `12*4=` in a note and press Tab for the answer.
 - **A small bar.** Bold, lists, tasks, reminders and more, one click away above notes and text files.
+- **Text files open like notes.** A `.txt` file has no line numbers, and long lines go on below. If it holds code, Zakki notices and shows it as code. One click changes it for that file, and Settings for all of them.
 - **Bold in text files too.** Format a `.txt` file and it stays plain text: other programs show the marks, Zakki shows the bold words.
 - **It asks first.** Closing a tab or Zakki with unsaved changes asks whether to save.
 - **The keys you know.** Ctrl+B, Ctrl+I and Ctrl+U for bold, italic and underline in notes, and Ctrl+K for a link.
@@ -125,4 +126,6 @@ Looking for updates is all Zakki does on the network. Nothing about you, your PC
 
 Rust with the MSVC tools: `cargo build --release`. `tools/release.sh` makes a signed setup, and needs the secret key.
 
-MIT licence. The fonts have [their own](assets/fonts/LICENSES.txt).
+## Licence
+
+Zakki is free software under the [GPLv3](LICENSE) with [additional terms](ADDITIONAL-TERMS.md): use it, change it and share it, but keep the credits, share your source, and don't pass it off as yours. Parts made by others keep their own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md). If you paid someone for Zakki, the money didn't go to the people who made it: the official copy is here.

@@ -7,7 +7,9 @@ pub enum Line { Text, Head(u8), Task(bool), Item, Number, Quote, Rule, Table, /*
 // What a line starts inside of: 0 nothing, otherwise a code block: its mark in bit 31, its language in 24.., that language's own state below.
 const IN: u32 = 1 << 31;
 pub fn in_code(st: u32) -> Option<(usize, u32)> { (st & IN != 0).then_some(((st >> 24 & 127) as usize, st & 0xff_ffff)) }
-fn fence(s: &str) -> Option<&str> { let t = s.trim_start(); (t.starts_with("```") || t.starts_with("~~~")).then(|| t[3..].trim_matches(['`', '~', ' '])) }
+fn fence(s: &str) -> Option<&str> { let t = s.trim_start(); // ```one line``` is only some code in a line. It opens nothing.
+    if t.starts_with("```") && t[3..].trim_start_matches('`').contains('`') { return None; }
+    (t.starts_with("```") || t.starts_with("~~~")).then(|| t[3..].trim_matches(['`', '~', ' '])) }
 pub fn next(s: &str, st: u32) -> u32 {
     match (in_code(st), fence(s)) {
         (Some(_), Some("")) => 0,

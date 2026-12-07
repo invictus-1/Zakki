@@ -26,7 +26,7 @@ impl App {
         let h = d.main().h;
         if d.locked || d.sels.len() > 1 || !d.main().empty() { return; }
         let l = d.buf.line_of(h);
-        let a = d.buf.line_start(l).max(d.buf.floor(h.saturating_sub(300)));
+        let a = d.buf.line_start(l).max(d.buf.floor(h.saturating_sub(400)));
         let line = d.buf.slice(a..h);
         let kind = LANGS[d.lang].kind;
         let (id, rev) = (d.id, d.rev);

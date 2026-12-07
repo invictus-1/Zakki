@@ -15,6 +15,13 @@ fn usual(lang: &str) -> String {
     let w = match lang { "python" => "python -u", "js" => "node", "ts" => "npx tsx", "powershell" => "powershell -File", "ruby" => "ruby", "perl" => "perl", "phtml" => "php", "lua" => "lua", "r" => "Rscript", "go" => "go run", "java" => "java", "rust" => return "cargo run".into(), "batch" => return "\"$(FULL_CURRENT_PATH)\"".into(), "html" => "start \"\"", _ => return String::new() };
     format!("{w} \"$(FULL_CURRENT_PATH)\"")
 }
+/// A file in this folder that has the name of the program which the line starts.
+fn imposter(line: &str, dir: Option<&Path>) -> Option<String> {
+    let w = line.split(' ').next().filter(|w| !w.is_empty() && !w.contains('"') && *w != "start")?;
+    let ends = std::env::var("PATHEXT").unwrap_or_default().to_lowercase();
+    let found = ends.split(';').chain([".com", ".exe", ".bat", ".cmd"]).filter(|e| e.starts_with('.')).map(|e| format!("{w}{e}")).find(|f| dir.is_some_and(|d| d.join(f).exists()));
+    found
+}
 /// The names are those of Notepad++.
 fn fill_in(s: &str, p: &Path, line: usize) -> String {
     let t = |o: Option<&OsStr>| o.unwrap_or_default().to_string_lossy().into_owned();
@@ -83,13 +90,15 @@ impl App {
         if (self.doc().dirty() || self.doc().gone) && !self.save(i) { return; }
         let d = self.doc();
         let (Some(p), key) = (d.path.clone(), LANGS[d.lang].id.to_string()) else { return };
+        // The command prompt looks in the file's own folder first, so a python.bat beside a script would run in Python's place.
+        if line == usual(&key) { if let Some(f) = imposter(line, p.parent()) { return self.say(format!("This folder has its own “{f}”, which would run instead. Nothing was started.")); } }
         self.set.runs.retain(|r| r.0 != key);
         if line != usual(&key) { self.set.runs.push((key, line.into())); }
         self.set.save();
         self.ran = Some((line.into(), own, id));
         let text = fill_in(line, &p, l);
         let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
-        let shell = |k: &str| { let mut c = Command::new("cmd.exe"); c.raw_arg(format!("/S {k} \"{text}\"")).current_dir(&dir); c };
+        let shell = |k: &str| { let mut c = Command::new(os::windows("System32\\cmd.exe")); c.raw_arg(format!("/S {k} \"{text}\"")).current_dir(&dir); c };
         if own { if shell("/K").creation_flags(NEW_WINDOW).spawn().is_err() { self.say("It could not be started"); } return; }
         self.stop_run();
         let Ok(mut c) = shell("/C").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return self.say("It could not be started") };
@@ -146,7 +155,7 @@ impl App {
     }
     pub fn running(&self) -> bool { self.run.as_ref().is_some_and(|r| r.pid != 0) }
     /// Stops the program that was started here, and everything it started.
-    pub fn stop_run(&mut self) { if let Some(r) = self.run.as_ref().filter(|r| r.pid != 0) { let _ = Command::new("taskkill.exe").args(["/T", "/F", "/PID", &r.pid.to_string()]).creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status(); } }
+    pub fn stop_run(&mut self) { if let Some(r) = self.run.as_ref().filter(|r| r.pid != 0) { let _ = Command::new(os::windows("System32\\taskkill.exe")).args(["/T", "/F", "/PID", &r.pid.to_string()]).creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status(); } }
 
     // ---- macros ----
 
@@ -271,5 +280,25 @@ mod tests {
     fn reads_consoles() {
         assert_eq!(plain("\x1b[31mred\x1b[0m ok\r\n50%\r100%\r\n日本\x07".as_bytes()), "red ok\n50%\n100%\n日本");
         assert_eq!(fill_in("a \"$(FULL_CURRENT_PATH)\" $(NAME_PART)$(EXT_PART):$(CURRENT_LINE)", Path::new("C:\\x y\\b.py"), 7), "a \"C:\\x y\\b.py\" b.py:7");
+    }
+}
+
+#[cfg(test)]
+mod strangers {
+    use super::*;
+    /// A folder that came with its own "python" does not get to run it.
+    #[test]
+    fn a_program_beside_the_script() {
+        let d = std::env::temp_dir().join(format!("zakki beside {}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let line = "python \"$(FULL_CURRENT_PATH)\"";
+        assert_eq!(imposter(line, Some(&d)), None);
+        std::fs::write(d.join("python.py"), "").unwrap();
+        std::fs::write(d.join("node.exe"), "").unwrap();
+        assert_eq!(imposter("ruby x", Some(&d)), None);
+        std::fs::write(d.join("Python.BAT"), "").unwrap();
+        assert!(imposter(line, Some(&d)).is_some() && imposter("node x", Some(&d)).is_some());
+        assert_eq!(imposter(line, None), None);
+        assert_eq!(imposter("\"C:\\a b\\x.exe\" y", Some(&d)), None);
     }
 }

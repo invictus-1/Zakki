@@ -134,7 +134,11 @@ impl App {
         if d.ro || d.locked { return self.say(RO); }
         // What is here now is kept too, so going back can be taken back.
         if let Some(p) = d.path.clone() { text(&p, d, true); }
-        let (t, n) = (enc::with_eol(&enc::read(&b, Some(d.enc)).buf.all().replace("\r\n", "\n"), d.eol), d.buf.len());
+        // The copy may be from before the file got another encoding.
+        let mut o = enc::read(&b, Some(d.enc).filter(|e| !enc::outgrew(*e, &b)));
+        if o.lossy { o = enc::read(&b, None); }
+        if o.hex { return self.say("That version could not be read"); }
+        let (t, n) = (enc::with_eol(&o.buf.all().replace("\r\n", "\n"), d.eol), d.buf.len());
         d.apply(vec![(0..n, t)], Then::Stay, Why::Other);
         self.hush("past", 0);
         self.after.push(After::Keep);

@@ -62,6 +62,8 @@ fn inline(s: &str, from: usize) -> String {
     }
     o + &safe(&s[i..])
 }
+/// A picture that is not simply a file on this PC.
+fn far(f: &str) -> bool { let f = f.trim().replace('\\', "/"); f.starts_with("//") || f.find(':').is_some_and(|i| i != 1) }
 /// A note as a web page would have it.
 pub fn note_html(text: &str) -> String {
     let (mut o, mut st, mut open) = (String::new(), 0, "");
@@ -78,7 +80,8 @@ pub fn note_html(text: &str) -> String {
             md::Line::Item | md::Line::Number => format!("<li{pad}>{}</li>", inline(s, n)),
             md::Line::Quote => format!("<div>{}</div>", inline(s, n)),
             md::Line::Rule => "<hr>\n".into(),
-            md::Line::Picture => md::picture(s).map_or(String::new(), |(a, f)| format!("<p><img src=\"{}\" alt=\"{}\" style=\"max-width:100%\"></p>\n", safe(f), safe(a))),
+            // A picture on the network would be fetched by whatever opens this, and tell its owner so.
+            md::Line::Picture => md::picture(s).map_or(String::new(), |(a, f)| if far(f) { format!("<p>{}</p>\n", safe(a)) } else { format!("<p><img src=\"{}\" alt=\"{}\" style=\"max-width:100%\"></p>\n", safe(f), safe(a)) }),
             md::Line::Table if md::divider(s) => String::new(),
             md::Line::Table => format!("<tr>{}</tr>", crate::notes::cells(s).into_iter().map(|c| format!("<td>{}</td>", inline(s[c].trim(), 0))).collect::<String>()),
             md::Line::Fence(true) => "<pre><code>".into(),

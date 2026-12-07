@@ -6,7 +6,7 @@ use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, P
 pub struct Set {
     /** Goes along with light and dark in Windows, with a theme for each. */ pub follow: bool, pub day: usize, pub night: usize, /** The answer to a sum is offered. */ pub sums: bool, /** The line being written stays in the middle. */ pub middle: bool, /** Bold and italic words in notes have colours. */ pub tint: bool, /** How wide the side panel is. */ pub side_w: f32, /** The small bar over notes and text. */ pub bar: bool, /** Asks before something unsaved is closed. */ pub ask: bool, /** Text files that show their bold words. */ pub styled: Vec<PathBuf>, /** What a link leads to shows under the mouse. */ pub peek: bool, /** The colour of highlights. */ pub hue: u8, /** A backup once a week, where to, and the day of the last one. */ pub backup: bool, pub backup_to: Option<PathBuf>, pub backed: i64,
     pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
-    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool, /** Earlier versions of files are kept. */ pub past: bool, /** Before a password is pasted into a note. */ pub warn: bool, /** Marks for what changed since the last commit. */ pub git: bool, /** Table files with their columns lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool,
+    pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool, /** Earlier versions of files are kept. */ pub past: bool, /** Before a password is pasted into a note. */ pub warn: bool, /** Marks for what changed since the last commit. */ pub git: bool, /** Table files with their columns lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool, /** Text files look like notes. */ pub soft: bool, /** Text files for which that was chosen by hand. */ pub as_note: Vec<(PathBuf, bool)>,
     pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
     pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>, /** Folders beside the first one. */ pub more: Vec<PathBuf>,
     /** What runs a file of each language. */ pub runs: Vec<(String, String)>, /** Notepad++'s tabs were offered. */ pub offered: bool, pub rect: Option<[i32; 4]>, pub max: bool, pub top: bool, pub sign: (String, String),
@@ -15,7 +15,7 @@ pub struct Set {
 pub const SIDE_W: f32 = 232.0;
 pub const SIDE_LEAST: f32 = 176.0;
 pub const SIDE_MOST: f32 = 640.0;
-impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, bar: true, ask: true, styled: vec![], peek: true, hue: 0, backup: false, backup_to: None, backed: 0, theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, bar: true, ask: true, styled: vec![], peek: true, hue: 0, backup: false, backup_to: None, backed: 0, theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, soft: true, as_note: vec![], look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
@@ -29,7 +29,7 @@ impl Set {
                 "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
                 "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
                 "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(5),
-                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on, "pairs" => s.pairs = on, "hints" => s.hints = on, "spell" => s.spell = on, "tabs_side" => s.tabs_side = on, "past" => s.past = on, "warn" => s.warn = on, "git" => s.git = on, "sheet" => s.sheet = on, "swatch" => s.swatch = on,
+                "insert" => s.insert = on, "tidy" => s.tidy = on, "detect" => s.detect = on, "quick" => s.quick = on, "back" => s.back = on, "words" => s.words = on, "pairs" => s.pairs = on, "hints" => s.hints = on, "spell" => s.spell = on, "tabs_side" => s.tabs_side = on, "past" => s.past = on, "warn" => s.warn = on, "git" => s.git = on, "sheet" => s.sheet = on, "swatch" => s.swatch = on, "soft" => s.soft = on, "as_note" => s.as_note.push((v.into(), true)), "as_code" => s.as_note.push((v.into(), false)),
                 "look" => s.look = on, "by_itself" => s.by_itself = on, "looked" => s.looked = v.parse().unwrap_or(0), "spaces" => s.spaces = on, "tab" => s.tab = v.parse().unwrap_or(4).clamp(1, 16),
                 "npp" => s.npp = on, "offered" => s.offered = on, "max" => s.max = on, "top" => s.top = on,
                 "recent" => s.recent.push(v.into()), "pin" => s.pins.push(v.into()), "folder" => s.folder = Some(v.into()), "more" => s.more.push(v.into()),
@@ -50,6 +50,8 @@ impl Set {
         o += &format!("follow={}\nday={}\nnight={}\nsums={}\nmiddle={}\ntint={}\nside_w={}\nbar={}\nask={}\n", b(self.follow), theme::of(self.day).0.id, theme::of(self.night).0.id, b(self.sums), b(self.middle), b(self.tint), self.side_w.round(), b(self.bar), b(self.ask));
         o += &format!("peek={}\nhue={}\nbackup={}\nbacked={}\n", b(self.peek), self.hue, b(self.backup), self.backed);
         if let Some(p) = &self.backup_to { o += &format!("backup_to={}\n", p.display()); }
+        o += &format!("soft={}\n", b(self.soft));
+        for (p, n) in &self.as_note { o += &format!("{}={}\n", if *n { "as_note" } else { "as_code" }, p.display()); }
         for p in &self.styled { o += &format!("styled={}\n", p.display()); }
         o += &format!("pairs={}\nhints={}\nspell={}\ntabs_side={}\npast={}\nwarn={}\ngit={}\nsheet={}\nswatch={}\n", b(self.pairs), b(self.hints), b(self.spell), b(self.tabs_side), b(self.past), b(self.warn), b(self.git), b(self.sheet), b(self.swatch));
         for p in &self.more { o += &format!("more={}\n", p.display()); }
@@ -107,6 +109,7 @@ pub fn save(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
     if let Some(c) = bad { return Err(Wrong::Char(c)); }
     if let Some(dir) = p.parent() { let _ = fs::create_dir_all(dir); }
     let (enc, buf) = (d.enc, d.buf.clone());
+    if buf.broken() { return Err(Wrong::Io(io::ErrorKind::UnexpectedEof.into())); }
     os::write(p, true, |w| {
         let mut e = Ok(());
         let mark = enc.encode("").unwrap_or_default();
@@ -118,6 +121,8 @@ pub fn save(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
         if buf.broken() { return Err(io::ErrorKind::UnexpectedEof.into()); }
         Ok(())
     }).map_err(Wrong::Io)?;
+    // It was written into the same file, so the pages are in other places now.
+    if buf.broken() { if let Ok(o) = enc::open(p, Some(enc)) { if o.buf.len() == d.buf.len() { d.buf = o.buf; } } }
     d.disk = disk(p);
     d.gone = false;
     d.set_saved();
@@ -136,7 +141,9 @@ pub fn file_name(title: &str) -> String {
 /// Where a note with this title goes. `now` is its file, which may keep its name.
 pub fn note_path(title: &str, now: Option<&Path>) -> PathBuf {
     let n = file_name(title);
-    (1..).map(|i| os::notes().join(if i == 1 { format!("{n}.md") } else { format!("{n} {i}.md") })).find(|p| now.is_some_and(|q| find::same(p, q)) || !p.exists()).unwrap()
+    // A note in a folder of its own stays there.
+    let dir = now.and_then(Path::parent).unwrap_or(os::notes());
+    (1..).map(|i| dir.join(if i == 1 { format!("{n}.md") } else { format!("{n} {i}.md") })).find(|p| now.is_some_and(|q| find::same(p, q)) || !p.exists()).unwrap()
 }
 
 // ---- the session ----
@@ -183,7 +190,7 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
     Some((d, on(15)))
 }
 /// Reads a file once more the way it was read before. If that encoding does not fit it now, the file says what it is.
-pub fn again(p: &Path, enc: Option<Enc>, hex: bool) -> io::Result<enc::Opened> { if hex { return enc::open_hex(p); } let o = enc::open(p, enc)?; if o.lossy && enc.is_some() && !o.hex { enc::open(p, None) } else { Ok(o) } }
+pub fn again(p: &Path, enc: Option<Enc>, hex: bool) -> io::Result<enc::Opened> { if hex { return enc::open_hex(p); } if disk(p).is_some_and(|d| d.1 <= enc::BIG) { if let (Some(e), Ok(b)) = (enc, fs::read(p)) { if !b.is_empty() && enc::outgrew(e, &b) { return enc::open(p, None); } } } let o = enc::open(p, enc)?; if o.lossy && enc.is_some() && !o.hex { enc::open(p, None) } else { Ok(o) } }
 /// Gives a document from the session its text. False if there is none to be found any more.
 pub fn wake(d: &mut Doc, own: bool) -> bool {
     if let Some(p) = d.path.clone().filter(|p| secret(p)) { crate::lock::closed(d, &p); d.set_saved(); d.rev += 1; d.kept = d.rev; d.gone = d.disk.is_none(); return !d.gone; }
@@ -214,24 +221,35 @@ pub fn wake(d: &mut Doc, own: bool) -> bool {
 pub fn keep(d: &Doc) -> bool {
     if d.key.is_some() || d.shut { return false; }
     let small = d.buf.len() as u64 <= enc::BIG;
-    if small { let b = d.buf.clone(); if os::write(&kept(d.id), false, |w| { let mut e = Ok(()); b.each(0..b.len(), |s| if e.is_ok() { e = w.write_all(s.as_bytes()); }); e }).is_err() { return false; } }
+    if small { let b = d.buf.clone(); if os::write(&kept(d.id), true, |w| { let mut e = Ok(()); b.each(0..b.len(), |s| if e.is_ok() { e = w.write_all(s.as_bytes()); }); e }).is_err() { return false; } }
     small
 }
 pub fn keep_steps(d: &Doc) { if d.key.is_some() || d.shut { return forget(d.id); } let b = d.pack(); if b.len() > 8 { let _ = fs::write(steps(d.id), b); } else { let _ = fs::remove_file(steps(d.id)); } }
 pub fn has_text(id: u64) -> bool { kept(id).is_file() }
 fn extras() -> Vec<(PathBuf, u32)> { fs::read_dir(os::home()).into_iter().flatten().flatten().filter_map(|f| { let n = f.file_name().to_string_lossy().into_owned(); Some((f.path(), n.strip_prefix("extra-")?.strip_suffix(".txt")?.parse().ok()?)) }).collect() }
+static HURT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The last session, with what second windows left behind.
 pub fn session() -> String {
-    let mut t = fs::read_to_string(os::home().join("session.txt")).unwrap_or_default();
+    let f = os::home().join("session.txt");
+    let mut t = match fs::read(&f) { Ok(b) => String::from_utf8(b).unwrap_or_default(), Err(_) => String::new() };
+    // Damaged, such as by a power cut. The texts of the tabs are still there, so they come back without their places.
+    if f.exists() && !t.lines().any(|l| l.starts_with("cur\t")) {
+        HURT.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = fs::copy(&f, os::home().join("session-damaged.txt"));
+        let mut v: Vec<(SystemTime, u64)> = fs::read_dir(tabs()).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().strip_suffix(".txt")?.parse().ok()?))).collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.0));
+        t = "cur\t0\n".into();
+        for (_, id) in v.into_iter().take(40) { let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, "Found again".into(), lang::TEXT, false); d.set_dirty(); t += &format!("tab\t{}\n", pack(&d, true)); }
+    }
     for (p, pid) in extras() { if !os::alive(pid) { t += &fs::read_to_string(&p).unwrap_or_default().lines().filter(|l| !l.starts_with("cur\t")).map(|l| format!("{l}\n")).collect::<String>(); let _ = fs::remove_file(p); } }
     t
 }
 /// One line for each open tab and each closed one that can come back. Texts that belong to neither go.
 /// A second window must not write over the first one's.
-pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; let _ = os::write(&os::home().join(n), false, |w| w.write_all(text.as_bytes())); }
+pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; let _ = os::write(&os::home().join(n), true, |w| w.write_all(text.as_bytes())); }
 pub fn sweep(ids: &[u64]) {
     // Another window's texts are its own.
-    if !extras().is_empty() { return; }
+    if !extras().is_empty() || HURT.load(std::sync::atomic::Ordering::Relaxed) { return; }
     for f in fs::read_dir(tabs()).into_iter().flatten().flatten() {
         let n = f.file_name().to_string_lossy().into_owned();
         // Never one that another window may just have made.
@@ -258,10 +276,16 @@ pub fn notes(old: &[Note]) -> Vec<Note> {
     find::files(os::notes(), "*.md;*.txt;*.zlock", &false.into(), |p| {
         if !in_notes(&p) { return; }
         let Some((when, _)) = disk(&p) else { return };
-        if let Some(n) = known.get(p.as_path()).filter(|n| n.when == when) { v.push((*n).clone()); return; }
+        if let Some(n) = known.get(p.as_path()).filter(|n| n.when == when && !n.scan.unread) { v.push((*n).clone()); return; }
         if secret(&p) { v.push(Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p, line: "Locked with a password".into(), when, scan: Default::default() }); return; }
         let mut b = vec![];
-        let _ = enc::share(&p).and_then(|f| f.take(1 << 20).read_to_end(&mut b));
+        // Only online, or held by another program: what was known stays, and the next look tries again.
+        if fs::metadata(&p).is_ok_and(|m| find::away(&m)) || enc::share(&p).and_then(|f| f.take(1 << 20).read_to_end(&mut b)).is_err() {
+            let mut n = known.get(p.as_path()).map_or_else(|| Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p.clone(), line: "Cannot be read right now".into(), when, scan: Default::default() }, |n| (*n).clone());
+            n.when = when;
+            n.scan = crate::notes::Scan { unread: true, ..(*n.scan).clone() }.into();
+            return v.push(n);
+        }
         let o = enc::read(&b, None).buf.all();
         let (title, line) = about(&o, &p);
         v.push(Note { path: p, title, line, when, scan: crate::notes::scan(&o).into() });

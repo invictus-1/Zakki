@@ -38,6 +38,8 @@ mod scene;
 mod setup;
 #[cfg(test)]
 mod shots;
+#[cfg(test)]
+mod checks;
 mod snip;
 mod spell;
 mod stick;
@@ -54,7 +56,9 @@ use app::{Act, After, App, Drag, Over, WM_DATA};
 use std::{cell::RefCell, path::PathBuf, ptr::{null, null_mut}, sync::atomic::Ordering::Relaxed};
 use windows_sys::{w, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::COPYDATASTRUCT, Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX}, Environment::GetCommandLineW, LibraryLoader::*, Threading::*}, UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::{Ime::*, KeyboardAndMouse::*}, Shell::*, WindowsAndMessaging::*}}};
 
-pub const CLASS: *const u16 = w!("ZakkiWindow");
+const CLASS: *const u16 = w!("ZakkiWindow");
+/// A test with a home of its own does not talk to the person's windows, nor they to it.
+pub fn class() -> *const u16 { if std::env::var_os("ZAKKI_HOME").is_some() { w!("ZakkiTestWindow") } else { CLASS } }
 const OPEN: usize = 0x5a41_4b01;
 pub const INBOX: usize = 0x5a41_4b02;
 const BLINK: usize = 1;
@@ -97,7 +101,8 @@ fn redraw(h: HWND) { unsafe { InvalidateRect(h, null(), 0); } }
 unsafe fn busy(h: HWND) {
     redraw(h);
     BLINKS.store(0, Relaxed);
-    SetTimer(h, BLINK, GetCaretBlinkTime().clamp(200, 2000), None);
+    // Windows can be set to a caret that does not blink.
+    match GetCaretBlinkTime() { u32::MAX => { KillTimer(h, BLINK); } n => { SetTimer(h, BLINK, n.clamp(200, 2000), None); } }
     if with(h, |a| { a.lit = true; a.said.as_ref().is_some_and(|s| s.1.elapsed().as_secs() < 1) }) == Some(true) { SetTimer(h, SAID, 5100, None); }
 }
 static BLINKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -147,8 +152,17 @@ unsafe fn composing(h: HWND, lp: LPARAM) {
     let c = ImmGetContext(h);
     if c.is_null() { return; }
     let get = |what| { let n = ImmGetCompositionStringW(c, what, null_mut(), 0); let mut b = vec![0u16; n.max(0) as usize / 2]; ImmGetCompositionStringW(c, what, b.as_mut_ptr() as *mut _, n.max(0) as u32); String::from_utf16_lossy(&b) };
-    if lp as u32 & GCS_RESULTSTR != 0 { let s = get(GCS_RESULTSTR); with(h, |a| { a.view.comp.clear(); if !s.is_empty() { a.write_in(&s); } }); }
-    if lp as u32 & GCS_COMPSTR != 0 || lp == 0 { let s = get(GCS_COMPSTR); with(h, |a| a.view.comp = s); }
+    if lp as u32 & GCS_RESULTSTR != 0 { let s = get(GCS_RESULTSTR); with(h, |a| { a.view.comp.clear(); if !s.is_empty() && a.takes_words() { a.write_in(&s); } }); }
+    if lp as u32 & GCS_COMPSTR != 0 || lp == 0 { 
+        let s = get(GCS_COMPSTR);
+        let n = ImmGetCompositionStringW(c, GCS_COMPATTR, null_mut(), 0).max(0);
+        let mut b = vec![0u8; n as usize];
+        ImmGetCompositionStringW(c, GCS_COMPATTR, b.as_mut_ptr() as *mut _, n as u32);
+        let on = |k: &u8| matches!(*k as u32, ATTR_TARGET_CONVERTED | ATTR_TARGET_NOTCONVERTED);
+        let part = b.iter().position(on).map_or(0..0, |i| i as u32..(i + b[i..].iter().take_while(|k| on(k)).count()) as u32);
+        let at = ImmGetCompositionStringW(c, GCS_CURSORPOS, null_mut(), 0);
+        with(h, |a| { (a.view.comp_part, a.view.comp_at) = (part, if at < 0 { u32::MAX } else { at as u32 & 0xffff }); a.view.comp = if a.takes_words() { s } else { String::new() }; });
+    }
     if let Some(r) = with(h, |a| { a.render(); a.comp_at }) {
         let f = COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: POINT { x: r.x, y: r.y }, rcArea: std::mem::zeroed() };
         ImmSetCompositionWindow(c, &f);
@@ -275,7 +289,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_KILLFOCUS => { DestroyCaret(); }
         WM_GETOBJECT => if let Some(r) = access::ask(h, wp, lp) { redraw(h); return r; },
         access::WM_ACCESS => {
-            if wp != access::LOOK { with(h, |a| if let Some((r, x)) = a.hits.iter().find(|x| access::id(&x.1) == lp as u64).cloned() { match x { Act::Field(f) if wp == access::WRITE => { a.focus = f; a.fields[f as usize].set(&access::text()); a.field_changed(); } Act::Tab(_) | Act::Field(_) | Act::Page => { a.mouse_down(r.x + r.w / 2, r.y + r.h / 2, 1, false, true, false); a.mouse_lost(); } x if matches!(wp, access::PRESS | access::MORE) => a.act(x), x => a.ring = Some(x) } }); busy(h); }
+            if wp != access::LOOK { with(h, |a| if let Some((r, x)) = a.hits.iter().find(|x| access::id(&x.1) == lp as u64).cloned() { match x { Act::Field(f) if wp == access::WRITE => { a.focus = f; a.fields[f as usize].set(&access::text()); a.field_changed(); } _ if wp == access::SHOW => {}
+                // Only the keyboard goes there. What is selected stays as it is.
+                Act::Page => (a.focus, a.ring) = (app::Focus::Page, None),
+                Act::Field(f) => { (a.focus, a.ring) = (f, None); let t = &mut a.fields[f as usize]; (t.a, t.h) = (0, t.s.len()); }
+                Act::Tab(_) => { a.mouse_down(r.x + r.w / 2, r.y + r.h / 2, 1, false, true, false); a.mouse_lost(); }
+                x if matches!(wp, access::PRESS | access::MORE) => a.act(x),
+                x => { if a.focus == app::Focus::Page && matches!(a.over, app::Over::None) { a.focus = app::Focus::Side; } a.ring = Some(x); }
+            } }); busy(h); }
             access::looked(with(h, |a| { a.render(); a.describe() }).flatten());
             return 0;
         }
@@ -295,6 +316,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         stick::WM_SEEN | stick::WM_STICKS => { with(h, |a| if a.stick.is_some() || a.ready { a.look_again(m == stick::WM_STICKS) }); redraw(h); return 0; }
+        ring::WM_DUE => { with(h, |a| if a.ready { a.due = day::load(); }); redraw(h); return 0; }
         WM_EXITSIZEMOVE => { remember(h); return 0; }
         WM_DATA => { if with(h, |a| a.receive()) == Some(true) { redraw(h); } return 0; }
         // The window is up and can be typed in. Now for everything that could wait.
@@ -392,7 +414,7 @@ fn wanted(text: &str, notepad: bool) -> (String, bool) {
         return (out, true);
     }
     let mut line = None;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
     while let Some(a) = args.next() {
         if let Some(n) = a.strip_prefix("-n").filter(|n| n.parse::<usize>().is_ok()) { line = Some(n.to_string()); }
         else if a == "--wait" { wait = true; }
@@ -418,7 +440,7 @@ pub fn other(patient: bool) -> HWND {
     let me = os::elevated(None);
     for _ in 0..if patient { 200 } else { 1 } {
         let mut h = null_mut();
-        loop { h = unsafe { FindWindowExW(null_mut(), h, CLASS, null()) }; if h.is_null() { break; } let mut pid = 0; unsafe { GetWindowThreadProcessId(h, &mut pid); } if os::elevated(Some(pid)) == me { return h; } }
+        loop { h = unsafe { FindWindowExW(null_mut(), h, class(), null()) }; if h.is_null() { break; } let mut pid = 0; unsafe { GetWindowThreadProcessId(h, &mut pid); } if os::elevated(Some(pid)) == me { return h; } }
         if patient { std::thread::sleep(std::time::Duration::from_millis(25)); }
     }
     null_mut()
@@ -427,7 +449,8 @@ pub fn other(patient: bool) -> HWND {
 fn main() {
     // From System32 only, never beside the exe. The linker's flag for this does not cover libraries loaded later.
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX); }
-    let args: Vec<String> = std::env::args().collect();
+    // A file name may hold half a character, which must not stop Zakki from starting.
+    let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     // Only the first word is an order to Zakki itself: in Notepad's place, the rest is whatever a program wanted of Notepad.
     let has = |s: &str| args.get(1).is_some_and(|a| a == s);
     if let Some(c) = update::from_args(&args).or_else(|| setup::from_args(&args)) { std::process::exit(c); }
@@ -446,6 +469,8 @@ fn main() {
         return;
     }
     let (want, wait) = wanted(rest, notepad);
+    // Every path is whole now. The folder that a file was opened from is no place to look for programs, and stays free to be moved.
+    let _ = std::env::set_current_dir(os::windows("System32"));
     // Programs that call for Notepad often wait until it closes. So does this start, until that tab is closed.
     let wait = wait && want.contains("file\t");
     let mut h = other(false);
@@ -462,14 +487,14 @@ fn main() {
         }
     }
     // A window that does not answer, such as an administrator's, keeps its tabs to itself.
-    window(false, want, unsafe { !FindWindowW(CLASS, null()).is_null() }, None);
+    window(false, want, unsafe { !FindWindowW(class(), null()).is_null() }, None);
 }
 
 /// `quick` is any small window: the quick note, or with `stick` a note on the desktop.
 fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     unsafe {
         let me = GetModuleHandleW(null());
-        let class = if stick.is_some() { stick::CLASS } else if quick { quick::CLASS } else { CLASS };
+        let class = if stick.is_some() { stick::CLASS } else if quick { quick::CLASS } else { class() };
         let big = LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
         let small = LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
         let c = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: me, hIcon: big, hIconSm: small, hCursor: null_mut(), lpszClassName: class, ..std::mem::zeroed() };

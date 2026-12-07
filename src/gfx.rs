@@ -17,7 +17,9 @@ impl R {
     pub fn right(&self) -> i32 { self.x + self.w }
     pub fn bottom(&self) -> i32 { self.y + self.h }
     pub fn inset(&self, d: i32) -> R { R::new(self.x + d, self.y + d, self.w - 2 * d, self.h - 2 * d) }
-    pub fn and(&self, o: R) -> R { let (x, y) = (self.x.max(o.x), self.y.max(o.y)); R::new(x, y, (self.right().min(o.right()) - x).max(0), (self.bottom().min(o.bottom()) - y).max(0)) }
+    pub fn and(&self, o: R) -> R { let (x, y) = (self.x.max(o.x), self.y.max(o.y)); let (w, h) = (self.right().min(o.right()) - x, self.bottom().min(o.bottom()) - y);
+        // Nothing in common: no rows either, so that nobody looks for pixels past the end of the picture.
+        if w <= 0 || h <= 0 { R::new(x, y, 0, 0) } else { R::new(x, y, w, h) } }
     /// Cuts a piece off one side, and leaves the rest.
     pub fn top(&mut self, h: i32) -> R { let r = R::new(self.x, self.y, self.w, h); self.y += h; self.h -= h; r }
     pub fn foot(&mut self, h: i32) -> R { self.h -= h; R::new(self.x, self.y + self.h, self.w, h) }
@@ -461,7 +463,10 @@ impl Text {
     pub fn hit(&self, x: f32, y: f32) -> u32 {
         let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
         unsafe { let _ = self.layout.HitTestPoint(x, y, &mut trail, &mut inside, &mut m); }
-        m.textPosition + if trail.as_bool() { m.length } else { 0 }
+        if !trail.as_bool() { return m.textPosition; }
+        // Behind the last letter of a wrapped row is the start of the next one. A click there, or Up and Down, mean this row.
+        let p = m.textPosition + m.length;
+        if !inside.as_bool() && self.at(p).1 > m.top + m.height / 2.0 { m.textPosition } else { p }
     }
     /// The boxes that cover a stretch of text. Text in two directions can need several.
     pub fn boxes(&self, r: Range<u32>) -> Vec<(f32, f32, f32, f32)> {

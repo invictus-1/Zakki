@@ -10,6 +10,9 @@ pub fn offered(line: &str) -> Option<String> {
     let mut s = before[from..].trim_start();
     // Only the end of something else: v1.2*3= or a-1*2=.
     if before[..before.len() - s.len()].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '"' | '=' | '<' | '>' | '!' | '#' | '&' | '~' | '|')) { return None; }
+    let head = &before[..before.len() - s.len()];
+    // So long that its start is not here, or a sum that goes on from a word: "rent + 50 + 20=".
+    if from == 0 && line.len() > 380 || !head.trim().is_empty() && (s.starts_with(['+', '*', '/', '×', '÷', '·', '^', '%']) || s.starts_with("- ") || s.starts_with("− ")) { return None; }
     // A list or a date is not a part of the sum: "- 3*4=", "1. 3*4=".
     if let Some(r) = s.strip_prefix("- ").or_else(|| s.strip_prefix("+ ")).or_else(|| s.strip_prefix("* ")).or_else(|| s.split_once(". ").filter(|r| r.0.chars().all(|c| c.is_ascii_digit())).map(|r| r.1)) { s = r; }
     let a = answer(s)?;

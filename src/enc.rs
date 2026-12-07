@@ -99,17 +99,21 @@ pub fn open_hex(path: &Path) -> io::Result<Opened> {
 }
 pub fn read(b: &[u8], force: Option<Enc>) -> Opened {
     let Some(enc) = force.or_else(|| guess(b, true)) else { return hex(b, b.len() as u64) };
+    let all = b;
     let b = b.strip_prefix(enc.mark()).unwrap_or(b);
     let (s, bad) = enc.e.decode_without_bom_handling(b);
     // A file that cannot be written back as it was must not be changed.
-    if bad && force.is_none() { return if enc.e == WINDOWS_1252 || b.contains(&0) { hex(b, b.len() as u64) } else { read(b, Some(Enc { e: WINDOWS_1252, bom: false })) }; }
+    if bad && force.is_none() { return if enc.e == WINDOWS_1252 || all.contains(&0) { hex(all, all.len() as u64) } else { read(all, Some(Enc { e: WINDOWS_1252, bom: false })) }; }
     let eol = eol_of(&s);
     Opened { buf: if eol == Eol::Cr { Buf::new(&s.replace('\r', "\n")) } else { Buf::new(&s) }, enc, eol, hex: false, lossy: bad }
 }
+/// Whether bytes that were in this encoding once clearly are in another one now.
+pub fn outgrew(e: Enc, b: &[u8]) -> bool { !b.starts_with(e.mark()) || e.e != UTF_8 && (b.starts_with(b"\xef\xbb\xbf") || !b.is_ascii() && std::str::from_utf8(b).is_ok()) }
 pub fn eol_of(s: &str) -> Eol {
+    let all = s;
     let s = &s[..crate::buf::floor(s, 1 << 20)];
     let n = newlines(s.as_bytes());
-    if n == 0 { return if s.contains('\r') { Eol::Cr } else { Eol::Crlf }; }
+    if n == 0 { return if s.contains('\r') && !all.contains('\n') { Eol::Cr } else { Eol::Crlf }; }
     if s.matches("\r\n").count() * 2 > n { Eol::Crlf } else { Eol::Lf }
 }
 /// A file up to this size can be changed as numbers.
@@ -160,6 +164,8 @@ fn big(f: File, size: u64, force: Option<Enc>) -> io::Result<Opened> {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8) as u64;
         let share = count.div_ceil(threads);
         type Page = (u64, u32, usize, usize);
+        // Bytes that do not fit the encoding: writing the text back would lose them.
+        let odd = std::sync::atomic::AtomicBool::new(false);
         let work = |from: u64| -> io::Result<Option<Vec<Page>>> {
             const AT_ONCE: u64 = 32;
             let (to, mut b, mut out) = ((from + share).min(count), vec![0u8; (AT_ONCE as usize + 1) * PAGE], vec![]);
@@ -172,7 +178,7 @@ fn big(f: File, size: u64, force: Option<Enc>) -> io::Result<Opened> {
                     let e = ((k + 1) * PAGE + cut(data, (k + 1) * PAGE)).min(n);
                     if s >= e { continue; }
                     let raw = &data[s..e];
-                    let (len, nl) = if enc.e == UTF_8 { if std::str::from_utf8(raw).is_err() { return Ok(None); } (raw.len(), newlines(raw)) } else { let s = q.decode(raw); (s.len(), newlines(s.as_bytes())) };
+                    let (len, nl) = if enc.e == UTF_8 { if std::str::from_utf8(raw).is_err() { return Ok(None); } (raw.len(), newlines(raw)) } else { let (s, bad) = enc.e.decode_without_bom_handling(raw); if bad { odd.store(true, std::sync::atomic::Ordering::Relaxed); } (s.len(), newlines(s.as_bytes())) };
                     out.push((at + s as u64, raw.len() as u32, len, nl));
                 }
             }
@@ -184,7 +190,8 @@ fn big(f: File, size: u64, force: Option<Enc>) -> io::Result<Opened> {
         for p in parts { match p? { Some(p) => pages.extend(p), None => ok = false } }
         // Not UTF-8 after all.
         if !ok { if enc.e != UTF_8 { return Err(io::ErrorKind::InvalidData.into()); } enc = Enc { e: local(), bom: false }; if !enc.e.is_single_byte() { enc.e = WINDOWS_1252; } continue; }
-        return Ok(Opened { buf: Buf::paged(q, pages), enc, eol, hex: false, lossy: false });
+        let lossy = odd.into_inner();
+        return Ok(Opened { buf: Buf::paged(q, pages), enc, eol, hex: false, lossy });
     }
 }
 

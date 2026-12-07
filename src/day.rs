@@ -172,7 +172,8 @@ fn long(s: &str) -> Option<i64> {
         let n: f64 = r[..k].parse().ok().filter(|n| *n < 100_000.0)?;
         r = r[k..].trim_start();
         let u = r.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
-        let by = match &r[..u] { "" if r.is_empty() && matches!(last, 0 | 60) => 1, "m" | "min" | "mins" | "minute" | "minutes" => 1, "h" | "hr" | "hrs" | "hour" | "hours" => 60, "d" | "day" | "days" => DAY, "w" | "week" | "weeks" => 7 * DAY, _ => return None };
+        // 18.30 is a time of the day, not a number of minutes.
+        let by = match &r[..u] { "" if r.is_empty() && n.fract() == 0.0 && !s.contains('.') && matches!(last, 0 | 60) => 1, "m" | "min" | "mins" | "minute" | "minutes" => 1, "h" | "hr" | "hrs" | "hour" | "hours" => 60, "d" | "day" | "days" => DAY, "w" | "week" | "weeks" => 7 * DAY, _ => return None };
         // From big to small: 1h 30m, and not the other way round.
         if last != 0 && by >= last { return None; }
         (sum, last) = (sum + n * by as f64, by);
@@ -207,7 +208,7 @@ pub fn find(s: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// What is to be done, without the time.
-pub fn without(s: &str) -> String { match find(s) { Some(r) => crate::md::plain(&format!("{} {}", s[..r.start].trim_end(), s[r.end..].trim_start())).trim().into(), None => crate::md::plain(s) } }
+pub fn without(s: &str) -> String { match cut(s) { Some(r) => crate::md::plain(&format!("{} {}", s[..r.start].trim_end(), s[r.end..].trim_start())).trim().into(), None => crate::md::plain(s) } }
 
 // ---- the list that the helper goes by ----
 
@@ -244,10 +245,14 @@ pub fn settle(old: &[Due], path: &Path, lines: &[String], now: i64) -> Vec<Due> 
 /// Gives the ones that are new.
 pub fn put(notes: &[(&Path, &Scan)], all: bool) -> Vec<Due> {
     let (was, now) = (list(&file()), now());
+    // The whole folder is away, such as on a drive that is not plugged in.
+    if all && notes.is_empty() && !os::notes().exists() { return vec![]; }
     // A note with a new name keeps its reminders.
-    let old: Vec<Due> = was.iter().cloned().map(|mut d| { if !d.path.exists() { if let Some(n) = notes.iter().find(|n| n.1.due.contains(&d.line)) { d.path = n.0.into(); } } d }).collect();
+    let old: Vec<Due> = was.iter().cloned().map(|mut d| { if !d.path.exists() { // Its first line is its name, so both may be new at once. Then the words behind the @ say which one it is.
+        let same = |l: &String| find(l).map(|r| l[r].to_lowercase()).is_some_and(|p| find(&d.line).map(|r| d.line[r].to_lowercase()) == Some(p));
+        if let Some(n) = notes.iter().find(|n| n.1.due.contains(&d.line)).or_else(|| notes.iter().find(|n| !was.iter().any(|w| w.path == n.0) && n.1.due.iter().any(same))) { d.path = n.0.into(); } } d }).collect();
     let mut v: Vec<Due> = if all { vec![] } else { old.iter().filter(|d| !notes.iter().any(|n| n.0 == d.path)).cloned().collect() };
-    for (p, s) in notes { if !s.due.is_empty() || !all { v.extend(settle(&old, p, &s.due, now)); } }
+    for (p, s) in notes { if s.unread { if all { v.extend(old.iter().filter(|d| d.path == *p).cloned()); } continue; } if !s.due.is_empty() || !all { v.extend(settle(&old, p, &s.due, now)); } }
     v.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.path.cmp(&b.path)));
     if v == was { return vec![]; }
     let t: String = v.iter().map(|d| format!("{}\t{}\t{}\n", d.at, d.path.display(), d.line)).collect();
@@ -257,6 +262,7 @@ pub fn put(notes: &[(&Path, &Scan)], all: bool) -> Vec<Due> {
 }
 /// Which of them come due after one time and up to another. What comes again rings once, however often it was missed, and never for a time before it was written.
 fn ringing(v: Vec<Due>, last: i64, now: i64) -> Vec<Due> { v.into_iter().map(|d| match again(&d.line) { Some(a) => Due { at: a.next(last.max(d.at - 1)), ..d }, None => d }).filter(|d| d.at > last && d.at <= now).collect() }
+fn still(d: &Due) -> bool { fs::read_to_string(&d.path).map_or(true, |t| t.lines().any(|l| plain_line(l) == d.line)) }
 /// What has come due since the last look. The first look ever only notes the time.
 pub fn due() -> Vec<Due> {
     let (f, now) = (os::home().join("reminded.txt"), now());
@@ -264,9 +270,27 @@ pub fn due() -> Vec<Due> {
     let mut v = match last { Some(l) => ringing(list(&file()), l, now), None => vec![] };
     // Those put off ring too, unless their line is gone or done by now.
     let (ring, wait): (Vec<Due>, Vec<Due>) = list(&late()).into_iter().partition(|d| d.at <= now);
-    if !ring.is_empty() { put_list(&late(), &wait); v.extend(ring.into_iter().filter(|d| fs::read_to_string(&d.path).map_or(true, |t| t.contains(&d.line)))); }
+    if !ring.is_empty() { put_list(&late(), &wait); v.extend(ring); }
     if last != Some(now) { let _ = os::write(&f, false, |w| w.write_all(now.to_string().as_bytes())); }
+    // A line that was ticked off or taken out elsewhere does not ring. A note that cannot be read does, to be safe.
+    v.retain(still);
+    // When the clock goes back, what rang already stays quiet.
+    let rang = os::home().join("rang.txt");
+    let mut old = list(&rang);
+    v.retain(|d| !old.contains(d));
+    if !v.is_empty() { old.retain(|d| d.at > now - 3 * DAY); old.extend(v.iter().cloned()); put_list(&rang, &old); }
     v
+}
+/// What is still to come. One that has rung is gone from here at once, or stands at its next time.
+pub fn coming(v: &[Due], now: i64) -> Vec<Due> { let mut v: Vec<Due> = v.iter().cloned().map(|d| match again(&d.line) { Some(a) => Due { at: a.next(now), ..d }, None => d }).filter(|d| d.at > now).collect(); v.sort_by_key(|d| d.at); v }
+/// The line as the list of reminders has it.
+pub fn plain_line(s: &str) -> String { s.trim().replace('\t', " ") }
+/// What to cut from a line so that it no longer reminds: the time, its brackets, and the space before it.
+pub fn cut(s: &str) -> Option<std::ops::Range<usize>> {
+    let mut r = find(s)?;
+    if s[..r.start].ends_with('(') && s[r.end..].starts_with(')') { r = r.start - 1..r.end + 1; }
+    if s[..r.start].ends_with(' ') && (s[r.end..].trim_end_matches(['\r', '\n']).is_empty() || s[r.end..].starts_with(' ')) && !s[..r.start].trim().is_empty() { r.start -= 1; }
+    Some(r)
 }
 pub fn next() -> Option<i64> { let n = now(); load().into_iter().map(|d| d.at).filter(|t| *t > n).chain(list(&late()).into_iter().map(|d| d.at.max(n + 1))).min() }
 
@@ -279,6 +303,20 @@ mod tests {
         for n in (-200_000..200_000).step_by(37) { let (y, m, d) = date(n); assert_eq!(number(y, m, d), n); }
         assert_eq!((weekday(number(2026, 12, 7)), length(2024, 2), length(2026, 2), length(2026, 12)), (0, 29, 28, 31));
         assert!(now() > number(2026, 1, 1) * DAY);
+    }
+    #[test]
+    fn what_rang_is_gone_from_the_list() {
+        let t = number(2026, 12, 7) * DAY + 600;
+        let d = |at, line: &str| Due { at, path: "a.md".into(), line: line.into() };
+        let v = [d(t - 1, "past @9:59"), d(t, "now @10:00"), d(t, "daily @every day 10:00"), d(t + 1, "soon @10:01")];
+        assert_eq!(coming(&v, t).iter().map(|d| (d.at - t, d.line.as_str())).collect::<Vec<_>>(), [(1, "soon @10:01"), (DAY, "daily @every day 10:00")]);
+        assert_eq!(coming(&v, t - 1).len(), 3);
+    }
+    #[test]
+    fn a_reminder_can_be_cut() {
+        for (s, want) in [("- [ ] call Aya @tomorrow 9:00", "- [ ] call Aya"), ("- [ ] call Aya (@tomorrow 9:00)\r\n", "- [ ] call Aya\r\n"), ("call @10:30 Aya", "call Aya"), ("@friday tea", " tea"), ("日本 @every monday 9:00", "日本"), ("- @10:30", "-")] { let mut t = s.to_string(); t.replace_range(cut(s).unwrap(), ""); assert_eq!(t, want, "{s}"); assert!(find(&t).is_none()); }
+        assert_eq!((without("- [ ] call Aya (@tomorrow 9:00)"), without("- [ ] call @10:30 Aya")), ("call Aya".into(), "call Aya".into()));
+        assert_eq!(cut("me@home.com"), None);
     }
     #[test]
     fn reads_reminders() {

@@ -151,7 +151,7 @@ impl App {
     /// The word at the caret, if it is not in the dictionary.
     pub fn misspelt(&self) -> Option<(std::ops::Range<usize>, String)> {
         let d = self.doc();
-        if !self.set.spell || !d.is_note() || d.locked || d.ro || d.sels.len() > 1 || d.buf.len() == 0 { return None; }
+        if !self.set.spell || !(d.is_note() || d.soft) || d.locked || d.ro || d.sels.len() > 1 || d.buf.len() == 0 { return None; }
         let m = d.main();
         let l = d.buf.line_of(m.h);
         let a = d.buf.line_start(l);
@@ -161,7 +161,15 @@ impl App {
     }
     pub fn wheel(&mut self, by: f32, ctrl: bool, lines: f32) {
         self.peek = None;
-        if ctrl { if matches!(self.over, Over::None) { self.zoomed(if by > 0.0 { 1 } else { -1 }); } return; }
+        if ctrl {
+            // A touchpad sends many small moves. Only a whole step of them zooms.
+            static SUM: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+            let (old, n) = (SUM.load(std::sync::atomic::Ordering::Relaxed), (by * 120.0) as i32);
+            let mut sum = if (old < 0) == (n < 0) { old + n } else { n };
+            while sum.abs() >= 120 { if matches!(self.over, Over::None) { self.zoomed(sum.signum()); } sum -= 120 * sum.signum(); }
+            SUM.store(sum, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
         let (x, y) = self.hover;
         if let (Some(Act::Tab(_) | Act::Shut(_)), true) = (self.at(x, y), y < self.cv.px(crate::draw::TITLE_H)) { self.tab_x -= (by * self.cv.px(84.0) as f32) as i32; return; }
         let top = !matches!(self.over, Over::None);
@@ -173,7 +181,7 @@ impl App {
         let o = self.opts();
         let i = self.cur;
         let page = self.view.area.h as f32 * 0.9;
-        let n = if lines > 50.0 { page } else { (self.cv.px(if self.doc().is_note() { 28.0 } else { 22.0 }) as f32 * self.zoom * lines).min(page) };
+        let n = if lines > 50.0 { page } else { (self.cv.px(if self.doc().is_note() || self.doc().soft { 28.0 } else { 22.0 }) as f32 * self.zoom * lines).min(page) };
         self.view.scroll(&mut self.cv, &mut self.tabs[i].d, -by * n, &o);
         self.together();
         if other { self.flip(); }
@@ -189,7 +197,7 @@ impl App {
     /// True if the key meant something here. Then no letter follows from it.
     pub fn key(&mut self, k: u32, ctrl: bool, shift: bool, alt: bool) -> bool {
         self.lit = true;
-        if matches!(k, 16..=18 | 20 | 91..=93 | 144 | 145 | 160..=165) { return false; }
+        if matches!(k, 16..=18 | 20 | 91..=92 | 144 | 145 | 160..=165) { return false; }
         let chord = cmds::chord(k, ctrl, shift, alt);
         self.peek = None;
         // While a line is pulled, Esc leaves it where it was, and other keys wait.
@@ -360,9 +368,11 @@ impl App {
     }
     /// A password is being typed.
     pub fn masked(&self) -> bool { matches!(self.over, Over::Pal { kind: Pal::Lock(_) | Pal::Unlock, .. }) }
+    /// Whether letters have anywhere to go: not behind a menu, the settings or a question.
+    pub fn takes_words(&self) -> bool { matches!(self.over, Over::None | Over::Pal { .. }) && !(self.every.on && self.focus == Focus::Page) }
     /// A letter from the keyboard.
     pub fn typed(&mut self, c: char) {
-        if c.is_control() || !matches!(self.over, Over::None | Over::Pal { .. }) || self.every.on && self.focus == Focus::Page { return; }
+        if c.is_control() || !self.takes_words() { return; }
         let mut b = [0; 4];
         self.write_in(c.encode_utf8(&mut b));
     }

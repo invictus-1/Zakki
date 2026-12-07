@@ -10,10 +10,13 @@ enum Src { Own(Arc<String>), /** Where it is in the file, and how many bytes the
 #[derive(Clone)]
 struct Piece { len: usize, nl: usize, src: Src }
 
+fn stamp(f: &std::fs::File) -> Option<(std::time::SystemTime, u64)> { let m = f.metadata().ok()?; Some((m.modified().ok()?, m.len())) }
 /// Reads pieces of a huge file. The newest few stay in memory.
-pub struct Pager { file: std::fs::File, enc: &'static encoding_rs::Encoding, near: Mutex<Vec<(u64, Arc<String>)>>, pub broken: AtomicBool }
+pub struct Pager { file: std::fs::File, enc: &'static encoding_rs::Encoding, near: Mutex<Vec<(u64, Arc<String>)>>, pub broken: AtomicBool, /** Its time and size when it was opened. */ stamp: Option<(std::time::SystemTime, u64)> }
 impl Pager {
-    pub fn new(file: std::fs::File, enc: &'static encoding_rs::Encoding) -> Pager { Pager { file, enc, near: Mutex::new(vec![]), broken: AtomicBool::new(false) } }
+    pub fn new(file: std::fs::File, enc: &'static encoding_rs::Encoding) -> Pager { let stamp = stamp(&file); Pager { file, enc, near: Mutex::new(vec![]), broken: AtomicBool::new(false), stamp } }
+    /// Its bytes are not the ones that the pages were made for any more.
+    fn changed(&self) -> bool { self.stamp.is_some() && stamp(&self.file).is_some_and(|s| Some(s) != self.stamp) }
     pub fn read(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         use std::os::windows::fs::FileExt;
         let mut n = 0;
@@ -64,7 +67,7 @@ impl Buf {
     pub fn len(&self) -> usize { self.len }
     pub fn lines(&self) -> usize { self.nl + 1 }
     pub fn is_paged(&self) -> bool { self.pager.is_some() }
-    pub fn broken(&self) -> bool { self.pager.as_ref().is_some_and(|p| p.broken.load(Relaxed)) }
+    pub fn broken(&self) -> bool { self.pager.as_ref().is_some_and(|p| p.broken.load(Relaxed) || p.changed()) }
     fn text(&self, i: usize) -> Arc<String> { match &self.p[i].src { Src::Own(s) => s.clone(), Src::Page(at, raw) => self.pager.as_ref().unwrap().get(*at, *raw, self.p[i].len) } }
 
     /// The piece that `ok` settles on, walking from the last one used. `before`: the target is before this place. `past`: it is after it.
@@ -94,7 +97,7 @@ impl Buf {
     /// Where the line's own text ends, before its line ending.
     pub fn line_end(&self, line: usize) -> usize {
         if line >= self.nl { return self.len; }
-        let e = self.line_start(line + 1) - 1;
+        let e = self.line_start(line + 1).saturating_sub(1).max(self.line_start(line));
         if e > 0 && e > self.line_start(line) && self.byte(e - 1) == b'\r' { e - 1 } else { e }
     }
     pub fn line(&self, line: usize) -> String { self.slice(self.line_start(line)..self.line_end(line)) }
@@ -104,7 +107,8 @@ impl Buf {
         let (mut i, mut b, _) = self.find(r.start);
         while i < self.p.len() && b < r.end {
             let t = self.text(i);
-            f(&t[r.start.max(b) - b..(r.end - b).min(t.len())]);
+            // A place inside a character means the whole character, never a crash.
+            f(&t[floor(&t, r.start.max(b) - b)..floor(&t, (r.end - b).min(t.len()))]);
             b += t.len(); i += 1;
         }
     }

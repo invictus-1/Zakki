@@ -12,6 +12,10 @@ impl Doc {
     pub fn dresses(&self) -> bool { !self.shut && (self.is_note() || self.is_txt()) }
 }
 
+fn file_name(d: &Doc) -> String { d.path.as_ref().and_then(|p| p.file_name()).map_or(String::new(), |n| n.to_string_lossy().into_owned()) }
+/// A text file that can be shown like a note or like code.
+pub fn can_soften(d: &Doc) -> bool { !d.is_note() && !d.hex && !d.brief && d.base.is_empty() && !d.buf.is_paged() && (d.lang == lang::TEXT || lang::txt_name(&file_name(d))) }
+
 /// Where a line's own words start, and what it is. A text file only has lists.
 pub fn start(s: &str, txt: bool) -> (md::Line, usize) { let k = md::kind(s, 0); if !txt || matches!(k.0, md::Line::Task(_) | md::Line::Item | md::Line::Number) { k } else { (md::Line::Text, 0) } }
 
@@ -74,9 +78,42 @@ impl App {
         if self.set.styled.len() > 300 { self.set.styled.remove(0); }
         self.save_set();
     }
+    /// Shows this text file like a note or like code from now on.
+    pub fn show_txt(&mut self, note: bool) {
+        let d = self.d();
+        if d.hex || d.brief || d.is_note() || !d.base.is_empty() { return; }
+        d.as_note = Some(note);
+        let code = if let lang::Txt::Code(l) = d.txt { Some(l) } else { None };
+        if note && d.lang != lang::TEXT { d.txt = lang::txt(&file_name(d), &d.buf.slice(0..d.buf.floor(20_000.min(d.buf.len())))); d.set_lang(lang::TEXT); d.detected = false; }
+        else if let (false, Some(l)) = (note, code) { d.set_lang(l); d.detected = true; }
+        let (id, path) = (d.id, d.path.clone());
+        self.hush("txt", id);
+        self.forget();
+        self.after.push(After::Keep);
+        let Some(p) = path else { return };
+        self.set.as_note.retain(|q| !crate::find::same(&q.0, &p));
+        self.set.as_note.push((p, note));
+        if self.set.as_note.len() > 300 { self.set.as_note.remove(0); }
+        self.save_set();
+    }
     /// A tab that got a file, or another one.
     pub fn know_styled(&mut self, i: usize) {
         let d = &mut self.tabs[i].d;
+        if d.path != d.styled_for {
+            d.as_note = None;
+            if let Some(p) = &d.path { d.as_note = self.set.as_note.iter().find(|q| crate::find::same(&q.0, p)).map(|q| q.1); }
+            d.txt = if d.is_txt() && !d.shut { lang::txt(&file_name(d), &d.buf.slice(0..d.buf.floor(20_000.min(d.buf.len())))) } else { lang::Txt::Words };
+            if let (lang::Txt::Code(l), None, true, true) = (d.txt, d.as_note, self.set.soft, !d.buf.is_paged() && lang::txt_name(&file_name(d))) {
+                d.set_lang(l);
+                d.detected = true;
+                d.guess_indent();
+                let id = d.id;
+                self.tell("txt", id, false, format!("This text file looks like {}, so it opens as code.", if lang::LANGS[l].id == "log" { "a log" } else { lang::LANGS[l].name }), &[("Show it like a note", "as-note")]);
+            }
+        }
+        let soft = self.set.soft;
+        let d = &mut self.tabs[i].d;
+        d.soft = d.is_txt() && !d.buf.is_paged() && d.as_note.unwrap_or(soft && d.txt != lang::Txt::Rough && (d.path.is_none() || lang::txt_name(&file_name(d))));
         if d.path == d.styled_for { return; }
         d.styled_for = d.path.clone();
         let Some(p) = d.path.clone() else { return };
@@ -258,7 +295,8 @@ impl App {
         let names: Vec<String> = lost.iter().filter_map(|id| self.find(*id)).map(|i| self.tabs[i].d.name.clone()).collect();
         let title = match &names[..] { [n] => format!("Save “{}”?", n.chars().take(40).collect::<String>()), v => format!("Save {} files?", v.len()) };
         let mut text = if names.len() > 1 { format!("{}{}\n\n", names.iter().take(6).map(|n| n.chars().take(44).collect::<String>()).collect::<Vec<_>>().join("\n"), if names.len() > 6 { format!("\nand {} more", names.len() - 6) } else { String::new() }) } else { String::new() };
-        text += if quit { "Your changes are not in the file yet. If you don't save, Zakki still has them the next time you open it." } else { "Your changes are not in the file yet. If you don't save, Ctrl+Shift+T still brings them back." };
+        let big = lost.iter().filter_map(|id| self.find(*id)).any(|i| self.tabs[i].d.buf.len() as u64 > enc::BIG);
+        text += if big { "Your changes are not in the file yet. This is too big for Zakki to keep by itself, so without saving, the changes are gone." } else if quit { "Your changes are not in the file yet. If you don't save, Zakki still has them the next time you open it." } else { "Your changes are not in the file yet. If you don't save, Ctrl+Shift+T still brings them back." };
         let w = self.cv.px(440.0).min(self.cv.w - self.cv.px(24.0));
         let pad = self.cv.px(20.0);
         let high = self.cv.words_h(BODY, w - 2 * pad, 19.0, &text);
