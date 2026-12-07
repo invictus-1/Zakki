@@ -14,10 +14,10 @@ static END: Mutex<Option<Result<&'static str, &'static str>>> = Mutex::new(None)
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Screen { Hello, Work, Done, Failed }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum A { Min, Close, Go, Open, Desk, Notepad }
+enum A { Min, Close, Go, Open, Desk, Types }
 
 struct Setup {
-    cv: Canvas, mode: Mode, screen: Screen, had: bool, desk: bool, notepad: bool,
+    cv: Canvas, mode: Mode, screen: Screen, had: bool, desk: bool, /** Shows where Windows lets the person choose what opens text files. */ types: bool,
     /** Seconds since the window opened, and when this screen began. */ now: f32, from: f32,
     step: usize, shown: f32, end: Option<Result<&'static str, &'static str>>, said: &'static str, opened: bool,
     hits: Vec<(R, A)>, told: Vec<String>, names: Vec<(A, String, Option<bool>)>, mouse: (i32, i32), press: Option<A>, at: usize, keys: bool, motion: bool, focused: bool, glyphs: [Vec<Line>; 3],
@@ -43,7 +43,7 @@ fn shape(cv: &mut Canvas, v: &[Line], line: Option<f32>, c: u32, a: f32) {
 
 impl Setup {
     fn new(mode: Mode, scale: f32, theme: usize) -> Setup {
-        let mut s = Setup { cv: Canvas::new(scale, theme), mode, screen: Screen::Hello, had: false, desk: true, notepad: false, now: 0.0, from: 0.0, step: 0, shown: 0.0, end: None, said: "", opened: false, hits: vec![], told: vec![], names: vec![], mouse: (-1, -1), press: None, at: usize::MAX, keys: false, motion: true, focused: true, glyphs: [glyphs::ZATSU, glyphs::KI, glyphs::TILE].map(path::parse) };
+        let mut s = Setup { cv: Canvas::new(scale, theme), mode, screen: Screen::Hello, had: false, desk: true, types: false, now: 0.0, from: 0.0, step: 0, shown: 0.0, end: None, said: "", opened: false, hits: vec![], told: vec![], names: vec![], mouse: (-1, -1), press: None, at: usize::MAX, keys: false, motion: true, focused: true, glyphs: [glyphs::ZATSU, glyphs::KI, glyphs::TILE].map(path::parse) };
         s.sized(scale);
         s
     }
@@ -188,9 +188,9 @@ impl Setup {
         if !say.is_empty() { self.line(1, 88.0, 66.0, |s, r| { s.told.push(say.clone()); s.cv.words(BODY, r, t.ink_muted, 19.0, &say); }); }
         match self.screen {
             Screen::Hello if !gone => {
-                let (desk, np) = (self.desk, self.notepad);
+                let (desk, types) = (self.desk, self.types);
                 self.line(2, 146.0, 44.0, |s, r| s.choice(r, A::Desk, desk, "Desktop shortcut", "", t));
-                self.line(3, 190.0, 60.0, |s, r| s.choice(r, A::Notepad, np, "Replace Notepad", "Asks for administrator once. Can be undone in Settings.", t));
+                self.line(3, 190.0, 60.0, |s, r| s.choice(r, A::Types, types, "Open text files with Zakki", "Windows lets only you choose that. Its page opens when you are done here.", t));
                 self.buttons(&[(A::Go, if self.had { "Update" } else { "Install" }, 0), (A::Close, "Cancel", 1)]);
             }
             Screen::Hello => self.buttons(&[(A::Go, "Remove", 2), (A::Close, "Keep it", 1)]),
@@ -274,28 +274,29 @@ fn at(l: LPARAM) -> (i32, i32) { (l as i16 as i32, (l >> 16) as i16 as i32) }
 fn begin(h: HWND, s: &mut Setup) {
     (s.step, s.shown, s.end, s.said) = (0, 0.0, None, "");
     s.go(Screen::Work);
-    let (to, mode, desk, np) = (h as usize, s.mode, s.desk, s.notepad);
+    let (to, mode, desk) = (h as usize, s.mode, s.desk);
     std::thread::spawn(move || {
         let (h, p) = (to as HWND, Place::real());
         let step = |n: usize| unsafe { PostMessageW(to as HWND, WM_STEP, n, 0); };
         let me = std::env::current_exe().unwrap_or(PathBuf::new());
         let r = match mode {
             Mode::Remove => setup::remove(&p, h, step).map(|_| ""),
-            _ => setup::install(&p, &me, (mode == Mode::Install).then_some(desk), setup::works, step).map(|_| if mode == Mode::Install && np != setup::notepad_on() { setup::ask_notepad(h, np); if setup::notepad_on() == np { "" } else { "Zakki is installed. Notepad's place did not change: Windows did not allow it. Settings has the switch too." } } else { "" }),
+            _ => setup::install(&p, &me, (mode == Mode::Install).then_some(desk), setup::works, step).map(|_| ""),
         };
         *END.lock().unwrap() = Some(r);
         unsafe { PostMessageW(h, WM_END, 0, 0); }
     });
 }
 fn open() { if let Some(p) = os::start(&Place::real().exe(), "") { unsafe { AllowSetForegroundWindow(p); } } }
+fn choose(h: HWND) { if with(|s| s.types && s.screen == Screen::Done && s.mode == Mode::Install) == Some(true) { setup::choose_types(h); } }
 unsafe fn act(h: HWND, a: A) {
     match a {
         A::Min => { ShowWindow(h, SW_MINIMIZE); }
-        A::Close => { PostMessageW(h, WM_CLOSE, 0, 0); }
+        A::Close => { choose(h); PostMessageW(h, WM_CLOSE, 0, 0); }
         A::Go => { with(|s| begin(h, s)); }
-        A::Open => { open(); PostMessageW(h, WM_CLOSE, 0, 0); }
+        A::Open => { open(); choose(h); PostMessageW(h, WM_CLOSE, 0, 0); }
+        A::Types => { with(|s| s.types = !s.types); }
         A::Desk => { with(|s| s.desk = !s.desk); }
-        A::Notepad => { with(|s| s.notepad = !s.notepad); }
     }
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -321,7 +322,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if let Some(Some(a)) = a { act(h, a); }
         }
         WM_STEP => { with(|s| s.step = wp); }
-        WM_END => { let r = END.lock().unwrap().take(); with(|s| s.end = r); if with(|s| s.notepad || s.mode == Mode::Remove) == Some(true) { os::front(h, None); } }
+        WM_END => { let r = END.lock().unwrap().take(); with(|s| s.end = r); if with(|s| s.mode == Mode::Remove) == Some(true) { os::front(h, None); } }
         WM_GETOBJECT => return access::ask(h, wp, lp).unwrap_or_else(|| DefWindowProcW(h, m, wp, lp)),
         access::WM_ACCESS => {
             match (wp, with(|s| (0..s.hits.len()).find(|i| access::id(("setup", *i)) == lp as u64).map(|i| (i, s.hits[i].1))).flatten()) { (access::PRESS | access::MORE, Some((_, a))) => act(h, a), (access::FOCUS, Some((i, _))) => { with(|s| (s.at, s.keys) = (i, true)); } _ => {} }
@@ -350,7 +351,6 @@ pub fn run(mode: Mode) {
     unsafe {
         let mut s = Setup::new(mode, fitting(null_mut(), GetDpiForSystem() as f32 / 96.0), Set::load().theme);
         s.had = Place::real().exe().is_file();
-        s.notepad = setup::notepad_on();
         s.desk = !s.had || os::desktop().is_some_and(|d| d.join("Zakki.lnk").exists());
         let mut anim = 1;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut anim as *mut _ as *mut _, 0);

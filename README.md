@@ -3,7 +3,9 @@
 # 雑記 Zakki
 
 > [!CAUTION]
-> **Zakki has no Windows code signature yet,** so Windows may warn you when you open it, and an antivirus may object. This is most likely when you turn on "Replace Notepad", because Zakki then changes which program Windows opens as Notepad. Never turn your antivirus off for Zakki. If you are unsure, wait for a signed release.
+> **Zakki has no Windows code signature yet,** so Windows may warn you when you open it, and an antivirus may object. Never turn your antivirus off for Zakki. If you are unsure, wait for a signed release.
+>
+> **If you turned on "Replace Notepad" in 1.6.0 or older,** install the newest version, then choose "Give it back" in Settings, under Windows. Antivirus programs object to the Windows setting it used, so Zakki no longer has it.
 
 **One light editor for notes, text and code on Windows, made to replace both Notepad and Notepad++.**
 
@@ -90,7 +92,7 @@ Notepad++ plugins cannot run in Zakki.
 
 ## Installing
 
-Download `Zakki-Setup.exe` from the [latest release](https://github.com/invictus-1/Zakki/releases/latest) and open it. It needs no administrator, unless you turn on "Replace Notepad". That is off at first, and can be undone in Settings.
+Download `Zakki-Setup.exe` from the [latest release](https://github.com/invictus-1/Zakki/releases/latest) and open it. It needs no administrator. To open text files with Zakki, tick that in setup. Windows then shows its own page, where you choose Zakki for `.txt` and any other types. The button is also in Settings, under Windows.
 
 | | |
 |---|---|

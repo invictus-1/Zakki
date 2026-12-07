@@ -4,7 +4,7 @@
 
 - One small `Zakki-Setup.exe` that installs, updates and removes. It installs for the current account without an administrator.
 - Two clicks: Install, then Open Zakki. The animation is described in `Installer`.
-- “Replace Notepad” is off at first and raises one administrator prompt. Removing Zakki gives Notepad its place back.
+- Zakki does not take the place of notepad.exe. It did up to 1.6.0, with the “Image File Execution Options” setting, and Bitdefender removed it for that. Settings and the uninstaller still give the place back where an older version took it.
 - Windows only lets a person choose the default app for `.txt`, so setup registers Zakki and opens that page of Windows Settings when asked.
 - Removing Zakki never touches the notes.
 - `--silent` installs or updates without a window, so the Seikatsu hub can do it.

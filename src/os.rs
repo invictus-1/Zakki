@@ -138,6 +138,10 @@ pub fn desktop() -> Option<PathBuf> { known(FOLDERID_Desktop) }
 /// Where Zakki keeps its settings and the tabs. ZAKKI_HOME is for tests, so they never touch the real ones.
 pub fn home() -> &'static Path {
     static H: OnceLock<PathBuf> = OnceLock::new();
+    // The tests of the parts never touch the person's own files.
+    #[cfg(test)]
+    return H.get_or_init(|| { let d = std::env::temp_dir().join(format!("zakki home {}", std::process::id())); let _ = fs::create_dir_all(&d); d });
+    #[cfg(not(test))]
     H.get_or_init(|| { let d = std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki")); let _ = fs::create_dir_all(&d); d })
 }
 /// The folder of notes: plain files that any program can read.
@@ -152,7 +156,7 @@ static NOTES: std::sync::RwLock<Option<&'static Path>> = std::sync::RwLock::new(
 /// Holds the folder of notes, if the person chose one.
 const WHERE: &str = "notes-folder.txt";
 /// Where the notes are unless the person chose another folder.
-pub fn first_notes() -> PathBuf { std::env::var_os("ZAKKI_NOTES").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| documents().join("Zakki")) }
+pub fn first_notes() -> PathBuf { if cfg!(test) { return home().join("notes"); } std::env::var_os("ZAKKI_NOTES").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| documents().join("Zakki")) }
 pub fn set_notes(p: &Path) -> io::Result<()> { write(&home().join(WHERE), false, |w| w.write_all(p.to_string_lossy().as_bytes()))?; notes_again(); Ok(()) }
 /// Another window may have moved them.
 pub fn notes_again() { *NOTES.write().unwrap() = None; }

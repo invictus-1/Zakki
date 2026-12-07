@@ -60,7 +60,7 @@ What Zakki has to do to take over from both programs. **1.0** is what makes it a
 |---|---|
 | Tabs, pinned tabs, every tab restored | 1.0 |
 | Earlier versions of every file, deleted notes brought back, a warning before a password is pasted into a note | 1.4 |
-| Replace Notepad, file types, right-click “Open with Zakki” | 1.0 |
+| File types, right-click “Open with Zakki” | 1.0 |
 | Sets of tabs, tab colours, tabs at the side, several project folders | 1.2 |
 | Printing, zoom, word wrap, always on top, focus mode | 1.0 |
 | Change any key; Notepad++ keys as a preset | 1.0 |

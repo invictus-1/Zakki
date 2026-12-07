@@ -448,8 +448,8 @@ impl App {
             },
             "later" => self.offer = false,
             "news" => { let u = self.release.as_ref().map_or(update::PAGE.into(), |r| r.page.clone()); self.call(move |h| { os::web(h, &u); }) }
-            "notepad" => { let on = !crate::setup::notepad_on(); self.call(move |h| { let m = crate::setup::ask_notepad(h, on); crate::with(h, |a| { a.notepad = crate::setup::notepad_on(); a.say(m); }); }) }
-            "default-apps" => self.call(|h| { os::run(h, "open", "ms-settings:defaultapps?registeredAppUser=Zakki", ""); }),
+            "notepad-back" => self.call(|h| { let m = crate::setup::notepad_back(h); crate::with(h, |a| { a.notepad = crate::setup::notepad_on(); a.say(m); }); }),
+            "notepad" | "default-apps" => self.call(crate::setup::choose_types),
             "notes-folder" => self.call(|h| { let _ = std::fs::create_dir_all(os::notes()); os::reveal(h, os::notes()); }),
             "quit" => self.after.push(After::Quit),
             _ => debug_assert!(false, "no command {id}"),

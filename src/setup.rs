@@ -1,6 +1,6 @@
-//! Installing, updating and removing Zakki, and taking Notepad's place. Setup is Zakki itself: named "Zakki-Setup.exe"
+//! Installing, updating and removing Zakki. Setup is Zakki itself: named "Zakki-Setup.exe"
 //! it opens the setup window, and installing copies that same file. Nothing is packed inside it, and no administrator
-//! is needed, except for Notepad's place.
+//! is needed.
 use crate::{lang::LANGS, os, quick, scene, update::VERSION};
 use std::{path::{Path, PathBuf}, ptr::null, time::Duration};
 use windows_sys::Win32::{Foundation::HWND, System::Registry::*, UI::{Shell::*, WindowsAndMessaging::*}};
@@ -110,7 +110,7 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
 /// Notepad gets its place back first. Notes, settings and unsaved tabs stay.
 pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static str> {
     step(0);
-    if p.live { if notepad_on() { ask_notepad(h, false); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } if !close_open() { return Err("Zakki is still open. Close it and try again."); } }
+    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } if !close_open() { return Err("Zakki is still open. Close it and try again."); } }
     unoffer(p);
     step(1);
     for l in p.links.iter().flatten() { let _ = std::fs::remove_file(l); }
@@ -133,33 +133,26 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static s
 }
 pub fn works(e: &Path) -> bool { os::run_out(e, "--check", 20_000) == Some(YES) }
 
-// ---- Notepad's place ----
-// Windows starts the program named here whenever anything starts notepad.exe. It may start it as administrator, so it
-// must be a file that only an administrator can change: a copy in Program Files. Without administrator rights that
-// copy hands over to the person's own Zakki at once.
+/// Windows' own page for what opens which files. No program may choose that for the person.
+pub fn choose_types(h: HWND) { os::run(h, "open", "ms-settings:defaultapps?registeredAppUser=Zakki", ""); }
 
-const IFEO: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\notepad.exe";
-fn safe() -> Option<PathBuf> { Some(PathBuf::from(os::reg_get(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion", "ProgramFilesDir")?).join("Zakki").join("zakki.exe")) }
-pub fn notepad_on() -> bool { safe().is_some_and(|e| e.is_file() && os::reg_get(HKEY_LOCAL_MACHINE, IFEO, "Debugger").is_some_and(|v| v == value(&e))) }
+// ---- Notepad's place ----
+// Up to 1.6.0 Zakki could have Windows start it whenever anything started notepad.exe. Malware uses that same setting, so
+// antivirus programs remove whoever writes there, and then Windows may look for a file that is gone. Zakki no longer
+// takes the place. It only still answers where it has it, and gives it back.
+
+const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\notepad.exe";
+fn safe() -> Option<PathBuf> { Some(PathBuf::from(os::reg_get(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion", "ProgramFilesDir")?).join("Zakki").join("zakki.exe")) }
+/// An older Zakki's entry is still there, whether or not its file is.
+pub fn notepad_on() -> bool { safe().is_some_and(|e| os::reg_get(HKEY_LOCAL_MACHINE, IFEO, "Debugger").is_some_and(|v| v == value(&e))) }
 fn value(e: &Path) -> String { format!("\"{}\" --notepad", e.display()) }
-/// Asks for an administrator, and gives what to tell the person.
-pub fn ask_notepad(h: HWND, on: bool) -> &'static str {
-    let c = std::env::current_exe().ok().and_then(|e| os::run_wait(h, "runas", &e, if on { "--notepad-on" } else { "--notepad-off" }));
-    match (c, on) { (Some(0), true) => "Zakki opens instead of Notepad", (Some(0), false) => "Notepad is back", (None, _) => "Nothing changed: Windows did not get an administrator's OK", _ => "Windows or an antivirus did not allow it" }
+/// Asks for an administrator to give Notepad its place back, and gives what to tell the person.
+pub fn notepad_back(h: HWND) -> &'static str {
+    match std::env::current_exe().ok().and_then(|e| os::run_wait(h, "runas", &e, "--notepad-off")) { Some(0) => "Notepad is back", None => "Nothing changed: Windows did not get an administrator's OK", _ => "Windows or an antivirus did not allow it" }
 }
-fn take(on: bool) -> Option<()> {
+fn give_back() -> Option<()> {
     let (l, exe) = (HKEY_LOCAL_MACHINE, safe()?);
-    if on {
-        copy(&std::env::current_exe().ok()?, &exe, works).ok()?;
-        // Another program that has the place gets it back later.
-        if let Some(o) = os::reg_get(l, IFEO, "Debugger").filter(|o| *o != value(&exe)) { os::reg_put(l, IFEO, "ZakkiBefore", &o); }
-        // Windows 11 looks past this key unless its filter is off.
-        if os::reg_get_num(l, IFEO, "UseFilter") == Some(1) { os::reg_num(l, IFEO, "ZakkiFilter", 1); os::reg_num(l, IFEO, "UseFilter", 0); }
-        if os::reg_put(l, IFEO, "Debugger", &value(&exe)) && notepad_on() { return Some(()); }
-        take(false);
-        return None;
-    }
-    if os::reg_get(l, IFEO, "Debugger").is_some_and(|v| v == value(&exe)) { let ok = match os::reg_get(l, IFEO, "ZakkiBefore") { Some(o) => os::reg_put(l, IFEO, "Debugger", &o), None => os::reg_cut(l, IFEO, "Debugger") }; if !ok { return None; } }
+    if notepad_on() { let ok = match os::reg_get(l, IFEO, "ZakkiBefore") { Some(o) => os::reg_put(l, IFEO, "Debugger", &o), None => os::reg_cut(l, IFEO, "Debugger") }; if !ok { return None; } }
     if os::reg_get_num(l, IFEO, "ZakkiFilter") == Some(1) { os::reg_num(l, IFEO, "UseFilter", 1); }
     for n in ["ZakkiBefore", "ZakkiFilter"] { os::reg_cut(l, IFEO, n); }
     os::reg_tidy(l, IFEO);
@@ -195,7 +188,7 @@ pub fn from_args(a: &[String]) -> Option<i32> {
         "--notepad" => return None,
         // Everything a window needs, short of showing it.
         "--check" => { let mut cv = crate::gfx::Canvas::new(1.0, 0); cv.resize(40, 20); return Some(if cv.width(crate::gfx::BODY, "Zakki") > 10 { YES as i32 } else { 1 }); }
-        "--notepad-on" | "--notepad-off" => return code(take(one == "--notepad-on").is_some()),
+        "--notepad-off" => return code(give_back().is_some()),
         // Saving as administrator: exactly the bytes the person's own Zakki wrote down, or nothing.
         "--put" => { let (hash, from, to) = (a.get(2)?, a.get(3)?, a.get(4)?); let b = std::fs::read(from).ok()?; return code(os::hex(&os::sha256(&b)) == *hash && os::write(Path::new(to), true, |w| w.write_all(&b)).is_ok()); }
         _ => {}

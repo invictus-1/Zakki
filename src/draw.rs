@@ -1195,12 +1195,11 @@ impl App {
     }
     fn set_windows(&mut self, q: &mut R) {
         let s = self.set.clone();
-        let np = self.notepad;
-        self.toggle(q, "Replace Notepad", "Typing notepad, and apps that call for it, open Zakki. Windows asks for an administrator once.", Act::Do("notepad"), np, false);
+        self.offer_line(q, "Open text files with Zakki", "Windows lets only you choose this, in its own settings.", &[("Open Windows Settings", "default-apps")]);
+        if self.notepad { self.offer_line(q, "An older Zakki took Notepad's place", "Antivirus programs object to that. Asks for an administrator once.", &[("Give it back", "notepad-back")]); }
         self.toggle(q, &format!("Quick note with {}", crate::quick::keys()), "Opens a small note over any app. A tiny helper waits for the keys.", Act::Set("quick"), s.quick, false);
         self.toggle(q, "Bring back every tab", "Off: only tabs with text that is in no file come back.", Act::Set("back"), s.back, false);
         self.toggle(q, "Keep earlier versions of files", "For 90 days, only on this PC, also of deleted notes. Locked notes and files for keys or passwords are left out.", Act::Set("past"), s.past, false);
-        self.offer_line(q, "Open text files with Zakki", "Windows lets only you choose this, in its own settings.", &[("Open Windows Settings", "default-apps")]);
         let p = os::notes().display().to_string();
         self.offer_line(q, "Your notes", &p, &[("Move them", "notes-place"), ("Show the folder", "notes-folder")]);
         let t = self.cv.th();
