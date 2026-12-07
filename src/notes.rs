@@ -245,6 +245,7 @@ impl App {
         let to = p.with_file_name(&name);
         if to.exists() && !find::same(&to, &p) { return self.say("There is a file by that name already"); }
         if let Err(e) = std::fs::rename(&p, &to) { return self.say(format!("Not renamed: {}", why(&e))); }
+        crate::past::moved(&p, &to);
         crate::stick::moved(&p, &to);
         let d = self.d();
         d.path = Some(to.clone());

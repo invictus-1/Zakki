@@ -32,6 +32,8 @@ impl App {
             Act::Tick(p, l, s) => self.tick(&p, l, &s),
             Act::At(p, l) => self.open_at(&p, l),
             Act::Tag(t) => self.show_tag(&t),
+            Act::Past(f) => self.show_past(&f),
+            Act::Lost(f) => self.bring_back(&f),
             Act::Template(n) => self.use_template(&n),
             Act::NameTemplate(n) => self.name_template(&n),
             Act::Rename(n) => self.call_it(&n),
@@ -89,10 +91,10 @@ impl App {
     fn switch(&mut self, k: &'static str) {
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
-        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, _ => return };
+        let v = match k { "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, _ => return };
         *v = !*v;
         let on = *v;
-        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "wrap" | "marks" => self.forget(), "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
+        match k { "insert" => if !on { for t in &mut self.tabs { t.d.over = false; } }, "quick" => self.call(|_| crate::quick::poke()), "past" => crate::past::ON.store(on, std::sync::atomic::Ordering::Relaxed), "wrap" | "marks" => self.forget(), "tabs_side" => if on { (self.set.side, self.set.panel) = (true, 3); } else if self.set.panel == 3 { self.set.panel = 0; }, _ => {} }
         self.save_set();
     }
     /// Replaces each selection, or the whole text, by what `f` makes of it.
@@ -216,7 +218,7 @@ impl App {
             "reveal" => if let Some(p) = self.doc().path.clone() { self.call(move |h| os::reveal(h, &p)); },
             "copy-path" => if let Some(p) = self.doc().path.clone() { self.copied(p.display().to_string()); self.say("Path copied"); },
             "copy-name" => { let d = self.doc(); let n = d.path.as_ref().and_then(|p| p.file_name()).map_or(d.name.clone(), |n| n.to_string_lossy().into_owned()); self.copied(n); self.say("Name copied"); }
-            "delete-file" => if let Some(p) = self.doc().path.clone() { self.call(move |h| { let ok = os::recycle(&p); crate::with(h, |a| { if ok { a.notes.retain(|n| n.path != p); if let Some(i) = a.find(doc) { a.drop_tab(i); } } a.say(if ok { "Moved to the Recycle Bin" } else { "It could not be deleted" }); }); }) },
+            "delete-file" => if let Some(p) = self.doc().path.clone() { self.call(move |h| { crate::past::deleted(&p); let ok = os::recycle(&p); crate::with(h, |a| { if ok { a.notes.retain(|n| n.path != p); if let Some(i) = a.find(doc) { a.drop_tab(i); } } a.say(if ok && store::in_notes(&p) { "Deleted. “Deleted notes” in the Notes menu brings it back." } else if ok { "Moved to the Recycle Bin" } else { "It could not be deleted" }); }); }) },
             "split-right" => self.halve(false),
             "split-down" => self.halve(true),
             "split-go" => if self.split.is_some() { self.other_half() } else { self.say("The window is not split. Ctrl+\\ splits it.") },
@@ -263,6 +265,12 @@ impl App {
             "tab-next" => self.show((i + 1) % self.tabs.len()),
             "tab-prev" => self.show((i + self.tabs.len() - 1) % self.tabs.len()),
             "today" => self.day_note(crate::day::today()),
+            "timeline" => self.timeline(),
+            "past-take" => self.take_past(),
+            "lost" => self.lost(),
+            "past-clear" => self.tell("clear", 0, true, "This deletes every earlier version and every deleted note that Zakki keeps. Your files and notes stay as they are.", &[("Delete them", "past-clear-now")]),
+            "past-clear-now" => { let ok = crate::past::clear(); self.hush("clear", 0); self.say(if ok { "All earlier versions are deleted" } else { "Some could not be deleted" }); }
+            "warn-off" => { self.set.warn = false; self.set.save(); self.hush("held", doc); self.run("paste"); }
             "tasks" | "calendar" => { self.set.side = true; self.month = 0; self.act(Act::Panel(if id == "tasks" { 4 } else { 5 })); }
             "tags" => if self.tags().is_empty() { self.say("No tags yet. Write #home in a note to make one."); } else { self.pal(Pal::Tags, ""); },
             "template" => self.pal(Pal::Templates, ""),
@@ -290,7 +298,7 @@ impl App {
             "copy" => { let s = self.doc().copy().0; self.copied(s); }
             "copy-line" => { let s = self.whole_lines(); self.copied(s); }
             "cut-line" => { let s = self.whole_lines(); self.copied(s); self.d().delete_lines(); }
-            "paste" | "paste-exact" => match os::clip_get(self.window as HWND) { Some(s) => return self.paste(&s, id == "paste-exact"), None => if id == "paste" && self.paste_picture() { return; } else { self.say("There is no text on the clipboard") } },
+            "paste" | "paste-exact" => match os::clip_get(self.window as HWND) { Some(s) => return if !self.risky(&s) { self.paste(&s, id == "paste-exact") }, None => if id == "paste" && self.paste_picture() { return; } else { self.say("There is no text on the clipboard") } },
             "paste-old" => self.pal(Pal::Clips, ""),
             "all" => { let d = self.d(); d.sels = vec![Sel::new(0, d.buf.len())]; return; }
             "duplicate" => self.d().duplicate(),

@@ -201,6 +201,7 @@ impl App {
         let Some(c) = self.compare.take() else { return };
         for v in [Some(&mut self.view), self.split.as_mut().map(|s| &mut s.view)].into_iter().flatten() { (v.side, v.plain) = (None, false); v.forget(); }
         self.hush("compare", 0);
+        self.hush("past", 0);
         self.said = None;
         if c.made { self.split = None; }
         for id in [c.a, c.b] { if let Some(i) = self.find(id).filter(|i| self.tabs[*i].d.brief) { self.drop_tab(i); } }

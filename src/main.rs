@@ -23,6 +23,7 @@ mod notes;
 mod npp;
 mod os;
 mod pane;
+mod past;
 mod path;
 mod pic;
 mod print;
@@ -459,6 +460,7 @@ fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
         RegisterClassExW(&c);
         let set = store::Set::load();
         let scale = GetDpiForSystem() as f32 / 96.0;
+        past::ON.store(set.past, Relaxed);
         let mut a = App::new(scale, set);
         if !quick { lang::load_own(&App::langs_dir()); }
         (a.quick, a.alone) = (quick, alone);

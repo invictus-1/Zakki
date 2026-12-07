@@ -28,6 +28,8 @@ pub fn clip_get(h: HWND) -> Option<String> {
         out
     }
 }
+/// Password managers mark what they copy, so that nothing keeps it.
+pub fn clip_private() -> bool { unsafe { ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"].iter().any(|n| IsClipboardFormatAvailable(RegisterClipboardFormatW(wide(n).as_ptr())) != 0) } }
 /// The clipboard leaves out the first bytes of a bitmap's file.
 pub fn bitmap(b: &[u8]) -> Option<Vec<u8>> {
     let n = |i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));

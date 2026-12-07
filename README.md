@@ -19,7 +19,7 @@ A *zakki* (雑記) is a notebook for whatever comes to mind.
 - **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, saved as you type. Tasks, links, tags, tables and pictures, and a quick note over any app with Ctrl+Alt+N.
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
-- **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps.
+- **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
 - **Light.** On our test PC it is on screen in about 60 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
 
 For notes:
@@ -32,6 +32,7 @@ For notes:
 - **Templates.** Ctrl+Shift+N starts a meeting, a shopping list, a journal, or a template of your own.
 - **Tables.** Columns line themselves up. Tab goes to the next cell, Enter makes a new row.
 - **Names and tags.** When a note gets a new name, the links to it follow. Click a tag to see its notes.
+- **A warning before a password lands in a note.** Notes are plain files, so Zakki asks first. Paste again to put it in.
 - **Locked notes.** A password encrypts a note's text with AES-256. Its name and pictures stay readable, and a forgotten password cannot be recovered.
 
 ![A note with a table, tags and a picture, beside the list of open tasks](docs/tasks.png)
@@ -78,7 +79,9 @@ To remove Zakki, use Windows' Installed apps. Your notes stay.
 
 Zakki looks for a new version when it starts and twice a day while it is open, and installs it when you close it. Both can be turned off in Settings. An update only runs if it matches GitHub's SHA-256 and is signed with Zakki's own key.
 
-That is all Zakki does on the network. Nothing about you, your PC or your files is sent.
+Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` under `Zakki`. Locked notes and files meant for keys, such as `.env` and `.pem`, are left out. Settings turns this off, and “Delete all earlier versions” in the command list removes them.
+
+Looking for updates is all Zakki does on the network. Nothing about you, your PC or your files is sent.
 
 ## Building
 

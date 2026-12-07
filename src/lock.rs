@@ -80,6 +80,7 @@ impl App {
         d.paints.clear();
         let id = d.id;
         crate::stick::drop_it(&old);
+        crate::past::forget(&old);
         let gone = std::fs::remove_file(&old).is_ok();
         store::forget(id);
         self.set.recent.retain(|r| !find::same(r, &old));

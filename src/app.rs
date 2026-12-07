@@ -19,7 +19,7 @@ pub enum Act {
     Set(&'static str), Theme(usize), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
     /** The other half of the window. */ Half, /** What is between the halves. */ Divide, /** Closes a half: this one, or the other. */ HalfShut(bool), With(u64), WithFile(PathBuf), RunLine(String, bool), Macro(String, bool), NameMacro(String), NameLang(String), Word(usize),
     /** Into a column: text, or numbers. */ Column(String, bool), Put(String), Color(u8), NameSet(String), /** A set of tabs: beside the others, instead of them, or away with it. */ Tabs(String, u8), DropFolder(PathBuf), /** The right word, or (true) a word to learn. */ Spell(String, bool),
-    /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), Tag(String), Template(String), NameTemplate(String), Rename(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
+    /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Rename(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
 }
 /// What the window has to do once the app is let go of, because Windows may call back.
 pub enum After { Command(u32), Frame, /** Write down what changed, in a moment. */ Keep, Top(bool), Full(bool), Quit, Call(Box<dyn FnOnce(HWND)>) }
@@ -56,7 +56,7 @@ impl Field {
 pub struct Tab { pub d: Doc, /** From the last session, and not read yet. True: its text is in a file of its own. */ pub asleep: Option<bool> }
 pub struct Item { pub title: String, pub key: String, pub act: Act, pub on: bool, pub dead: bool, /** A line above it. */ pub line: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** The first or (true) the second time. */ Lock(bool), Unlock }
+pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, /** The first or (true) the second time. */ Lock(bool), Unlock }
 pub struct Choice { pub icon: &'static str, pub title: String, pub note: String, pub key: String, pub act: Act }
 pub enum Over { None, Menu { x: i32, y: i32, rows: Vec<Item>, sel: Option<usize>, name: &'static str }, Pal { kind: Pal, rows: Vec<Choice>, sel: usize }, Settings }
 pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn: bool, pub text: String, pub buttons: Vec<(&'static str, &'static str)> }
@@ -86,7 +86,8 @@ pub struct App {
     pub tips: Vec<(R, String)>, pub tip_on: bool, pub last_sel: usize, pub counted: ((u64, u64), String), pub moved: bool, pub dirs: HashMap<PathBuf, Vec<(bool, PathBuf)>>,
     /** The small note window. */ pub quick: bool, /** A second window, beside one that cannot be reached. */ pub alone: bool, /** Programs that wait for a tab to close. */ pub waits: Vec<(u64, String)>, /** The setup of an update is running already. */ pub leaving: bool,
     pub split: Option<Split>, pub compare: Option<Compare>, pub words: Option<Words>, pub hint: Option<crate::more::Hint>, pub run: Option<Run>, /** The line that was run last, if it had its own window, and the tab. */ pub ran: Option<(String, bool, u64)>, pub macros: Vec<(String, Vec<Rec>)>,
-    /** A note on the desktop, in this window. */ pub stick: Option<crate::stick::Stick>, pub due: Vec<crate::day::Due>, /** The month in the calendar, counted from year 0. 0 is this one. */ pub month: i64, /** A password typed once. */ pub pass: String, /** The field on top shows dots. */ pub secret: bool, /** The last key or click. */ pub used_at: Instant,
+    /** A note on the desktop, in this window. */ pub stick: Option<crate::stick::Stick>, pub due: Vec<crate::day::Due>, /** The month in the calendar, counted from year 0. 0 is this one. */ pub month: i64, /** What the list of earlier versions or deleted notes shows. */ pub past: Vec<(PathBuf, String, String)>, /** The version beside a tab. */ pub old: Option<(u64, PathBuf)>, /** A paste that was held back. */ pub held: Option<(u64, usize, String)>,
+    /** A password typed once. */ pub pass: String, /** The field on top shows dots. */ pub secret: bool, /** The last key or click. */ pub used_at: Instant,
     pub after: Vec<After>, pub send: mpsc::Sender<Msg>, get: mpsc::Receiver<Msg>, count: usize, pub ready: bool,
 }
 
@@ -110,7 +111,7 @@ impl App {
             window: 0, cv: Canvas::new(scale, set.theme), keymap: cmds::keymap(&set.keys, set.npp), tabs: vec![], cur: 0, used: vec![], closed: vec![], walk: None, view: View::default(), zoom: 1.0, focus: Focus::Page, over: Over::None, active: true, lit: true, maximized: false, full: false, calm: false,
             hits: vec![], nodes: vec![], layer: 0, hover: (-1, -1), press: None, drag: Drag::None, ring: None, tab_x: 0, tab_show: true, fields: Default::default(), field_at: Default::default(), search: Search::default(), every: Every::default(), notices: vec![], said: None,
             notes: vec![], side_hits: None, files: vec![], open_dirs: HashSet::new(), outline: Default::default(), clips: vec![], steps: vec![], recording: false, playing: false, rolls: Default::default(), chapter: 0, catching: None,
-            up: Up::Idle, release: None, offer: false, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, pass: String::new(), secret: false, used_at: Instant::now(), after: vec![], send, get, count: 0, ready: false, set,
+            up: Up::Idle, release: None, offer: false, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, past: vec![], old: None, held: None, pass: String::new(), secret: false, used_at: Instant::now(), after: vec![], send, get, count: 0, ready: false, set,
         }
     }
     pub fn d(&mut self) -> &mut Doc { &mut self.tabs[self.cur].d }
@@ -316,10 +317,10 @@ impl App {
             if !d.dirty() { d.kept = d.rev; return; }
             if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; store::keep(d); d.kept = d.rev; if !self.told("changed", id) { self.changed(id); } return; }
             // An emptied note leaves no file behind.
-            if d.own_name && blank { let _ = std::fs::remove_file(&p); (d.path, d.disk, d.kept) = (None, None, d.rev); self.notes.retain(|n| !find::same(&n.path, &p)); return; }
+            if d.own_name && blank { crate::past::deleted(&p); let _ = std::fs::remove_file(&p); (d.path, d.disk, d.kept) = (None, None, d.rev); self.notes.retain(|n| !find::same(&n.path, &p)); return; }
             let mut to = p.clone();
             if d.own_name { to = store::note_path(&title, Some(&p)); if to != p && std::fs::rename(&p, &to).is_err() { to = p.clone(); } }
-            if to != p { crate::stick::moved(&p, &to); self.due.retain(|d| d.path != p); let d = &mut self.tabs[i].d; d.path = Some(to.clone()); self.notes.retain(|n| !find::same(&n.path, &p)); }
+            if to != p { crate::past::moved(&p, &to); crate::stick::moved(&p, &to); self.due.retain(|d| d.path != p); let d = &mut self.tabs[i].d; d.path = Some(to.clone()); self.notes.retain(|n| !find::same(&n.path, &p)); }
             if self.write(i, &to) { return; }
         }
         let d = &mut self.tabs[i].d;
@@ -380,6 +381,8 @@ impl App {
         let Some(p) = d.path.clone() else { return };
         // What the file says now comes in, also where nobody may type.
         let ro = std::mem::take(&mut d.ro);
+        // A log that grows is not worth a copy each time.
+        if self.follow != Some(d.id) && d.disk != store::disk(&p) || d.dirty() { crate::past::text(&p, d, d.dirty()); }
         match if force.is_some() { enc::open(&p, force) } else { store::again(&p, Some(d.enc).filter(|_| !d.locked), d.hex) } {
             Ok(o) => {
                 let end = d.main().h == d.buf.len() && d.buf.len() > 0;
@@ -426,6 +429,7 @@ impl App {
     pub fn settle(&mut self) {
         self.ready = true;
         self.due = crate::day::load();
+        crate::past::thin();
         if !self.alone { crate::stick::all(); }
         self.read_notes();
         self.read_macros();
@@ -747,6 +751,8 @@ impl App {
             Pal::SetName => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else { put("", path::CHECK, format!("Keep these tabs as “{}”", q.trim()), if App::sets().iter().any(|s| s.eq_ignore_ascii_case(&store::file_name(&q))) { "Takes the place of the old one".into() } else { String::new() }, "", Act::NameSet(q.clone())); },
             Pal::Sets(k) => for n in App::sets() { put(&q, path::FOLDER, n.clone(), String::new(), "", Act::Tabs(n, k)); },
             Pal::Tags => for (t, n) in self.tags() { put(q.trim_start_matches('#'), path::TAG, t.clone(), format!("{n} note{}", if n == 1 { "" } else { "s" }), "", Act::Tag(t)); },
+            Pal::Past => for (f, t, n) in &self.past { put(&q, path::DAYS, t.clone(), n.clone(), "", Act::Past(f.clone())); },
+            Pal::Lost => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Lost(f.clone())); },
             Pal::Templates => for (n, own) in crate::notes::templates() { put(&q, path::NOTE, n.clone(), if own { "Yours".into() } else { String::new() }, "", Act::Template(n)); },
             Pal::TemplateName | Pal::Rename => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else if kind == Pal::Rename { put("", path::CHECK, format!("Call it “{}”", q.trim()), String::new(), "", Act::Rename(q.clone())); } else { put("", path::CHECK, format!("Keep this note as the template “{}”", q.trim()), if q.trim().eq_ignore_ascii_case("daily") { "Used for the note of each day".into() } else { String::new() }, "", Act::NameTemplate(q.clone())); },
             Pal::Lock(_) | Pal::Unlock => if q.is_empty() { put("", "", if kind == Pal::Unlock { if self.said.as_ref().is_some_and(|s| s.0 == crate::lock::WRONG) { crate::lock::WRONG } else { "Type the password" } } else { "If you forget it, the note is lost. Nobody can get it back." }.into(), String::new(), "", Act::No); } else { put("", path::LOCK, match kind { Pal::Lock(false) => "Next: the same password once more", Pal::Lock(true) => "Lock the note", _ => "Open the note" }.into(), String::new(), "", Act::Password); },
@@ -786,13 +792,13 @@ impl App {
         let c = cmds::by(id).unwrap();
         let d = self.doc();
         let on = match id { "wrap" => self.set.wrap, "numbers" => self.set.numbers, "map" => self.set.map, "marks" => self.set.marks, "side" => self.set.side, "top" => self.set.top, "focus" => self.calm, "full" => self.full, "record" => self.recording, "follow" => self.follow == Some(d.id), "overtype" => d.over, "pin" => d.pinned, "split-right" => self.split.as_ref().is_some_and(|s| !s.down), "split-down" => self.split.as_ref().is_some_and(|s| s.down), "split-both" => self.split.as_ref().is_some_and(|s| s.both), "hex" => d.hex, "ro" => d.ro, "spell" => self.set.spell, "stick" => d.path.as_deref().and_then(crate::stick::of).is_some(), "tabs-side" => self.set.tabs_side, _ => false };
-        let dead = match id { "undo" => !d.can_undo().0, "redo" => !d.can_undo().1, "reveal" | "copy-path" | "reload" | "delete-file" | "follow" => d.path.is_none(), "reopen" => self.closed.is_empty(), "play" | "play-end" | "macro-save" => self.steps.is_empty() || self.recording, "macros" | "macro-delete" => self.macros.is_empty(), "split-go" | "split-both" => self.split.is_none(), "diff-next" | "diff-prev" | "diff-take" | "diff-spaces" | "compare-off" => self.compare.is_none(), "compare-saved" | "hex" => d.path.is_none(), "run-again" => self.ran.is_none(), "run-stop" => !self.running(), "paste-old" => self.clips.is_empty(), "paint-off" => d.paints.is_empty(), "hex-add" | "hex-cut" => !d.hex || d.part, "lock" => d.key.is_some() || d.shut || !d.is_note(), "unlock" => !d.shut, "lock-off" => d.key.is_none(), "lock-now" => self.tabs.iter().all(|t| t.d.key.is_none()), "stick" | "template-keep" => !d.is_note() || d.shut, _ => false };
+        let dead = match id { "undo" => !d.can_undo().0, "redo" => !d.can_undo().1, "reveal" | "copy-path" | "reload" | "delete-file" | "timeline" | "follow" => d.path.is_none(), "reopen" => self.closed.is_empty(), "play" | "play-end" | "macro-save" => self.steps.is_empty() || self.recording, "macros" | "macro-delete" => self.macros.is_empty(), "split-go" | "split-both" => self.split.is_none(), "diff-next" | "diff-prev" | "diff-take" | "diff-spaces" | "compare-off" => self.compare.is_none(), "compare-saved" | "hex" => d.path.is_none(), "run-again" => self.ran.is_none(), "run-stop" => !self.running(), "paste-old" => self.clips.is_empty(), "paint-off" => d.paints.is_empty(), "hex-add" | "hex-cut" => !d.hex || d.part, "lock" => d.key.is_some() || d.shut || !d.is_note(), "unlock" => !d.shut, "lock-off" => d.key.is_none(), "lock-now" => self.tabs.iter().all(|t| t.d.key.is_none()), "stick" | "template-keep" => !d.is_note() || d.shut, _ => false };
         Item { title: c.title.into(), key: cmds::key_of(c, &self.set.keys, self.set.npp).into(), act: Act::Do(c.id), on, dead, line: false }
     }
     pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
         let ids: &[&str] = match name {
-            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off"],
-            "File" => &["new", "open", "open-folder", "add-folder", "-", "save", "save-as", "save-all", "reload", "rename", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
+            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost"],
+            "File" => &["new", "open", "open-folder", "add-folder", "-", "save", "save-as", "save-all", "reload", "rename", "timeline", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
             "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "words", "hint", "chars"],
             "Lines" => &["duplicate", "join", "split", "line-up", "line-down", "delete-line", "comment", "-", "sort", "sort-down", "sort-number", "reverse", "dedupe", "no-empty", "trim", "number", "column", "hide"],
             "Text tools" => &["format", "upper", "lower", "title", "sentence", "-", "tabs-to-spaces", "spaces-to-tabs", "hidden", "-", "base64", "unbase64", "url", "unurl", "md5", "sha256"],
