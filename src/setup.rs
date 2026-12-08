@@ -63,6 +63,9 @@ fn copy(me: &Path, to: &Path, works: impl Fn(&Path) -> bool) -> Result<(), &'sta
     Err("Zakki did not start on this PC. An antivirus may have stopped it.")
 }
 fn types() -> impl Iterator<Item = &'static str> { LANGS.iter().flat_map(|l| l.ext.split(' ')).filter(|e| !e.is_empty() && !e.starts_with('/')) }
+/// Types that run, play or open something of their own on a double-click. An editor that offers itself for them gets in the way:
+/// Windows then asks what should open a .bat, with the editor as the only choice. "Edit with Zakki" in the menu still opens them.
+const RUNS: &[&str] = &["bat", "cmd", "nt", "reg", "vbs", "js", "hta", "url", "py", "pyw", "ahk", "ahk2", "au3", "sh", "vhd", "ts", "mts", "xaml", "sln", "slnx"];
 /// Offers Zakki for text files, in "Open with" and in Windows' list of default apps. What opens them now stays as it is.
 fn offer(p: &Place) -> bool {
     let (exe, u) = (p.exe().display().to_string(), HKEY_CURRENT_USER);
@@ -72,7 +75,13 @@ fn offer(p: &Place) -> bool {
         && os::reg_put(u, &app, "FriendlyAppName", "Zakki") && os::reg_put(u, &format!("{app}\\shell\\open\\command"), "", &open)
         && os::reg_put(u, &all, "", "Edit with Zakki") && os::reg_put(u, &all, "Icon", &format!("\"{exe}\"")) && os::reg_put(u, &format!("{all}\\command"), "", &open)
         && os::reg_put(u, &caps, "ApplicationName", "Zakki") && os::reg_put(u, &caps, "ApplicationDescription", "One light editor for notes, text and code") && os::reg_put(u, &p.k("RegisteredApplications"), "Zakki", "Software\\Zakki\\Capabilities");
-    for e in types() { os::reg_put(u, &format!("{app}\\SupportedTypes"), &format!(".{e}"), ""); os::reg_put(u, &format!("{caps}\\FileAssociations"), &format!(".{e}"), "Zakki.File"); os::reg_put(u, &p.k(&format!("Classes\\.{e}\\OpenWithProgids")), "Zakki.File", ""); }
+    for e in types() {
+        let (dot, own, apps, files) = (format!(".{e}"), p.k(&format!("Classes\\.{e}")), format!("{app}\\SupportedTypes"), format!("{caps}\\FileAssociations"));
+        let with = format!("{own}\\OpenWithProgids");
+        // Up to 1.10.0 Zakki was offered for these too.
+        if RUNS.contains(&e) { os::reg_cut(u, &apps, &dot); os::reg_cut(u, &files, &dot); os::reg_cut(u, &with, "Zakki.File"); os::reg_tidy(u, &with); os::reg_tidy(u, &own); continue; }
+        os::reg_put(u, &apps, &dot, ""); os::reg_put(u, &files, &dot, "Zakki.File"); os::reg_put(u, &with, "Zakki.File", "");
+    }
     ok
 }
 fn unoffer(p: &Place) {
@@ -223,12 +232,15 @@ mod tests {
         let get = |k: String, n: &str| os::reg_get(HKEY_CURRENT_USER, &k, n);
         assert_eq!(get(p.entry(), "DisplayVersion").as_deref(), Some(VERSION));
         assert!(get(p.k("Classes\\.txt\\OpenWithProgids"), "Zakki.File").is_some());
+        assert!(get(p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File").is_none() && RUNS.iter().all(|r| types().any(|t| t == *r)));
+        os::reg_put(HKEY_CURRENT_USER, &p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File", "");
         // An update that does not start gives way to the old version.
         std::fs::write(&me, "two").unwrap();
         assert!(install(&p, &me, None, |_| false, |_| {}).is_err());
         assert_eq!(std::fs::read_to_string(p.exe()).unwrap(), "one");
         install(&p, &me, None, |_| true, |_| {}).unwrap();
         assert_eq!(std::fs::read_to_string(p.exe()).unwrap(), "two");
+        assert!(get(p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File").is_none());
         remove(&p, std::ptr::null_mut(), |_| {}).unwrap();
         assert!(!p.dir.exists() && !dir.join("a.lnk").exists() && get(p.entry(), "DisplayName").is_none() && get(p.k("Classes\\.txt\\OpenWithProgids"), "Zakki.File").is_none());
         std::fs::remove_dir_all(dir).unwrap();
