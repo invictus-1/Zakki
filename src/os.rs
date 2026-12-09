@@ -269,7 +269,8 @@ pub fn reg_get(root: HKEY, key: &str, name: &str) -> Option<String> {
     let (mut b, mut n) = (vec![0u16; 2048], 4096);
     (unsafe { RegGetValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND | RRF_SUBKEY_WOW6464KEY, null_mut(), b.as_mut_ptr() as *mut _, &mut n) } == 0).then(|| text(&b))
 }
-pub fn reg_put(root: HKEY, key: &str, name: &str, v: &str) -> bool { let v = wide(v); unsafe { RegSetKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), REG_SZ, v.as_ptr() as *const _, v.len() as u32 * 2) == 0 } }
+/// What is there already isn't written again.
+pub fn reg_put(root: HKEY, key: &str, name: &str, v: &str) -> bool { if reg_get(root, key, name).as_deref() == Some(v) { return true; } let v = wide(v); unsafe { RegSetKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), REG_SZ, v.as_ptr() as *const _, v.len() as u32 * 2) == 0 } }
 pub fn reg_num(root: HKEY, key: &str, name: &str, v: u32) -> bool { unsafe { RegSetKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), REG_DWORD, &v as *const _ as *const _, 4) == 0 } }
 pub fn reg_cut(root: HKEY, key: &str, name: &str) -> bool { let e = unsafe { RegDeleteKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr()) }; e == 0 || e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND }
 /// Removes a key that holds nothing at all.

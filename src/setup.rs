@@ -43,24 +43,32 @@ impl Turn {
     }
 }
 impl Drop for Turn { fn drop(&mut self) { unsafe { windows_sys::Win32::System::Threading::ReleaseMutex(self.0); windows_sys::Win32::Foundation::CloseHandle(self.0); } } }
-/// Asks every open Zakki to close. Each keeps all its tabs first.
-fn close_open() -> bool {
-    quick::stop();
+/// Asks every open Zakki to close. Each keeps all its tabs first. An update leaves the helper, sticky notes and reminders
+/// open: they run on from the old file until the next sign-in. So nothing has to be started out of sight or put back
+/// among the programs that start with Windows, which is what an antivirus took the update for an attack for.
+fn close_open(update: bool) -> bool {
+    let all = [crate::class(), quick::CLASS, crate::stick::CLASS, crate::ring::CLASS];
+    let these = if update { &all[..2] } else { quick::stop(); &all[..] };
     for i in 0..200 {
-        let v: Vec<_> = [crate::class(), quick::CLASS, crate::stick::CLASS, crate::ring::CLASS].into_iter().flat_map(|c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
+        let v: Vec<_> = these.iter().flat_map(|&c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
         if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return true; }
         if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } }
         std::thread::sleep(Duration::from_millis(50));
     }
     false
 }
+/// Where a file goes that still runs. Seikatsu or Windows' own cleaning takes it from there.
+fn aside() -> PathBuf { let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()); std::env::temp_dir().join(format!("zakki-uninstalled-{}{t}.tmp", std::process::id())) }
+/// The version before this one, once nothing runs from it.
+pub fn tidy() { if let Some(e) = is_installed() { let _ = std::fs::remove_file(e.with_extension("old")); } }
 /// Puts the new file in place and proves that it runs. If it does not, the old one comes back.
 fn copy(me: &Path, to: &Path, works: impl Fn(&Path) -> bool) -> Result<(), &'static str> {
     const NO: &str = "Zakki could not be copied. An antivirus may be holding it. Try again.";
     let (new, old) = (to.with_extension("new"), to.with_extension("old"));
     std::fs::create_dir_all(to.parent().ok_or(NO)?).map_err(|_| NO)?;
     if crate::find::same(me, to) { return Ok(()); }
-    let _ = std::fs::remove_file(&old);
+    // The helper may still run from the file before this one. That can't be deleted, but it can be moved.
+    if old.exists() && std::fs::remove_file(&old).is_err() { let _ = std::fs::rename(&old, aside()); }
     std::fs::copy(me, &new).map_err(|_| NO)?;
     // What comes from the internet carries a mark, and Windows would ask about it at every start.
     let _ = std::fs::remove_file(format!("{}:Zone.Identifier", new.display()));
@@ -115,9 +123,8 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
     step(0);
     let turn = p.live.then(Turn::take);
     if let Some(None) = turn { return Err("Another Zakki setup is still working. Try again in a minute."); }
-    if p.live && !close_open() { return Err("Zakki is still open. Close it and try again."); }
-    let ready = copy(me, &p.exe(), works);
-    if let Err(e) = ready { if p.live && p.exe().exists() && quick::wanted() { os::start(&p.exe(), "--stay"); } return Err(e); }
+    if p.live && !close_open(true) { return Err("Zakki is still open. Close it and try again."); }
+    copy(me, &p.exe(), works)?;
     step(1);
     if let Some(l) = &p.links[0] { os::link(l, &p.exe(), "Notes, text and code"); }
     if let (Some(l), Some(on)) = (&p.links[1], desktop) { if on { os::link(l, &p.exe(), "Notes, text and code"); } else { let _ = std::fs::remove_file(l); } }
@@ -125,14 +132,14 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
     if !offer(p) { return Err("Zakki was copied, but Windows did not take its file types. Try again."); }
     step(3);
     if !entry(p) { return Err("Zakki was copied, but Windows did not add it to Installed apps. Try again."); }
-    if p.live { refresh(); if quick::wanted() { p.stay(true); os::start(&p.exe(), "--stay"); } }
+    if p.live { refresh(); }
     step(4);
     Ok(())
 }
 /// Notepad gets its place back first. Notes, settings and unsaved tabs stay.
 pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static str> {
     step(0);
-    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } if !close_open() { return Err("Zakki is still open. Close it and try again."); } }
+    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } if !close_open(false) { return Err("Zakki is still open. Close it and try again."); } }
     unoffer(p);
     step(1);
     for l in p.links.iter().flatten() { let _ = std::fs::remove_file(l); }
@@ -141,9 +148,8 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static s
     for e in ["exe", "old", "new"] {
         let f = p.exe().with_extension(e);
         if !f.exists() || std::fs::remove_file(&f).is_ok() { continue; }
-        // This very file is running. It can't be deleted, but it can be moved. Seikatsu or Windows' own cleaning takes it from there.
-        let to = std::env::temp_dir().join(format!("zakki-uninstalled-{}.tmp", std::process::id()));
-        if std::fs::rename(&f, &to).is_err() { return Err("Zakki's file is in use. Try again in a moment."); }
+        // This very file is running. It can't be deleted, but it can be moved.
+        if std::fs::rename(&f, aside()).is_err() { return Err("Zakki's file is in use. Try again in a moment."); }
     }
     let _ = std::fs::remove_dir(&p.dir);
     os::reg_drop(HKEY_CURRENT_USER, &p.entry());

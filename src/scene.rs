@@ -179,7 +179,7 @@ impl Setup {
         let say: String = match (self.screen, self.mode) {
             (Screen::Hello, Mode::Remove) => "Your notes in Documents\\Zakki stay where they are. So does text that was never saved.".into(),
             (Screen::Hello, _) => if self.had { format!("Version {VERSION}. Every open tab is kept.") } else { "One light editor for notes, text and code.".into() },
-            (Screen::Done, Mode::Install) => if self.said.is_empty() { format!("Press {} in any app to write something down.", crate::quick::keys()) } else { self.said.into() },
+            (Screen::Done, Mode::Install) => if self.said.is_empty() { format!("Open it once. Then {} takes a note in any app.", crate::quick::keys()) } else { self.said.into() },
             (Screen::Done, Mode::Update) => "Every tab is back where it was.".into(),
             (Screen::Done, _) => "Your notes are still in Documents\\Zakki.".into(),
             (Screen::Failed, _) => self.said.into(),

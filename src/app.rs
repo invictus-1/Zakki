@@ -469,7 +469,7 @@ impl App {
         if self.set.folder.is_some() { self.read_folder(); }
         let ids: Vec<u64> = self.tabs.iter().map(|t| t.d.id).chain(self.closed.iter().map(|c| c.1)).collect();
         let alone = self.alone;
-        std::thread::spawn(move || { if !alone { store::sweep(&ids); update::tidy(); } });
+        std::thread::spawn(move || { if !alone { store::sweep(&ids); update::tidy(); crate::setup::tidy(); } });
         if self.set.look { self.look(false); }
         self.back_up(true);
     }
