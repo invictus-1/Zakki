@@ -32,6 +32,17 @@ pub fn is_installed() -> Option<PathBuf> { let (e, me) = (Place::real().exe(), s
 
 // ---- the work ----
 
+/// One setup at a time: the hub and Zakki's own update can start together.
+struct Turn(windows_sys::Win32::Foundation::HANDLE);
+impl Turn {
+    fn take() -> Option<Turn> {
+        use windows_sys::Win32::System::Threading::*;
+        let h = unsafe { CreateMutexW(null(), 0, os::wide("ZakkiSetup").as_ptr()) };
+        // Held by a setup that broke off counts as free (0x80).
+        (!h.is_null()).then(|| unsafe { (WaitForSingleObject(h, 60_000), Turn(h)) }).filter(|t| matches!(t.0, 0 | 0x80)).map(|t| t.1)
+    }
+}
+impl Drop for Turn { fn drop(&mut self) { unsafe { windows_sys::Win32::System::Threading::ReleaseMutex(self.0); windows_sys::Win32::Foundation::CloseHandle(self.0); } } }
 /// Asks every open Zakki to close. Each keeps all its tabs first.
 fn close_open() -> bool {
     quick::stop();
@@ -102,6 +113,8 @@ fn refresh() { unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, 
 /// `desktop` says whether to have a shortcut there; nothing leaves it as it is. `step` hears how far it is.
 pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path) -> bool, step: impl Fn(usize)) -> Result<(), &'static str> {
     step(0);
+    let turn = p.live.then(Turn::take);
+    if let Some(None) = turn { return Err("Another Zakki setup is still working. Try again in a minute."); }
     if p.live && !close_open() { return Err("Zakki is still open. Close it and try again."); }
     let ready = copy(me, &p.exe(), works);
     if let Err(e) = ready { if p.live && p.exe().exists() && quick::wanted() { os::start(&p.exe(), "--stay"); } return Err(e); }
@@ -128,13 +141,9 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static s
     for e in ["exe", "old", "new"] {
         let f = p.exe().with_extension(e);
         if !f.exists() || std::fs::remove_file(&f).is_ok() { continue; }
-        // This very file is running. It can be moved, and goes a moment after this ends.
-        let to = std::env::temp_dir().join(format!("zakki-{}.tmp", std::process::id()));
+        // This very file is running. It can't be deleted, but it can be moved. Seikatsu or Windows' own cleaning takes it from there.
+        let to = std::env::temp_dir().join(format!("zakki-uninstalled-{}.tmp", std::process::id()));
         if std::fs::rename(&f, &to).is_err() { return Err("Zakki's file is in use. Try again in a moment."); }
-        let (cmd, ping) = (os::windows("System32\\cmd.exe"), os::windows("System32\\ping.exe"));
-        let ping = ping.display();
-        let t = to.display().to_string();
-        if !t.contains(['%', '&', '^', '"']) { os::begin(&cmd, &format!("/d /c \"for /l %i in (1,1,60) do @if exist \"{t}\" ({ping} -n 2 127.0.0.1 >nul & del /f /q \"{t}\" >nul 2>nul)\""), 0x0800_0000); }
     }
     let _ = std::fs::remove_dir(&p.dir);
     os::reg_drop(HKEY_CURRENT_USER, &p.entry());
