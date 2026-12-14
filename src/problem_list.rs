@@ -37,7 +37,7 @@ crate::problems! {
     Save = 10, "Saving", "Windows couldn't write a file. Text in a tab stayed there.", "Check that the disk isn't full, that the file isn't read-only, and that no other program has it open. An antivirus may also keep Zakki from writing.";
     Open = 11, "Opening a file", "Windows couldn't read it.", "Check that its drive is connected, and that no other program has it open.";
     Keep = 12, "Keeping your tabs", "What is in no file yet, or the list of open tabs, couldn't be written down.", "Save your text to a file, then check that the disk isn't full.";
-    TabsDamaged = 13, "Starting", "The list of open tabs was damaged or couldn't be read. Zakki looked for the texts of the tabs and opened those it found.", "Look through your tabs, and save what you need.";
+    TabsDamaged = 13, "Starting", "The list of open tabs was missing, damaged, out of date or couldn't be read. Zakki looked for the texts of the tabs and opened those it found.", "Look through your tabs, and save what you need.";
     Folder = 14, "The folder of your notes", "It couldn't be read.", "Check that its drive is connected. In Settings, under Windows, you can see where it is.";
     Backup = 15, "Backing up your notes", "The backup couldn't be made.", "Check that the folder for backups is there and the disk isn't full.";
     Move = 16, "Moving your notes to another folder", "It didn't work, so Zakki went on with the folder from before.", "Check that the disk isn't full, and that you may write to the new folder.";

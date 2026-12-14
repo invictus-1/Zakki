@@ -236,26 +236,72 @@ pub fn keep_steps(d: &Doc) { if d.key.is_some() || d.shut { return forget(d.id);
 pub fn has_text(id: u64) -> bool { kept(id).is_file() }
 fn extras() -> Vec<(PathBuf, u32)> { fs::read_dir(os::home()).into_iter().flatten().flatten().filter_map(|f| { let n = f.file_name().to_string_lossy().into_owned(); Some((f.path(), n.strip_prefix("extra-")?.strip_suffix(".txt")?.parse().ok()?)) }).collect() }
 static HURT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What second windows left behind, and is in this window's tabs now. It goes once they are written down.
+static MERGED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(vec![]);
+/// Every text that is kept for a tab, the newest first.
+fn texts() -> Vec<(SystemTime, u64)> {
+    let mut v: Vec<(SystemTime, u64)> = fs::read_dir(tabs()).into_iter().flatten().flatten().filter_map(|f| { let m = f.metadata().ok().filter(|m| m.len() > 0)?; Some((m.modified().ok()?, f.file_name().to_string_lossy().strip_suffix(".txt")?.parse().ok()?)) }).collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v
+}
+/// A list of tabs as it was written. Another program may have it for a moment, or be swapping it for a new one.
+fn read_list(f: &Path, wait: bool) -> io::Result<Vec<u8>> {
+    for _ in 0..if wait { 8 } else { 0 } { if let Ok(b) = fs::read(f) { return Ok(b); } std::thread::sleep(std::time::Duration::from_millis(40)); }
+    fs::read(f)
+}
+/// The tab that a line of the list stands for.
+fn line_id(l: &str) -> Option<u64> { let v = l.strip_prefix("tab\t").or_else(|| l.strip_prefix("closed\t"))?; Some(unpack(v)?.0.id) }
+/// The lines of a list that are whole, and whether all of them are. A power cut can leave zeros or only a part.
+fn whole(b: &[u8]) -> (Vec<&str>, bool) {
+    let mut fine = b.ends_with(b"\n");
+    let v: Vec<&str> = b.split(|c| *c == b'\n').filter_map(|l| {
+        let l = std::str::from_utf8(l).ok().filter(|l| !l.split('\t').take(20).any(|f| f.contains('\0')) && (!l.starts_with("tab\t") && !l.starts_with("closed\t") || line_id(l).is_some()));
+        fine &= l.is_some();
+        l.filter(|l| !l.is_empty())
+    }).collect();
+    fine &= v.iter().any(|l| l.starts_with("cur\t"));
+    (v, fine)
+}
 /// The last session, with what second windows left behind.
+/// A text that should be in the list but isn't comes back as a tab without its place. Nothing but `sweep` ever deletes one.
 pub fn session() -> String {
     let f = os::home().join("session.txt");
-    let (mut t, why) = match fs::read(&f) { Ok(b) => (String::from_utf8(b).unwrap_or_default(), Detail::None), Err(e) => (String::new(), (&e).into()) };
-    // Damaged, such as by a power cut. The texts of the tabs are still there, so they come back without their places.
-    if f.exists() && !t.lines().any(|l| l.starts_with("cur\t")) {
-        HURT.store(true, std::sync::atomic::Ordering::Relaxed);
-        trouble::note(Problem::TabsDamaged, why);
-        let _ = fs::copy(&f, os::home().join("session-damaged.txt"));
-        let mut v: Vec<(SystemTime, u64)> = fs::read_dir(tabs()).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().strip_suffix(".txt")?.parse().ok()?))).collect();
-        v.sort_by_key(|x| std::cmp::Reverse(x.0));
-        t = "cur\t0\n".into();
-        for (_, id) in v.into_iter().take(40) { let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, "Found again".into(), lang::TEXT, false); d.set_dirty(); t += &format!("tab\t{}\n", pack(&d, true)); }
+    let kept = texts();
+    let read = read_list(&f, !kept.is_empty() || f.exists());
+    // Gone is only normal while there are no texts.
+    let gone = read.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    let mut hurt = read.as_ref().err().filter(|_| !gone).map(Detail::from);
+    let mut t: Vec<String> = vec![];
+    if let Ok(b) = &read {
+        let (v, fine) = whole(b);
+        if !fine { hurt = Some(Detail::None); let _ = fs::copy(&f, os::home().join("session-damaged.txt")); }
+        t = v.into_iter().map(String::from).collect();
     }
-    for (p, pid) in extras() { if !os::alive(pid) { t += &fs::read_to_string(&p).unwrap_or_default().lines().filter(|l| !l.starts_with("cur\t")).map(|l| format!("{l}\n")).collect::<String>(); let _ = fs::remove_file(p); } }
-    t
+    let mut known: std::collections::HashSet<u64> = t.iter().filter_map(|l| line_id(l)).collect();
+    let mut merged = vec![];
+    for (p, pid) in extras() {
+        // Asked before the list is read: what a window writes while it closes is read too.
+        let open = os::alive(pid);
+        let Ok(b) = read_list(&p, true) else { if !open { hurt = hurt.or(Some(Detail::None)); } continue };
+        let (v, fine) = whole(&b);
+        // A window that is open has its texts itself.
+        if open { known.extend(v.iter().filter_map(|l| line_id(l))); continue; }
+        if !fine { hurt = hurt.or(Some(Detail::None)); }
+        for l in v { if line_id(l).is_some_and(|i| known.insert(i)) { t.push(l.into()); } }
+        merged.push(p);
+    }
+    *MERGED.lock().unwrap() = merged;
+    // The list is always written after the texts. One that is newer than the list never got into it.
+    let when = fs::metadata(&f).and_then(|m| m.modified()).ok();
+    let lost: Vec<u64> = kept.into_iter().filter(|(at, id)| !known.contains(id) && (gone || hurt.is_some() || when.is_some_and(|w| *at > w))).map(|x| x.1).collect();
+    if hurt.is_some() || !lost.is_empty() { HURT.store(true, std::sync::atomic::Ordering::Relaxed); trouble::note(Problem::TabsDamaged, hurt.unwrap_or(Detail::None)); }
+    if !lost.is_empty() && !t.iter().any(|l| l.starts_with("cur\t")) || read.is_err() && !gone { t.insert(0, "cur\t0".into()); }
+    for id in lost { let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, "Found again".into(), lang::TEXT, false); d.set_dirty(); t.push(format!("tab\t{}", pack(&d, true))); }
+    t.iter().map(|l| format!("{l}\n")).collect()
 }
 /// One line for each open tab and each closed one that can come back. Texts that belong to neither go.
 /// A second window must not write over the first one's.
-pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; if let Err(e) = os::write(&os::home().join(n), true, |w| w.write_all(text.as_bytes())) { trouble::note(Problem::Keep, &e); } }
+pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; match os::write(&os::home().join(n), true, |w| w.write_all(text.as_bytes())) { Err(e) => trouble::note(Problem::Keep, &e), Ok(()) if !alone => for p in MERGED.lock().unwrap().drain(..) { let _ = fs::remove_file(p); }, Ok(()) => {} } }
 pub fn sweep(ids: &[u64]) {
     // Another window's texts are its own.
     if !extras().is_empty() || HURT.load(std::sync::atomic::Ordering::Relaxed) { return; }
@@ -444,6 +490,114 @@ mod tests {
         let t = fs::read_to_string(home.join("Problems/problems.txt")).unwrap();
         for private in ["hunter2", "diary", "unplugged", "Users"] { assert!(!t.contains(private), "{private}"); }
         fs::remove_dir_all(home).unwrap();
+    }
+    /// Not a test by itself: `texts_come_back` starts it as a Zakki of its own for each way a list of tabs can be lost.
+    #[test]
+    #[ignore]
+    fn a_lost_list() {
+        use {crate::app::App, std::{os::windows::fs::OpenOptionsExt, time::Duration}};
+        let Ok(what) = std::env::var("ZAKKI_TEST_AS") else { return };
+        let (what, home) = (what.as_str(), os::home());
+        let list = home.join("session.txt");
+        trouble::start(true);
+        // Hours ago, so that only the list decides what is a leftover.
+        let ago = |p: &Path, h: u64| fs::File::options().write(true).open(p).unwrap().set_modified(SystemTime::now() - Duration::from_secs(h * 3600)).unwrap();
+        let text = |id: u64, h: u64| { fs::write(kept(id), format!("text {id}")).unwrap(); ago(&kept(id), h); };
+        let line = |kind: &str, id: u64| { let mut d = Doc::new(""); (d.id, d.name, d.lang) = (id, format!("Tab {id}"), lang::TEXT); d.set_dirty(); format!("{kind}\t{}\n", pack(&d, true)) };
+        let ids = |t: &str| t.lines().filter(|l| l.starts_with("tab\t")).map(|l| line_id(l).unwrap()).collect::<Vec<_>>();
+        // 1 and 2 are open, 3 was closed and can come back, 4 is left over. Nothing is as old as that.
+        for id in 1..5 { text(id, 10 + id); }
+        let good = format!("cur\t1\n{}{}{}", line("tab", 1), line("tab", 2), line("closed", 3));
+        fs::write(&list, &good).unwrap();
+        ago(&list, 5);
+        let me = std::process::id();
+        // A process that has ended already.
+        let dead = { let mut c = std::process::Command::new(os::windows("System32\\whoami.exe")).stdout(std::process::Stdio::null()).spawn().unwrap(); c.wait().unwrap(); let id = c.id(); drop(c); id };
+        let extra = |pid: u32| home.join(format!("extra-{pid}.txt"));
+        let mut held = None;
+        let hold = |p: &Path| Some(fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap());
+        // What has to be open afterwards, what can come back, and what may go. Everything else has to stay on the disk.
+        let (open, closed, go): (&[u64], &[u64], &[u64]) = match what {
+            "fine" => (&[1, 2], &[3], &[4]),
+            "missing" => { fs::remove_file(&list).unwrap(); (&[1, 2, 3, 4], &[], &[]) }
+            "many" => { fs::remove_file(&list).unwrap(); for id in 5..121 { text(id, 10 + id); } (&[], &[], &[]) }
+            "damaged" => { fs::write(&list, [0; 300]).unwrap(); (&[1, 2, 3, 4], &[], &[]) }
+            "empty" => { fs::write(&list, "").unwrap(); (&[1, 2, 3, 4], &[], &[]) }
+            // The end of it is gone, or zeros. What is whole keeps its place and its name.
+            "cut" => { fs::write(&list, &good[..good.find("tab\t2").unwrap() + 9]).unwrap(); (&[1, 2, 3, 4], &[], &[]) }
+            "zeros" => { let at = good.find("tab\t2").unwrap() + 9; let mut b = good.clone().into_bytes(); b[at..].fill(0); fs::write(&list, b).unwrap(); (&[1, 2, 3, 4], &[], &[]) }
+            "unreadable" => { held = hold(&list); (&[1, 2, 3, 4], &[], &[]) }
+            // Another program has it for a moment only.
+            "busy" => { let h = hold(&list); std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(120)); drop(h); }); (&[1, 2], &[3], &[4]) }
+            // It could not be written the last time, and 5 is not in it.
+            "old" => { text(5, 4); (&[1, 2, 5], &[3], &[]) }
+            // 5 is open in another window, which has no tabs of ours.
+            "beside" | "beside-missing" => {
+                text(5, 20);
+                fs::write(extra(me), format!("cur\t0\n{}", line("tab", 5))).unwrap();
+                if what == "beside" { (&[1, 2], &[3], &[]) } else { fs::remove_file(&list).unwrap(); (&[1, 2, 3, 4], &[], &[]) }
+            }
+            // That window has ended.
+            "after" | "after-missing" | "after-crash" => {
+                text(5, 20);
+                fs::write(extra(dead), format!("cur\t0\n{}", line("tab", 5))).unwrap();
+                if what == "after-missing" { fs::remove_file(&list).unwrap(); (&[1, 2, 3, 4, 5], &[], &[]) } else { (&[1, 2, 5], &[3], &[4]) }
+            }
+            "after-damaged" | "after-unreadable" => {
+                text(5, 20);
+                fs::write(extra(dead), if what == "after-damaged" { "\0\0\0" } else { "cur\t0\n" }).unwrap();
+                if what == "after-unreadable" { held = hold(&extra(dead)); }
+                (&[1, 2, 4, 5], &[3], &[])
+            }
+            _ => panic!("{what}"),
+        };
+        let all: Vec<u64> = if what == "many" { (1..121).collect() } else { [open, closed, go].concat() };
+        let open = if what == "many" { &all[..] } else { open };
+        let mut t = session();
+        // It crashes before anything is written down, and starts once more.
+        if what == "after-crash" { assert!(extra(dead).exists()); t = session(); }
+        let mut got = ids(&t);
+        if what == "fine" || what == "busy" { assert_eq!(t, good, "nothing is changed in a good list"); }
+        if matches!(what, "cut" | "zeros") { assert!(got[0] == 1 && t.contains("\tTab 1\t") && !t.contains("\tTab 2\t"), "what is whole stays"); }
+        if what == "missing" { assert_eq!(got, [1, 2, 3, 4], "the newest first"); }
+        got.sort();
+        assert_eq!(got, open, "{what}");
+        assert_eq!(t.lines().filter(|l| l.starts_with("closed\t")).filter_map(line_id).collect::<Vec<_>>(), closed, "{what}");
+        // The window itself, with everything that happens at a start and while it closes.
+        let mut a = App::new(1.0, Set { look: false, offered: true, past: false, ..Set::default() });
+        a.restore(&t);
+        let mut shown: Vec<u64> = a.tabs.iter().map(|t| t.d.id).collect();
+        shown.sort();
+        assert_eq!(shown, open, "{what}");
+        sweep(&a.tabs.iter().map(|t| t.d.id).chain(a.closed.iter().map(|c| c.1)).collect::<Vec<_>>());
+        for i in 0..a.tabs.len() { a.show(i); assert_eq!(a.doc().buf.all(), format!("text {}", a.doc().id)); }
+        a.keep(true);
+        // Only so can a text that is newer than the list be one that never got into it.
+        if what != "unreadable" { assert!(fs::metadata(&list).unwrap().modified().unwrap().elapsed().unwrap().as_secs() < 60, "the list has the time it was written"); }
+        assert_eq!(extra(dead).exists(), what == "after-unreadable", "{what}: its tabs are in the list now");
+        assert_eq!(extra(me).exists(), what.starts_with("beside"), "{what}");
+        let there = |id: &u64| kept(*id).exists();
+        assert!(all.iter().filter(|i| !go.contains(i)).all(there), "{what}");
+        // While a second window's list was there at the start, it waits for the next one.
+        assert!(what.starts_with("after") || !go.iter().any(there), "{what}: leftovers go");
+        if what.starts_with("beside") { assert!(there(&5) && there(&4)); }
+        let noted = !matches!(what, "fine" | "busy" | "beside" | "after" | "after-crash");
+        assert_eq!(trouble::page().list.iter().map(|p| p.code).filter(|c| *c == 13).count(), noted as usize, "{what}");
+        // And the next start, with the list that was just written, or the old one if that was not possible.
+        drop(held);
+        if what == "unreadable" { a.d().insert("x", crate::doc::Why::Other); a.keep(true); }
+        let t = session();
+        for id in open { if what != "after-unreadable" || *id != 5 { assert!(ids(&t).contains(id), "{what}: {id} at the next start"); } }
+        HURT.store(false, std::sync::atomic::Ordering::Relaxed);
+        sweep(&t.lines().filter_map(line_id).collect::<Vec<_>>());
+        assert!(open.iter().chain(closed).all(there), "{what}: they stay");
+        assert!(!go.iter().any(there), "{what}: leftovers go at the next start");
+        trouble::finish();
+        fs::write(home.join("did"), "").unwrap();
+    }
+    #[test]
+    fn texts_come_back() {
+        std::thread::scope(|s| for what in ["fine", "missing", "many", "damaged", "empty", "cut", "zeros", "unreadable", "busy", "old", "beside", "beside-missing", "after", "after-missing", "after-crash", "after-damaged", "after-unreadable"] { s.spawn(move || os::again("store::tests::a_lost_list", what, &[])); });
     }
     #[test]
     fn files_keep_their_encoding() {
