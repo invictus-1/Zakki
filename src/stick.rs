@@ -94,5 +94,8 @@ impl App {
             if store::save(d, &to).is_ok() { self.hush("changed", id); self.load(0, None); self.say("This note was changed elsewhere too. What you wrote here is a note of its own now."); }
         }
         self.keep_tab(0, false);
+        // Only while the note can't be written is its text kept with the tabs. A copy left there would come back as a tab.
+        let d = self.doc();
+        if !d.dirty() && !d.gone && d.path.as_ref().is_some_and(|p| p.is_file()) && store::has_text(id) { store::forget(id); }
     }
 }
