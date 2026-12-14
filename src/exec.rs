@@ -1,6 +1,6 @@
 //! Running programs on a file, with what they say in the lower half. Also macros that are kept, languages people made, and the tabs of Notepad++.
 //! Nothing here starts by itself: a program only runs when the person presses the keys or picks the command.
-use crate::{app::*, doc::{Doc, Sel}, enc, lang::{self, LANGS}, npp, os, store};
+use crate::{app::*, doc::{Doc, Sel}, enc, lang::{self, LANGS}, npp, os, problem_list::Problem, store, trouble};
 use std::{ffi::OsStr, fs, io::Read, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, mpsc::Sender, Arc}, thread, time::{Duration, Instant}};
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -99,9 +99,9 @@ impl App {
         let text = fill_in(line, &p, l);
         let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
         let shell = |k: &str| { let mut c = Command::new(os::windows("System32\\cmd.exe")); c.raw_arg(format!("/S {k} \"{text}\"")).current_dir(&dir); c };
-        if own { if shell("/K").creation_flags(NEW_WINDOW).spawn().is_err() { self.say("It could not be started"); } return; }
+        if own { if let Err(e) = shell("/K").creation_flags(NEW_WINDOW).spawn() { os::unopened(&e); self.say("It could not be started"); } return; }
         self.stop_run();
-        let Ok(mut c) = shell("/C").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return self.say("It could not be started") };
+        let mut c = match shell("/C").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() { Ok(c) => c, Err(e) => { os::unopened(&e); return self.say("It could not be started"); } };
         let (doc, n, waiting) = (self.output(&dir), crate::doc::fresh_id(), Arc::new(AtomicUsize::new(0)));
         self.ran = Some((line.into(), own, id));
         self.run = Some(Run { n, pid: c.id(), doc, rest: vec![], waiting: waiting.clone(), when: Instant::now() });
@@ -159,7 +159,7 @@ impl App {
 
     // ---- macros ----
 
-    pub fn keep_macros(&self) { let t = pack(&self.macros); let _ = os::write(&macro_file(), false, |w| w.write_all(t.as_bytes())); }
+    pub fn keep_macros(&self) { let t = pack(&self.macros); if let Err(e) = os::write(&macro_file(), false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::SettingsSave, &e); } }
     pub fn read_macros(&mut self) { if let Ok(t) = fs::read_to_string(macro_file()) { self.macros = unpack(&t); } }
     pub fn name_macro(&mut self, n: &str) {
         let n = n.trim().replace('=', "-");
@@ -189,7 +189,7 @@ impl App {
         if n.is_empty() { return; }
         let p = App::langs_dir().join(format!("{}.xml", store::file_name(&n)));
         let _ = fs::create_dir_all(App::langs_dir());
-        if !p.exists() { let ext: String = n.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(8).collect(); let _ = fs::write(&p, npp::TEMPLATE.replace("NAME2", &ext).replace("NAME", &n).replace('\n', "\r\n")); }
+        if !p.exists() { let ext: String = n.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(8).collect(); let _ = fs::write(&p, npp::TEMPLATE.replace("NAME2", &ext).replace("NAME", &n).replace('\n', "\r\n")).map_err(|e| trouble::note(Problem::Save, &e)); }
         self.read_langs();
         if self.open(&p) { let id = self.doc().id; self.tell("own-lang", id, false, format!("{n} is ready to use. Change its words and marks here, and save."), &[]); }
     }

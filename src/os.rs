@@ -1,4 +1,5 @@
 //! What Zakki asks of Windows: the clipboard, file boxes, folders, the registry, and writing a file safely.
+use crate::{problem_list::Problem, problems::Detail, trouble};
 use std::{ffi::c_void, fs, io, path::{Path, PathBuf}, ptr::{null, null_mut}, sync::OnceLock};
 use windows::Win32::{System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED}, UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, IShellLinkW, SHCreateItemFromParsingName, ShellLink, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, SIGDN_FILESYSPATH}};
 use windows_core::{Interface, HSTRING, PCWSTR};
@@ -144,7 +145,7 @@ pub fn home() -> &'static Path {
     static H: OnceLock<PathBuf> = OnceLock::new();
     // The tests of the parts never touch the person's own files.
     #[cfg(test)]
-    return H.get_or_init(|| { let d = std::env::temp_dir().join(format!("zakki home {}", std::process::id())); let _ = fs::create_dir_all(&d); d });
+    return H.get_or_init(|| { let d = std::env::var_os("ZAKKI_TEST_HOME").map_or_else(|| std::env::temp_dir().join(format!("zakki home {}", std::process::id())), PathBuf::from); let _ = fs::create_dir_all(&d); d });
     #[cfg(not(test))]
     H.get_or_init(|| { let d = std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki")); let _ = fs::create_dir_all(&d); d })
 }
@@ -164,19 +165,28 @@ pub fn first_notes() -> PathBuf { if cfg!(test) { return home().join("notes"); }
 pub fn set_notes(p: &Path) -> io::Result<()> { write(&home().join(WHERE), false, |w| w.write_all(p.to_string_lossy().as_bytes()))?; notes_again(); Ok(()) }
 /// Another window may have moved them.
 pub fn notes_again() { *NOTES.write().unwrap() = None; }
-pub fn run(h: HWND, verb: &str, file: &str, args: &str) -> bool { com(); let a = wide(args); unsafe { ShellExecuteW(h, wide(verb).as_ptr(), wide(file).as_ptr(), if args.is_empty() { null() } else { a.as_ptr() }, null(), SW_SHOWNORMAL) as isize > 32 } }
+pub fn run(h: HWND, verb: &str, file: &str, args: &str) -> bool { com(); let a = wide(args); unsafe { ShellExecuteW(h, wide(verb).as_ptr(), wide(file).as_ptr(), if args.is_empty() { null() } else { a.as_ptr() }, null(), SW_SHOWNORMAL) as isize > 32 || { unopened(&io::Error::last_os_error()); false } } }
+/// Notes that another program didn't open. Only a number that any of them could give: another one would tell whether it was a page, a picture or a program.
+pub fn unopened(e: &io::Error) {
+    let n = e.raw_os_error();
+    if n != Some(ERROR_CANCELLED as i32) { trouble::note(Problem::Shell, if matches!(n.map_or(0, |n| n as u32), ERROR_ACCESS_DENIED | ERROR_NOT_ENOUGH_MEMORY | ERROR_VIRUS_INFECTED | ERROR_VIRUS_DELETED | ERROR_ACCESS_DISABLED_BY_POLICY | ERROR_COMMITMENT_LIMIT) { Detail::from(e) } else { Detail::None }); }
+}
 /// A program of Windows itself. A bare name would also be looked for where a stranger's file was opened.
 pub fn windows(p: &str) -> PathBuf { let mut b = [0u16; 300]; let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(b.as_mut_ptr(), 300) }; (if n > 0 && n < 300 { PathBuf::from(text(&b)) } else { "C:\\Windows".into() }).join(p) }
 /// Only what a browser or a mail program opens. A note could link to anything, even a program.
 pub fn web(h: HWND, url: &str) -> bool { let u = url.to_lowercase(); let full = if u.starts_with("www.") { format!("https://{url}") } else { url.to_string() }; (u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") || u.starts_with("www.")) && run(h, "open", &full, "") }
 pub fn reveal(h: HWND, p: &Path) { run(h, "open", &windows("explorer.exe").to_string_lossy(), &if p.is_dir() { format!("\"{}\"", p.display()) } else { format!("/select,\"{}\"", p.display()) }); }
-/// To the Recycle Bin, so it can come back.
+/// To the Recycle Bin, so it can come back. Notes by itself when that fails.
 pub fn recycle(p: &Path) -> bool {
     let mut f = wpath(p);
     f.push(0);
     let mut o: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
     (o.wFunc, o.pFrom, o.fFlags) = (FO_DELETE, f.as_ptr(), (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16);
-    unsafe { SHFileOperationW(&mut o) == 0 && o.fAnyOperationsAborted == 0 }
+    let n = unsafe { SHFileOperationW(&mut o) };
+    if n == 0 && o.fAnyOperationsAborted == 0 { return true; }
+    // Somebody else may have deleted it already. Of the numbers, only these mean the same here as anywhere in Windows.
+    if fs::symlink_metadata(p).is_ok() { trouble::note(Problem::Bin, if matches!(n as u32, ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION) { Detail::System(n) } else { Detail::None }); }
+    false
 }
 /// Makes a shortcut.
 pub fn link(at: &Path, exe: &Path, about: &str) -> bool {
@@ -207,7 +217,9 @@ pub fn run_wait(h: HWND, verb: &str, file: &Path, args: &str) -> Option<u32> {
 }
 
 /// Starts a program with none of our open files, so nobody waits for it by mistake. Gives its process id.
-pub fn start(exe: &Path, args: &str) -> Option<u32> { let p = begin(exe, args, 0)?; unsafe { CloseHandle(p.0); } Some(p.1) }
+pub fn launch(exe: &Path, args: &str) -> io::Result<u32> { match begin(exe, args, 0) { Some(p) => { unsafe { CloseHandle(p.0); } Ok(p.1) } None => Err(io::Error::last_os_error()) } }
+/// Starts another Zakki.
+pub fn start(exe: &Path, args: &str) -> Option<u32> { launch(exe, args).map_err(|e| trouble::note(Problem::Helper, &e)).ok() }
 /// Runs a program unseen and gives its exit code. One that takes too long is ended.
 pub fn run_out(exe: &Path, args: &str, ms: u32) -> Option<u32> { let (h, _) = begin(exe, args, CREATE_NO_WINDOW)?; unsafe { let done = WaitForSingleObject(h, ms) == 0; let mut c = 0; if done { GetExitCodeProcess(h, &mut c); } else { TerminateProcess(h, 1); } CloseHandle(h); done.then_some(c) } }
 pub fn begin(exe: &Path, args: &str, flags: u32) -> Option<(HANDLE, u32)> {
@@ -328,9 +340,74 @@ pub fn write(path: &Path, flush: bool, mut f: impl FnMut(&mut dyn io::Write) -> 
 /// How many names a file has. With more than one, swapping would split them.
 fn names(p: &Path) -> u32 { use std::os::windows::io::AsRawHandle; let Ok(f) = crate::enc::share(p) else { return 1 }; unsafe { let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed(); if GetFileInformationByHandle(f.as_raw_handle() as HANDLE, &mut i) == 0 { 1 } else { i.nNumberOfLinks } } }
 
+/// Runs one of the ignored tests as a Zakki of its own, as each has one problem log. It calls `did_it` at its end.
+#[cfg(test)]
+pub fn again(test: &str, what: &str, env: &[(&str, &str)]) {
+    let home = std::env::temp_dir().join(format!("zakki again {what} {}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture", "--ignored"]).env("ZAKKI_TEST_HOME", &home).env("ZAKKI_TEST_AS", what).envs(env.iter().copied()).output().unwrap();
+    assert!(o.status.success() && home.join("did").exists(), "{}", String::from_utf8_lossy(&[o.stdout, o.stderr].concat()));
+    fs::remove_dir_all(&home).unwrap();
+}
+#[cfg(test)]
+pub fn did_it() {
+    trouble::finish();
+    let t = fs::read_to_string(home().join("Problems/problems.txt")).unwrap_or_default().to_lowercase();
+    assert!(["diary", "127.0", "http", "zakki again", "9.9.9", "sticks"].iter().all(|w| !t.contains(w)), "{t}");
+    fs::write(home().join("did"), "").unwrap();
+}
+
+/// So that a test sees a crash in this file.
+#[cfg(test)]
+pub fn crash() { panic!("hunter2"); }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Not a test by itself: `what_fails_is_noted` starts it.
+    #[test]
+    #[ignore]
+    fn another_zakki() {
+        use crate::{app::App, stick::Stick, store};
+        use std::os::windows::fs::OpenOptionsExt;
+        if std::env::var_os("ZAKKI_TEST_HOME").is_none() { return; }
+        trouble::start(true);
+        let d = home();
+        let nowhere = d.join("diary.exe");
+        let new = || { let v: Vec<_> = trouble::page().list.into_iter().map(|p| (p.code, p.detail)).collect(); assert!(trouble::clear()); v };
+        // What is ordinary, or the fault of a link in a text.
+        assert!(!recycle(&nowhere) && !web(null_mut(), "file:///C:/diary.exe"));
+        unopened(&io::Error::from_raw_os_error(ERROR_CANCELLED as i32));
+        assert_eq!(new(), []);
+        assert!(start(&nowhere, "").is_none());
+        assert_eq!(new(), [(42, "Windows error 2".to_string())]);
+        // Three ways to open something, and nothing tells which it was.
+        assert!(!run(null_mut(), "open", &nowhere.to_string_lossy(), ""));
+        assert_eq!(new(), [(40, String::new())]);
+        unopened(&std::process::Command::new(windows("System32\\cmd.exe")).current_dir(d.join("diary")).spawn().unwrap_err());
+        assert_eq!(new(), [(40, String::new())]);
+        fs::write(&nowhere, "").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&nowhere).unwrap();
+        assert!(!recycle(&nowhere) && nowhere.exists());
+        drop(held);
+        assert!(matches!(&new()[..], [(18, _)]));
+        // A file where a folder should be.
+        fs::write(d.join("sticks"), "").unwrap();
+        Stick { file: d.join("sticks/diary.txt"), path: "diary".into(), rect: None, hue: 2, top: true }.save();
+        assert!(matches!(&new()[..], [(10, n)] if !n.is_empty()));
+        let mut a = App::new(1.0, store::Set::default());
+        a.backed("diary.zip".into(), false, Err(io::Error::from_raw_os_error(112)));
+        assert_eq!(new(), [(15, "Windows error 112".to_string())]);
+        a.backed("diary.zip".into(), false, Err(io::ErrorKind::FileTooLarge.into()));
+        a.backed("diary.zip".into(), false, Err(io::ErrorKind::NotFound.into()));
+        assert_eq!(new(), []);
+        a.notes_moved(d.join("diary"), Default::default(), Some(io::Error::from_raw_os_error(5)));
+        assert_eq!(new(), [(16, "Windows error 5".to_string())]);
+        did_it();
+    }
+    #[test]
+    fn what_fails_is_noted() { again("os::tests::another_zakki", "windows", &[]); }
     #[test]
     fn writes_safely() {
         let d = std::env::temp_dir().join(format!("zakki write {}", std::process::id()));

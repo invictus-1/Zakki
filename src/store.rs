@@ -1,5 +1,5 @@
 //! What Zakki remembers: settings, every tab with its unsaved text, and the folder of notes.
-use crate::{doc::{Doc, Sel}, enc::{self, Enc, Eol}, find, lang::{self, LANGS}, md, os, theme, view::Paper};
+use crate::{doc::{Doc, Sel}, enc::{self, Enc, Eol}, find, lang::{self, LANGS}, md, os, problem_list::Problem, problems::Detail, theme, trouble, view::Paper};
 use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, PathBuf}, time::SystemTime};
 
 #[derive(Clone)]
@@ -19,7 +19,7 @@ impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night:
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
-    pub fn load() -> Set { theme::load(); match fs::read_to_string(Set::file()) { Ok(t) => { let mut s = Set::read(&t); s.theme = s.suits(); s } Err(_) => Set { theme: theme::by_id(os::looks()).unwrap_or(0), ..Set::default() } } }
+    pub fn load() -> Set { theme::load(); match fs::read_to_string(Set::file()) { Ok(t) => { let mut s = Set::read(&t); s.theme = s.suits(); s } Err(e) => { if e.kind() != io::ErrorKind::NotFound { trouble::note(Problem::SettingsRead, &e); } Set { theme: theme::by_id(os::looks()).unwrap_or(0), ..Set::default() } } } }
     pub fn read(text: &str) -> Set {
         let mut s = Set::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
@@ -61,7 +61,7 @@ impl Set {
         for p in &self.pins { o += &format!("pin={}\n", p.display()); }
         o
     }
-    pub fn save(&self) { let t = self.text(); let _ = os::write(&Set::file(), false, |w| w.write_all(t.as_bytes())); }
+    pub fn save(&self) { let t = self.text(); if let Err(e) = os::write(&Set::file(), false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::SettingsSave, &e); } }
 }
 
 // ---- files ----
@@ -97,8 +97,16 @@ pub fn open(p: &Path, force: Option<Enc>) -> io::Result<Doc> {
 pub enum Wrong { /** This character does not fit the file's encoding. */ Char(char), Io(io::Error) }
 /// The bytes that a file would get, for a document that is not huge.
 pub fn bytes(d: &Doc) -> Option<Vec<u8>> { if d.part { return None; } if let Some(k) = &d.key { return crate::lock::seal(k, &d.buf.all()); } if d.hex { return Some(d.buf.all().lines().flat_map(enc::hex_bytes).collect()); } d.enc.encode(&if d.eol == Eol::Cr { d.buf.all().replace('\n', "\r") } else { d.buf.all() }).ok() }
+/// The file of an open tab couldn't be read. One that is gone, with or without its folder, is no problem.
+pub fn unread(e: &io::Error) { if e.kind() != io::ErrorKind::NotFound { trouble::note(Problem::Open, e); } }
 /// Writes a document to its file, in its own encoding.
 pub fn save(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
+    let r = put(d, p);
+    // The same for every kind of file. One that is only shown was never tried.
+    if let (Err(Wrong::Io(e)), false) = (&r, d.part) { trouble::note(Problem::Save, e); }
+    r
+}
+fn put(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
     if d.part { return Err(Wrong::Io(io::ErrorKind::Unsupported.into())); }
     // In UTF-16 a letter takes two bytes, so fewer letters are still as long.
     if d.key.is_none() && !d.hex { crate::past::before(p, Some(d.buf.len() as u64 * if d.enc.name().contains("16") { 2 } else { 1 })); }
@@ -200,7 +208,7 @@ pub fn wake(d: &mut Doc, own: bool) -> bool {
         Some(t) => { d.buf = crate::buf::Buf::new(&t); d.take(d.hex, false); }
         None => {
             let Some(p) = d.path.clone() else { return false };
-            let Ok(o) = again(&p, Some(d.enc).filter(|_| !dirty), d.hex) else { d.gone = true; return false };
+            let o = match again(&p, Some(d.enc).filter(|_| !dirty), d.hex) { Ok(o) => o, Err(e) => { unread(&e); d.gone = true; return false } };
             // The file itself is the text now.
             (d.buf, d.disk, d.enc, d.eol) = (o.buf, disk(&p), o.enc, o.eol);
             d.take(o.hex, o.lossy);
@@ -221,7 +229,7 @@ pub fn wake(d: &mut Doc, own: bool) -> bool {
 pub fn keep(d: &Doc) -> bool {
     if d.key.is_some() || d.shut { return false; }
     let small = d.buf.len() as u64 <= enc::BIG;
-    if small { let b = d.buf.clone(); if os::write(&kept(d.id), true, |w| { let mut e = Ok(()); b.each(0..b.len(), |s| if e.is_ok() { e = w.write_all(s.as_bytes()); }); e }).is_err() { return false; } }
+    if small { let b = d.buf.clone(); if let Err(e) = os::write(&kept(d.id), true, |w| { let mut e = Ok(()); b.each(0..b.len(), |s| if e.is_ok() { e = w.write_all(s.as_bytes()); }); e }) { trouble::note(Problem::Keep, &e); return false; } }
     small
 }
 pub fn keep_steps(d: &Doc) { if d.key.is_some() || d.shut { return forget(d.id); } let b = d.pack(); if b.len() > 8 { let _ = fs::write(steps(d.id), b); } else { let _ = fs::remove_file(steps(d.id)); } }
@@ -231,10 +239,11 @@ static HURT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// The last session, with what second windows left behind.
 pub fn session() -> String {
     let f = os::home().join("session.txt");
-    let mut t = match fs::read(&f) { Ok(b) => String::from_utf8(b).unwrap_or_default(), Err(_) => String::new() };
+    let (mut t, why) = match fs::read(&f) { Ok(b) => (String::from_utf8(b).unwrap_or_default(), Detail::None), Err(e) => (String::new(), (&e).into()) };
     // Damaged, such as by a power cut. The texts of the tabs are still there, so they come back without their places.
     if f.exists() && !t.lines().any(|l| l.starts_with("cur\t")) {
         HURT.store(true, std::sync::atomic::Ordering::Relaxed);
+        trouble::note(Problem::TabsDamaged, why);
         let _ = fs::copy(&f, os::home().join("session-damaged.txt"));
         let mut v: Vec<(SystemTime, u64)> = fs::read_dir(tabs()).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.file_name().to_string_lossy().strip_suffix(".txt")?.parse().ok()?))).collect();
         v.sort_by_key(|x| std::cmp::Reverse(x.0));
@@ -246,7 +255,7 @@ pub fn session() -> String {
 }
 /// One line for each open tab and each closed one that can come back. Texts that belong to neither go.
 /// A second window must not write over the first one's.
-pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; let _ = os::write(&os::home().join(n), true, |w| w.write_all(text.as_bytes())); }
+pub fn save_session(text: &str, alone: bool) { let n = if alone { format!("extra-{}.txt", std::process::id()) } else { "session.txt".into() }; if let Err(e) = os::write(&os::home().join(n), true, |w| w.write_all(text.as_bytes())) { trouble::note(Problem::Keep, &e); } }
 pub fn sweep(ids: &[u64]) {
     // Another window's texts are its own.
     if !extras().is_empty() || HURT.load(std::sync::atomic::Ordering::Relaxed) { return; }
@@ -273,6 +282,8 @@ pub fn about(text: &str, path: &Path) -> (String, String) {
 pub fn notes(old: &[Note]) -> Vec<Note> {
     let known: HashMap<&Path, &Note> = old.iter().map(|n| (n.path.as_path(), n)).collect();
     let mut v = vec![];
+    // The first folder may not be there yet. One that the person chose should be.
+    if let Err(e) = fs::read_dir(os::notes()) { if os::notes() != os::first_notes() { trouble::note(Problem::Folder, &e); } }
     find::files(os::notes(), "*.md;*.txt;*.zlock", &false.into(), |p| {
         if !in_notes(&p) { return; }
         let Some((when, _)) = disk(&p) else { return };
@@ -345,6 +356,94 @@ mod tests {
         assert!(put(&mut d, 0, "00112233445566778899aabbccddeeff0123") && bytes(&d).unwrap().len() == 18);
         assert_eq!(d.buf.all().lines().count(), 2);
         let _ = fs::remove_dir_all(&dir);
+    }
+    /// Not a test by itself: `real_problems_are_noted` starts it as a Zakki that can read and write nothing of its own.
+    #[test]
+    #[ignore]
+    fn where_nothing_works() {
+        use {crate::app::App, std::os::windows::fs::OpenOptionsExt};
+        let Ok(what) = std::env::var("ZAKKI_TEST_AS") else { return };
+        let home = os::home();
+        let codes = || { let mut v: Vec<(u16, String)> = trouble::page().list.into_iter().map(|p| (p.code, p.detail)).collect(); v.sort(); v };
+        trouble::start(true);
+        // Away from the real updates, reminders and sticky notes.
+        let set = Set { look: false, offered: true, past: false, ..Set::default() };
+        let mut a = App::new(1.0, set);
+        a.alone = true;
+        if what == "after" {
+            a.add(Doc::new("x"));
+            let id = a.doc().id;
+            for k in ["changed", "gone"] { a.tell(k, id, true, "", &[]); }
+            a.settle();
+            assert_eq!(a.notices.iter().map(|n| n.key).collect::<Vec<_>>(), ["crashed", "changed", "gone"], "nothing more important is pushed away");
+            a.hush("crashed", 0);
+            a.settle();
+            assert!(!a.told("crashed", 0), "it is said once");
+            assert_eq!(codes().last().map(|c| c.0), Some(21), "a start like any other notes nothing new");
+            trouble::finish();
+            return fs::write(home.join("did-after"), "").unwrap();
+        }
+        // What is normal: a first start, names that aren't there or can't be, and a character that doesn't fit.
+        Set::load();
+        assert!(session().is_empty() && notes(&[]).is_empty());
+        a.add(Doc::new(""));
+        assert!(a.open(&home.join("new.txt")) && a.open(&home.join("no folder").join("new.txt")) && !a.open(&home.join("a?b.txt")));
+        let p = home.join("diary.txt");
+        fs::write(&p, "hunter2").unwrap();
+        assert!(a.open(&p));
+        let i = a.cur;
+        a.d().enc = Enc::by_name("windows-1252");
+        a.d().insert("日", crate::doc::Why::Other);
+        assert!(!a.write(i, &p));
+        a.d().enc = enc::UTF8;
+        fs::remove_file(&p).unwrap();
+        a.load(i, None);
+        assert_eq!(codes(), []);
+        // Another program has the file for itself.
+        fs::write(&p, "hunter2").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+        assert!(!a.write(i, &p) && a.told("save", a.doc().id));
+        a.load(i, None);
+        a.tabs.remove(i);
+        a.cur = 0;
+        assert!(!a.open(&p) && a.told("open", 0));
+        drop(held);
+        // A folder where a file should be, and a file where a folder should be.
+        for d in ["settings.txt", "session.txt"] { fs::create_dir(home.join(d)).unwrap(); }
+        Set::load();
+        a.set.save();
+        assert!(session().starts_with("cur\t0"));
+        save_session("cur\t0\n", false);
+        fs::remove_dir_all(home.join("tabs")).unwrap();
+        fs::write(home.join("tabs"), "").unwrap();
+        assert!(!keep(&Doc::new("hunter2")));
+        fs::write(home.join("past"), "").unwrap();
+        crate::past::ON.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::past::before(&p, None);
+        fs::write(home.join("notes-folder.txt"), home.join("unplugged").to_str().unwrap()).unwrap();
+        os::notes_again();
+        assert!(notes(&[]).is_empty());
+        let c: Vec<u16> = codes().iter().map(|c| c.0).collect();
+        let mut once = c.clone();
+        once.dedup();
+        assert_eq!(once, [10, 11, 12, 13, 14, 17, 20, 21], "{c:?}");
+        assert!(codes().contains(&(11, "Windows error 32".into())));
+        fs::write(home.join("did-all"), "").unwrap();
+        // As if it had crashed.
+        std::process::exit(0);
+    }
+    #[test]
+    fn real_problems_are_noted() {
+        let home = std::env::temp_dir().join(format!("zakki problems {}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        for what in ["all", "after"] {
+            let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "store::tests::where_nothing_works", "--nocapture", "--ignored"]).env("ZAKKI_TEST_AS", what).env("ZAKKI_TEST_HOME", &home).output().unwrap();
+            assert!(home.join(format!("did-{what}")).exists(), "{what}: {}", String::from_utf8_lossy(&[o.stdout, o.stderr].concat()));
+        }
+        let t = fs::read_to_string(home.join("Problems/problems.txt")).unwrap();
+        for private in ["hunter2", "diary", "unplugged", "Users"] { assert!(!t.contains(private), "{private}"); }
+        fs::remove_dir_all(home).unwrap();
     }
     #[test]
     fn files_keep_their_encoding() {

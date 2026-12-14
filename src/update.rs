@@ -1,7 +1,7 @@
 //! Looks for a newer Zakki on GitHub and fetches its setup. Windows' own curl does the talking, so there is no network code here.
 //! A setup only runs if it matches GitHub's SHA-256 and is signed with Zakki's own key.
-use crate::os;
-use std::{path::{Path, PathBuf}, process::Command, ptr::{null, null_mut}, time::Duration};
+use crate::{os, problem_list::Problem, problems::Detail, trouble::note};
+use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, ptr::{null, null_mut}, time::Duration};
 use windows_sys::Win32::Security::Cryptography::*;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -41,15 +41,34 @@ pub fn look(tell: impl Fn(News) + Send + 'static) {
     });
 }
 fn latest() -> Result<Option<Release>, &'static str> {
-    let out = curl(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 20).args(["--max-filesize", "4000000", "-w", "\n%{http_code}"]).output().ok().filter(|o| o.status.success()).ok_or("Could not reach GitHub")?;
+    let out = curl(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 20).args(["--max-filesize", "4000000", "-w", "\n%{http_code}"]).output().map_err(|e| { note(Problem::Reach, &e); "Could not reach GitHub" })?;
+    if !out.status.success() { if !offline(out.status.code()) { note(Problem::Reach, Detail::None); } return Err("Could not reach GitHub"); }
     let text = String::from_utf8_lossy(&out.stdout);
     match text.rsplit_once('\n') {
         // A release without a setup is still being made.
         Some((body, "200")) => Ok(parse(body)),
         // Nothing is published yet.
         Some((_, "404")) => Ok(None),
-        Some((_, "403" | "429")) => Err("GitHub is busy. Try again in an hour."),
-        _ => Err("GitHub did not answer properly"),
+        Some((_, n @ ("403" | "429"))) => { note(Problem::Limit, web(n)); Err("GitHub is busy. Try again in an hour.") }
+        n => { note(Problem::Reach, n.map_or(Detail::None, |n| web(n.1))); Err("GitHub did not answer properly") }
+    }
+}
+/// What curl says when there was no connection: a server that wasn't found or didn't answer. That is an ordinary day for
+/// a laptop, and Zakki looks by itself, so the problem log leaves it out. Who asks by hand reads it right there.
+fn offline(curl: Option<i32>) -> bool { matches!(curl, Some(5 | 6 | 7 | 28)) }
+fn web(code: &str) -> Detail { code.trim().parse().map_or(Detail::None, Detail::Http) }
+/// Why a file didn't come, from how curl ended and the last answer from the web.
+fn missed(curl: Option<i32>, answer: &str) {
+    if !offline(curl) { let (p, d) = why(curl, answer); note(p, d); }
+}
+fn why(curl: Option<i32>, answer: &str) -> (Problem, Detail) {
+    match (curl, answer.trim()) {
+        (Some(22), "403" | "429") => (Problem::Limit, web(answer)),
+        (Some(22), _) => (Problem::Reach, web(answer)),
+        // It could not write, or there was more than a setup can be.
+        (Some(23), _) => (Problem::Disk, Detail::None),
+        (Some(63), _) => (Problem::Refused, Detail::None),
+        _ => (Problem::Cut, Detail::None),
     }
 }
 /// A text value from GitHub's JSON. Quotes inside a text always have a backslash, so release notes can never look like a name.
@@ -100,27 +119,39 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
         if std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) && genuine(&file) && right(&file, &r.version) { return tell(News::Ready(file)); }
         let _ = std::fs::remove_dir_all(&dir);
         let go = || -> Result<(), &'static str> {
-            std::fs::create_dir_all(&dir).map_err(|_| "The update could not be saved")?;
-            let mut c = curl(&r.url(), 900).args(["-f", "--max-filesize", &MOST.to_string(), "-o"]).arg(&file).spawn().map_err(|_| "Could not reach GitHub")?;
+            let lost = |e: std::io::Error| { note(Problem::Reach, &e); "Could not reach GitHub" };
+            std::fs::create_dir_all(&dir).map_err(|e| { note(Problem::Disk, &e); "The update could not be saved" })?;
+            let mut c = curl(&r.url(), 900).args(["-f", "-w", "%{http_code}", "--max-filesize", &MOST.to_string(), "-o"]).arg(&file).stdout(Stdio::piped()).spawn().map_err(lost)?;
             let mut shown = 0;
             let done = loop {
-                if let Some(s) = c.try_wait().map_err(|_| "Could not reach GitHub")? { break s; }
+                if let Some(s) = c.try_wait().map_err(lost)? { break s; }
                 let p = (std::fs::metadata(&file).map_or(0, |m| m.len()) * 100 / r.size).min(99) as u32;
                 if p != shown { shown = p; tell(News::Part(p)); }
                 std::thread::sleep(Duration::from_millis(60));
             };
-            let sig = curl(&format!("{}.sig", r.url()), 60).args(["-f", "--max-filesize", "4096", "-o"]).arg(sig_of(&file)).status();
-            if !done.success() || !sig.is_ok_and(|s| s.success()) { return Err("The download stopped"); }
-            if !std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) { return Err("The download was damaged, so it was deleted"); }
-            if !genuine(&file) { return Err("The update is not signed by Zakki, so it was deleted"); }
-            if !right(&file, &r.version) { return Err("The update is not the version it says, so it was deleted"); }
+            let sig = curl(&format!("{}.sig", r.url()), 60).args(["-f", "-w", "%{http_code}", "--max-filesize", "4096", "-o"]).arg(sig_of(&file)).output();
+            let stopped = "The download stopped";
+            if !done.success() { let mut s = String::new(); let _ = c.stdout.take().map(|o| o.take(16).read_to_string(&mut s)); missed(done.code(), &s); return Err(stopped); }
+            match sig { Ok(o) if o.status.success() => {} Ok(o) => { missed(o.status.code(), &String::from_utf8_lossy(&o.stdout)); return Err(stopped); } Err(e) => { lost(e); return Err(stopped); } }
+            let refused = |say| { note(Problem::Refused, Detail::None); Err(say) };
+            let damaged = "The download was damaged, so it was deleted";
+            // An antivirus may have taken it away.
+            let b = std::fs::read(&file).map_err(|e| { note(Problem::Disk, &e); damaged })?;
+            if os::hex(&os::sha256(&b)) != r.sha256 { return refused(damaged); }
+            if !genuine(&file) { return refused("The update is not signed by Zakki, so it was deleted"); }
+            if !right(&file, &r.version) { return refused("The update is not the version it says, so it was deleted"); }
             Ok(())
         };
         match go() { Ok(()) => { tell(News::Part(100)); tell(News::Ready(file)); } Err(e) => { let _ = std::fs::remove_dir_all(&dir); tell(News::Failed(e.into())); } }
     });
 }
 /// Starts the setup, which waits for Zakki to close. `again` opens it afterwards.
-pub fn go(setup: &Path, again: bool) -> bool { genuine(setup) && (stand_in().is_some() || inside(setup) > number(VERSION)) && os::start(setup, if again { "--update" } else { "--update --silent" }).is_some() }
+pub fn go(setup: &Path, again: bool) -> bool {
+    // An antivirus may have taken it away, or keep it shut.
+    let r = std::fs::File::open(setup).map(drop).and_then(|_| if genuine(setup) && (stand_in().is_some() || inside(setup) > number(VERSION)) { os::launch(setup, if again { "--update" } else { "--update --silent" }).map(|_| true) } else { Ok(false) });
+    match r { Ok(true) => return true, Ok(false) => note(Problem::Refused, Detail::None), Err(e) => note(Problem::SetupStart, &e) }
+    false
+}
 /// A setup that brought this version, or an older one, is done with.
 pub fn tidy() { for f in std::fs::read_dir(folder()).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().into_owned(); if n.strip_prefix("Zakki-Setup-").and_then(|v| number(v.strip_suffix(".sig").unwrap_or(v).strip_suffix(".exe")?)) <= number(VERSION) { let _ = std::fs::remove_file(f.path()); } } let _ = std::fs::remove_dir(folder()); }
 
@@ -177,6 +208,46 @@ pub fn from_args(a: &[String]) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Not a test by itself: `what_fails_is_noted` starts it, with a stand-in for GitHub.
+    #[test]
+    #[ignore]
+    fn another_zakki() {
+        if std::env::var_os("ZAKKI_TEST_HOME").is_none() { return; }
+        crate::trouble::start(true);
+        let dir = os::home();
+        if std::env::var("ZAKKI_TEST_AS").unwrap() == "offline" { assert!(latest().is_err()); assert!(crate::trouble::page().list.is_empty()); return os::did_it(); }
+        assert_eq!([latest().err(), latest().err(), latest().err()], [Some("GitHub did not answer properly"), Some("GitHub is busy. Try again in an hour."), Some("Could not reach GitHub")]);
+        assert_eq!(latest(), Ok(None));
+        let fetch = || {
+            let (s, r) = std::sync::mpsc::channel();
+            get(Release { version: "9.9.9".into(), sha256: "0".repeat(64), size: 3, news: vec![], page: String::new() }, move |n| { let _ = s.send(n); });
+            r.iter().find_map(|n| if let News::Failed(e) = n { Some(e) } else { assert!(matches!(n, News::Part(_))); None }).unwrap()
+        };
+        assert_eq!([fetch(), fetch(), fetch()], ["The download stopped", "The download stopped", "The download was damaged, so it was deleted"]);
+        std::fs::write(folder(), "").unwrap();
+        assert_eq!(fetch(), "The update could not be saved");
+        assert!(!go(&dir.join("diary.exe"), true));
+        let mut v: Vec<_> = crate::trouble::page().list.into_iter().map(|p| (p.code, p.detail)).collect();
+        v.sort();
+        let want = [(30, ""), (30, "web answer 404"), (30, "web answer 500"), (31, "web answer 403"), (32, ""), (33, "Windows error 183"), (34, ""), (35, "Windows error 2")];
+        assert_eq!(v, want.map(|w| (w.0, w.1.to_string())));
+        os::did_it();
+    }
+    #[test]
+    fn what_fails_is_noted() {
+        use std::io::Write;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            // One for each time that curl asks. An empty one hangs up, and a file comes with its signature.
+            let say = |code: &str, n: usize, body: &str| format!("HTTP/1.1 {code} x\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{body}");
+            let all = [say("500", 5, "diary"), say("403", 0, ""), String::new(), say("404", 0, ""), say("404", 0, ""), say("404", 0, ""), say("200", 300, "abc"), say("200", 1, "s"), say("200", 3, "abc"), say("200", 1, "s")];
+            for a in all { let (mut s, _) = l.accept().unwrap(); let mut b = [0; 4096]; let _ = s.read(&mut b); let _ = s.write_all(a.as_bytes()); }
+        });
+        os::again("update::tests::another_zakki", "github", &[("ZAKKI_UPDATE_FROM", &at)]);
+        os::again("update::tests::another_zakki", "offline", &[("ZAKKI_UPDATE_FROM", "http://127.0.0.1:1")]);
+        assert_eq!([why(Some(23), "200").0, why(Some(63), "200").0, why(Some(22), "429").0, why(None, "").0], [Problem::Disk, Problem::Refused, Problem::Limit, Problem::Cut]);
+    }
     #[test]
     fn reads_a_release() {
         let h = "a".repeat(64);

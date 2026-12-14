@@ -1,6 +1,6 @@
 //! Sticky notes: a note in a small window of its own that stays on top. Each is a start of Zakki by itself.
 //! What is on the desktop is in <home>/sticks, one file each, so every one comes back after a restart.
-use crate::{app::*, find, os, store};
+use crate::{app::*, find, os, problem_list::Problem, store, trouble};
 use std::{fs, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, System::Threading::*, UI::WindowsAndMessaging::*}};
 
@@ -23,7 +23,7 @@ impl Stick {
         let r = self.rect.map_or(String::new(), |r| format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]));
         let t = format!("path={}\nhue={}\ntop={}\n{r}", self.path.display(), self.hue, self.top as u8);
         let _ = fs::create_dir_all(dir());
-        let _ = os::write(&self.file, false, |w| w.write_all(t.as_bytes()));
+        if let Err(e) = os::write(&self.file, false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::Save, &e); }
     }
     pub fn ours(&self) -> bool { self.file.parent().is_some_and(|d| find::same(d, &dir())) && store::in_notes(&self.path) }
     fn mutex(&self) -> Vec<u16> { os::wide(&format!("Local\\ZakkiStick {}", self.file.file_stem().unwrap_or_default().to_string_lossy())) }

@@ -31,6 +31,10 @@ mod path;
 mod pic;
 mod place;
 mod print;
+mod problem_list;
+#[macro_use]
+#[allow(clippy::all)]
+mod problems;
 mod quick;
 mod rich;
 mod run;
@@ -48,6 +52,7 @@ mod sums;
 mod theme;
 mod tools;
 mod tree;
+mod trouble;
 mod update;
 mod view;
 mod word;
@@ -371,7 +376,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_QUERYENDSESSION => { with(h, |a| a.keep(true)); return 1; }
-        WM_ENDSESSION => { if wp != 0 { remember(h); with(h, |a| a.keep(true)); } return 0; }
+        WM_ENDSESSION => { if wp != 0 { remember(h); with(h, |a| a.keep(true)); trouble::finish(); } return 0; }
         WM_CLOSE => {
             remember(h);
             if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true) = (a.up.clone(), a.set.by_itself) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
@@ -455,8 +460,8 @@ fn main() {
     let has = |s: &str| args.get(1).is_some_and(|a| a == s);
     if let Some(c) = update::from_args(&args).or_else(|| setup::from_args(&args)) { std::process::exit(c); }
     if has("--find-notes") { return place::print(&args[2..].join(" ")); }
-    if has("--stay") { return quick::stay(); }
-    if has("--remind") { return ring::run(); }
+    if has("--stay") { trouble::start(false); return quick::stay(); }
+    if has("--remind") { trouble::start(false); return ring::run(); }
     let raw = unsafe { let p = GetCommandLineW(); let mut n = 0; while *p.add(n) != 0 { n += 1; } String::from_utf16_lossy(std::slice::from_raw_parts(p, n)) };
     let (rest, notepad) = setup::after_me(&raw);
     if setup::hand_over(&raw) { return; }
@@ -492,6 +497,12 @@ fn main() {
 
 /// `quick` is any small window: the quick note, or with `stick` a note on the desktop.
 fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
+    trouble::start(!quick);
+    show(quick, want, alone, stick);
+    // Last of all, as what fails while closing belongs in the list too.
+    trouble::finish();
+}
+fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     unsafe {
         let me = GetModuleHandleW(null());
         let class = if stick.is_some() { stick::CLASS } else if quick { quick::CLASS } else { class() };
@@ -513,7 +524,7 @@ fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
         let style = if quick { WS_POPUP | WS_THICKFRAME | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW };
         APP.with(|x| *x.borrow_mut() = Some(a));
         let h = CreateWindowExW(if quick && stuck.is_none() || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, if stuck.is_some() { w!("Sticky note") } else if quick { w!("Quick note") } else { w!("Zakki") }, style, x, y, w, t, null_mut(), null_mut(), me, null());
-        if h.is_null() { return; }
+        if h.is_null() { return trouble::note(problem_list::Problem::Page, trouble::windows()); }
         let dpi = GetDpiForWindow(h) as f32 / 96.0;
         // On a screen that is no longer there: back to one that is.
         if (!quick || stuck.is_some()) && rect.is_some() && MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() { let m = monitor(h).rcWork; SetWindowPos(h, null_mut(), m.left + 40, m.top + 40, w.min(m.right - m.left - 80), t.min(m.bottom - m.top - 80), SWP_NOZORDER); }

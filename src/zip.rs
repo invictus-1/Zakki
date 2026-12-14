@@ -1,6 +1,6 @@
 //! A backup of every note in one zip file, when the person asks or once a week. Any program can open it.
 //! Nothing is packed smaller: notes are tiny, and pictures are packed already. Locked notes stay locked in it.
-use crate::{app::*, day, find, os};
+use crate::{app::*, day, find, os, problem_list::Problem, trouble};
 use std::{fs, io, path::{Path, PathBuf}};
 
 /// How many weekly ones are kept.
@@ -102,7 +102,7 @@ impl App {
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound && !files(os::notes()).iter().any(|_| true) => if !own { self.say("There are no notes to back up yet"); },
             Err(e) if e.kind() == io::ErrorKind::FileTooLarge => self.tell("backup", 0, true, "Your notes are too big for one zip file. Copy their folder instead.", &[("Show the folder", "notes-folder")]),
-            Err(e) => self.tell("backup", 0, true, format!("Your notes were not backed up: {}.", why(&e)), &[("Choose another folder", "backup-place")]),
+            Err(e) => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, format!("Your notes were not backed up: {}.", why(&e)), &[("Choose another folder", "backup-place")]) }
         }
     }
 }

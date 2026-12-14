@@ -1,9 +1,9 @@
 //! Installing, updating and removing Zakki. Setup is Zakki itself: named "Zakki-Setup.exe"
 //! it opens the setup window, and installing copies that same file. Nothing is packed inside it, and no administrator
 //! is needed.
-use crate::{lang::LANGS, os, quick, scene, update::VERSION};
-use std::{path::{Path, PathBuf}, ptr::null, time::Duration};
-use windows_sys::Win32::{Foundation::HWND, System::Registry::*, UI::{Shell::*, WindowsAndMessaging::*}};
+use crate::{lang::LANGS, os, quick, scene, trouble, update::VERSION};
+use std::{path::{Path, PathBuf}, ptr::{null, null_mut}, time::{Duration, Instant}};
+use windows_sys::{w, Win32::{Foundation::{CloseHandle, HANDLE, HWND}, System::{Registry::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 /// What a Zakki that works answers when asked.
 const YES: u32 = 77;
@@ -13,12 +13,12 @@ pub enum Mode { Install, Update, Remove }
 // ---- where things are ----
 
 /// Where Zakki goes. A test uses a folder and a key of its own.
-pub struct Place { dir: PathBuf, links: [Option<PathBuf>; 2], key: String, /** With open windows to close and a helper to start. */ live: bool }
+pub struct Place { dir: PathBuf, links: [Option<PathBuf>; 2], key: String, /** With open windows to close and a helper to start. */ live: bool, /** Where a made-up Zakki keeps its problem log. The real one's place is asked for when it is removed. */ home: Option<PathBuf> }
 impl Place {
     pub fn real() -> Place {
         // For trying the whole setup out without installing anything. Never in a real build.
-        if let Some(d) = std::env::var_os("ZAKKI_PLACE").filter(|_| cfg!(debug_assertions)).map(PathBuf::from) { return Place { links: [Some(d.join("start.lnk")), Some(d.join("desktop.lnk"))], dir: d.join("Zakki"), key: "Software\\ZakkiTest\\".into(), live: true }; }
-        let l = |p: Option<PathBuf>| p.map(|p| p.join("Zakki.lnk")); Place { dir: PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Programs").join("Zakki"), links: [l(os::programs()), l(os::desktop())], key: String::new(), live: true }
+        if let Some(d) = std::env::var_os("ZAKKI_PLACE").filter(|_| cfg!(debug_assertions)).map(PathBuf::from) { return Place { links: [Some(d.join("start.lnk")), Some(d.join("desktop.lnk"))], dir: d.join("Zakki"), key: "Software\\ZakkiTest\\".into(), live: true, home: Some(std::env::var_os("ZAKKI_HOME").map_or_else(|| d.join("home"), |h| std::path::absolute(&h).unwrap_or(h.into()))) }; }
+        let l = |p: Option<PathBuf>| p.map(|p| p.join("Zakki.lnk")); Place { dir: PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Programs").join("Zakki"), links: [l(os::programs()), l(os::desktop())], key: String::new(), live: true, home: None }
     }
     pub fn exe(&self) -> PathBuf { self.dir.join("zakki.exe") }
     fn k(&self, s: &str) -> String { format!("{}Software\\{s}", self.key) }
@@ -36,26 +36,44 @@ pub fn is_installed() -> Option<PathBuf> { let (e, me) = (Place::real().exe(), s
 struct Turn(windows_sys::Win32::Foundation::HANDLE);
 impl Turn {
     fn take() -> Option<Turn> {
-        use windows_sys::Win32::System::Threading::*;
         let h = unsafe { CreateMutexW(null(), 0, os::wide("ZakkiSetup").as_ptr()) };
         // Held by a setup that broke off counts as free (0x80).
         (!h.is_null()).then(|| unsafe { (WaitForSingleObject(h, 60_000), Turn(h)) }).filter(|t| matches!(t.0, 0 | 0x80)).map(|t| t.1)
     }
 }
 impl Drop for Turn { fn drop(&mut self) { unsafe { windows_sys::Win32::System::Threading::ReleaseMutex(self.0); windows_sys::Win32::Foundation::CloseHandle(self.0); } } }
+/// The Zakkis that were asked to close. A window writes to the problem log once more after it is gone from the screen.
+struct Asked(Vec<(u32, HANDLE)>);
+impl Asked {
+    fn add(&mut self, h: HWND) {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, &mut pid); }
+        if pid == 0 || pid == std::process::id() || self.0.iter().any(|a| a.0 == pid) { return; }
+        // One that runs as administrator can't be waited for. It keeps no log either.
+        let p = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if !p.is_null() { self.0.push((pid, p)); }
+    }
+    /// Until all of them have ended. One that takes longer than this has got stuck, and nobody waits for that.
+    fn wait(&self, ms: u64) { let t = Instant::now(); for a in &self.0 { unsafe { WaitForSingleObject(a.1, ms.saturating_sub(t.elapsed().as_millis() as u64) as u32); } } }
+}
+impl Drop for Asked { fn drop(&mut self) { for a in &self.0 { unsafe { CloseHandle(a.1); } } } }
 /// Asks every open Zakki to close. Each keeps all its tabs first. An update leaves the helper, sticky notes and reminders
 /// open: they run on from the old file until the next sign-in. So nothing has to be started out of sight or put back
 /// among the programs that start with Windows, which is what an antivirus took the update for an attack for.
-fn close_open(update: bool) -> bool {
+/// Nothing if one stays open.
+fn close_open(update: bool) -> Option<Asked> {
     let all = [crate::class(), quick::CLASS, crate::stick::CLASS, crate::ring::CLASS];
-    let these = if update { &all[..2] } else { quick::stop(); &all[..] };
+    let mut asked = Asked(vec![]);
+    // The helper has a window that nobody sees.
+    let these = if update { &all[..2] } else { let h = unsafe { FindWindowW(w!("ZakkiHelper"), null()) }; if !h.is_null() { asked.add(h); } quick::stop(); &all[..] };
     for i in 0..200 {
         let v: Vec<_> = these.iter().flat_map(|&c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
-        if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return true; }
+        if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return Some(asked); }
+        for h in &v { asked.add(*h); }
         if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } }
         std::thread::sleep(Duration::from_millis(50));
     }
-    false
+    None
 }
 /// Where a file goes that still runs. Seikatsu or Windows' own cleaning takes it from there.
 fn aside() -> PathBuf { let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()); std::env::temp_dir().join(format!("zakki-uninstalled-{}{t}.tmp", std::process::id())) }
@@ -123,7 +141,7 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
     step(0);
     let turn = p.live.then(Turn::take);
     if let Some(None) = turn { return Err("Another Zakki setup is still working. Try again in a minute."); }
-    if p.live && !close_open(true) { return Err("Zakki is still open. Close it and try again."); }
+    if p.live && close_open(true).is_none() { return Err("Zakki is still open. Close it and try again."); }
     copy(me, &p.exe(), works)?;
     step(1);
     if let Some(l) = &p.links[0] { os::link(l, &p.exe(), "Notes, text and code"); }
@@ -136,10 +154,76 @@ pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path
     step(4);
     Ok(())
 }
-/// Notepad gets its place back first. Notes, settings and unsaved tabs stay.
+
+// ---- the problem log ----
+
+/// What `problems.rs` makes, in a folder of its own.
+const LOG: [&str; 3] = ["problems.txt", "problems.tmp", "open.txt"];
+/// Where this person's Zakki keeps its settings and the problem log. An administrator goes by what Windows itself says: any
+/// program can change the person's variables, and so lead an uninstaller with more rights to files that aren't Zakki's.
+fn own_home(admin: bool) -> Option<PathBuf> {
+    if !admin { return Some(os::home().into()); }
+    if std::env::var_os("ZAKKI_HOME").is_some() { return None; }
+    use windows_sys::Win32::{Security::TOKEN_QUERY, System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32}};
+    unsafe {
+        // Only here, so that Zakki doesn't load it at every start.
+        let f = GetProcAddress(LoadLibraryExW(w!("userenv.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32), c"GetUserProfileDirectoryW".as_ptr() as *const u8)?;
+        let f: unsafe extern "system" fn(HANDLE, *mut u16, *mut u32) -> i32 = std::mem::transmute(f);
+        let (mut t, mut b, mut n) = (null_mut(), [0u16; 600], 600);
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t) == 0 { return None; }
+        let ok = f(t, b.as_mut_ptr(), &mut n) != 0;
+        CloseHandle(t);
+        ok.then(|| PathBuf::from(os::text(&b)).join("AppData\\Local\\Zakki"))
+    }
+}
+fn is_link(p: &Path) -> bool { std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink()) }
+/// Deletes a file, or a folder if nothing is in it. Of a link only the link itself, never what is behind it.
+fn erase(p: &Path, folder: bool, admin: bool) {
+    if admin { erase_here(p, folder); } else if !folder { let _ = std::fs::remove_file(p); } else if std::fs::remove_dir(p).is_err() && is_link(p) { let _ = std::fs::remove_file(p); }
+}
+/// The same for an administrator: only if the file that was opened is really in that place. Someone could put a link
+/// on the way to it between a look and the deleting, so Windows is asked about the open file itself.
+fn erase_here(p: &Path, folder: bool) {
+    use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::*};
+    unsafe {
+        let h = CreateFileW(os::wpath(p).as_ptr(), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null(), OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | if folder { FILE_FLAG_BACKUP_SEMANTICS } else { 0 }, null_mut());
+        if h == INVALID_HANDLE_VALUE { return; }
+        let (mut b, mut i): (_, BY_HANDLE_FILE_INFORMATION) = ([0u16; 2000], std::mem::zeroed());
+        let n = GetFinalPathNameByHandleW(h, b.as_mut_ptr(), 2000, 0);
+        let here = n > 0 && n < 2000 && os::text(&b).to_lowercase() == format!("\\\\?\\{}", p.display()).to_lowercase();
+        // A file that happens to have the folder's name isn't ours.
+        let kind = !folder || GetFileInformationByHandle(h, &mut i) != 0 && i.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        let how = FILE_DISPOSITION_INFO_EX { Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE };
+        if here && kind { SetFileInformationByHandle(h, FileDispositionInfoEx, &how as *const _ as *const _, size_of::<FILE_DISPOSITION_INFO_EX>() as u32); }
+        CloseHandle(h);
+    }
+}
+/// Deletes the problem log, as nothing would empty it any more: its own files and their folder, never whatever else is there.
+/// With `admin` it follows no link at all. Without those rights, a linked `home` is one the person made, to have it on another drive.
+fn forget_problems(home: &Path, admin: bool) {
+    let dir = home.join("Problems");
+    // From the drive down, so that nothing behind a link is even looked at.
+    if admin && !home.ancestors().collect::<Vec<_>>().iter().rev().all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir())) { return; }
+    let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
+    // Another program may be reading one of them, so this is tried for a second.
+    for wait in [0, 100, 200, 300, 400] {
+        std::thread::sleep(Duration::from_millis(wait));
+        let mut v = vec![home.join(trouble::CRASH), home.join(trouble::SAVE)];
+        // Zakki writes nothing behind a linked folder, so what is there isn't Zakki's.
+        let linked = is_link(&dir);
+        if !linked { v.extend(LOG.map(|f| dir.join(f))); }
+        for f in &v { erase(f, false, admin); }
+        erase(&dir, true, admin);
+        let theirs = || !linked && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some());
+        if !v.iter().any(|f| there(f)) && (!there(&dir) || theirs()) { return; }
+    }
+}
+
+/// Notepad gets its place back first. Notes, settings and unsaved tabs stay. The problem log goes.
 pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static str> {
     step(0);
-    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } if !close_open(false) { return Err("Zakki is still open. Close it and try again."); } }
+    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } }
+    let asked = if p.live { Some(close_open(false).ok_or("Zakki is still open. Close it and try again.")?) } else { None };
     unoffer(p);
     step(1);
     for l in p.links.iter().flatten() { let _ = std::fs::remove_file(l); }
@@ -153,6 +237,10 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static s
     }
     let _ = std::fs::remove_dir(&p.dir);
     os::reg_drop(HKEY_CURRENT_USER, &p.entry());
+    // Now that none can start any more, and once the last one has ended: it would write the log again.
+    if let Some(a) = asked { a.wait(4000); }
+    let admin = trouble::raised();
+    if let Some(h) = p.home.clone().or_else(|| own_home(admin)) { forget_problems(&h, admin); }
     step(3);
     Ok(())
 }
@@ -236,8 +324,9 @@ mod tests {
     fn installs_updates_and_removes() {
         let dir = std::env::temp_dir().join(format!("zakki setup {}", std::process::id()));
         let key = format!("Software\\ZakkiTest{}\\", std::process::id());
-        let p = Place { dir: dir.join("in"), links: [Some(dir.join("a.lnk")), Some(dir.join("b.lnk"))], key: key.clone(), live: false };
+        let p = Place { dir: dir.join("in"), links: [Some(dir.join("a.lnk")), Some(dir.join("b.lnk"))], key: key.clone(), live: false, home: Some(dir.join("home")) };
         std::fs::create_dir_all(&dir).unwrap();
+        let (left, log) = made_up(&dir.join("home"));
         let me = dir.join("Zakki-Setup.exe");
         std::fs::write(&me, "one").unwrap();
         let steps = std::cell::RefCell::new(vec![]);
@@ -256,10 +345,132 @@ mod tests {
         install(&p, &me, None, |_| true, |_| {}).unwrap();
         assert_eq!(std::fs::read_to_string(p.exe()).unwrap(), "two");
         assert!(get(p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File").is_none());
+        assert!(log.iter().all(|f| f.exists()), "installing and updating keep the log");
         remove(&p, std::ptr::null_mut(), |_| {}).unwrap();
         assert!(!p.dir.exists() && !dir.join("a.lnk").exists() && get(p.entry(), "DisplayName").is_none() && get(p.k("Classes\\.txt\\OpenWithProgids"), "Zakki.File").is_none());
+        assert!(!dir.join("home/Problems").exists() && !log.iter().any(|f| f.exists()) && left.iter().all(|f| f.exists()));
         std::fs::remove_dir_all(dir).unwrap();
         os::reg_drop(HKEY_CURRENT_USER, key.trim_end_matches('\\'));
+    }
+    /// What a Zakki's folder has in it: what has to stay, and the problem log.
+    fn made_up(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        for d in ["Problems", "tabs", "sticks", "notes"] { std::fs::create_dir_all(home.join(d)).unwrap(); }
+        let put = |v: &[&str]| v.iter().map(|f| { let f = home.join(f); std::fs::write(&f, "x").unwrap(); f }).collect::<Vec<_>>();
+        (put(&["settings.txt", "session.txt", "quick.txt", "tabs/1.txt", "sticks/1.txt", "notes/a.md", "notes/problems.txt", "problems.txt"]), put(&["Problems/problems.txt", "Problems/problems.tmp", "Problems/open.txt", trouble::CRASH, trouble::SAVE]))
+    }
+    fn junction(at: &Path, to: &Path) { assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success()); }
+    /// A folder of its own, by the name that Windows itself has for it.
+    fn room(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("zakki forget {name} {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        PathBuf::from(d.canonicalize().unwrap().to_string_lossy().trim_start_matches("\\\\?\\"))
+    }
+    #[test]
+    fn only_the_problem_log_goes() {
+        let d = room("log");
+        for admin in [false, true] {
+            let home = d.join(format!("日本 {admin}"));
+            let (left, log) = made_up(&home);
+            // Also one that is marked read-only.
+            let mut r = std::fs::metadata(&log[0]).unwrap().permissions();
+            r.set_readonly(true);
+            std::fs::set_permissions(&log[0], r).unwrap();
+            forget_problems(&home, admin);
+            assert!(!home.join("Problems").exists() && !log.iter().any(|f| f.exists()) && left.iter().all(|f| f.exists()), "{admin}");
+            forget_problems(&d.join("nowhere"), admin);
+            // Someone else's file in the folder stays, and the folder with it.
+            let (_, log) = made_up(&home);
+            let theirs = home.join("Problems/theirs.txt");
+            std::fs::write(&theirs, "x").unwrap();
+            forget_problems(&home, admin);
+            let still: Vec<_> = log.iter().filter(|f| f.exists()).collect();
+            assert!(theirs.exists() && still.is_empty() && left.iter().all(|f| f.exists()), "{admin} {still:?}");
+            // Then there is nothing to wait for. The quickest of a few, as a busy PC can take its time over one.
+            let quick = (0..5).map(|_| { let t = Instant::now(); forget_problems(&home, admin); t.elapsed() }).min().unwrap();
+            assert!(quick < Duration::from_millis(900), "{admin} {quick:?}");
+            // A file by the folder's name isn't ours.
+            std::fs::remove_dir_all(home.join("Problems")).unwrap();
+            std::fs::write(home.join("Problems"), "x").unwrap();
+            forget_problems(&home, admin);
+            assert!(home.join("Problems").is_file(), "{admin}");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn nothing_behind_a_link_goes() {
+        let d = room("links");
+        for admin in [false, true] {
+            let (home, other) = (d.join(format!("home {admin}")), d.join(format!("other {admin}")));
+            let (_, log) = made_up(&other);
+            let whole = || log.iter().all(|f| f.exists());
+            // The folder of the log is a link: only that goes.
+            made_up(&home);
+            std::fs::remove_dir_all(home.join("Problems")).unwrap();
+            junction(&home.join("Problems"), &other.join("Problems"));
+            forget_problems(&home, admin);
+            assert!(std::fs::symlink_metadata(home.join("Problems")).is_err() && whole() && !home.join(trouble::CRASH).exists(), "{admin}");
+            // Files that are links. Windows only lets some people make those.
+            made_up(&home);
+            let mine = [home.join("Problems/problems.txt"), home.join(trouble::SAVE)];
+            for f in &mine { std::fs::remove_file(f).unwrap(); if std::os::windows::fs::symlink_file(&log[0], f).is_err() { std::fs::hard_link(&log[0], f).unwrap(); } }
+            forget_problems(&home, admin);
+            assert!(mine.iter().all(|f| std::fs::symlink_metadata(f).is_err()) && whole() && !home.join("Problems").exists(), "{admin}");
+            // A link further up. The person may have made it, but for an administrator anyone may have.
+            std::fs::remove_dir_all(&home).unwrap();
+            junction(&home, &other);
+            forget_problems(&home, admin);
+            assert!(if admin { whole() } else { !log.iter().any(|f| f.exists()) }, "{admin}");
+        }
+        // Put there after the look from the drive down, it still doesn't lead an administrator away.
+        let way = d.join("home true");
+        assert!(way.join("Problems/problems.txt").exists());
+        erase_here(&way.join("Problems/problems.txt"), false);
+        erase_here(&way.join(trouble::CRASH), false);
+        assert!(d.join("other true/Problems/problems.txt").exists() && d.join("other true").join(trouble::CRASH).exists());
+        for a in ["home true", "home false"] { std::fs::remove_dir(d.join(a)).unwrap(); }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn a_file_in_use_holds_nothing_up() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = room("busy");
+        for admin in [false, true] {
+            let home = d.join(admin.to_string());
+            let (left, log) = made_up(&home);
+            let hold = || std::fs::OpenOptions::new().read(true).share_mode(0).open(&log[0]).unwrap();
+            let held = hold();
+            let t = Instant::now();
+            forget_problems(&home, admin);
+            assert!(t.elapsed() < Duration::from_secs(5) && log[0].exists() && !log[1..].iter().any(|f| f.exists()), "{admin}");
+            drop(held);
+            // One that is free again soon goes too.
+            let held = hold();
+            let t = std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(250)); drop(held); });
+            forget_problems(&home, admin);
+            t.join().unwrap();
+            assert!(!home.join("Problems").exists() && left.iter().all(|f| f.exists()), "{admin}");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Only looks. The real folder is what Windows and the variables agree on, unless someone moved it.
+    #[test]
+    fn an_administrator_asks_windows_for_the_folder() {
+        assert_eq!(own_home(false).unwrap(), os::home());
+        if std::env::var_os("ZAKKI_HOME").is_some() { return assert!(own_home(true).is_none()); }
+        let h = own_home(true).unwrap();
+        assert!(h.is_absolute() && h.ends_with("AppData\\Local\\Zakki") && h.ancestors().nth(3).unwrap().is_dir(), "{h:?}");
+    }
+    /// Those that were asked to close are waited for, and a stuck one not for long.
+    #[test]
+    fn waits_for_the_last_one() {
+        let mut c = std::process::Command::new(os::windows("System32\\PING.EXE")).args(["-n", "3", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let a = Asked(vec![(c.id(), unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, c.id()) })]);
+        let t = Instant::now();
+        a.wait(200);
+        assert!(c.try_wait().unwrap().is_none() && t.elapsed() < Duration::from_millis(1500));
+        a.wait(30_000);
+        assert!(c.try_wait().unwrap().is_some());
     }
     #[test]
     fn reads_notepads_command_line() {

@@ -1,5 +1,5 @@
 //! What ties the notes together: open tasks, tags, links that follow a new name, templates, days, and tables.
-use crate::{app::*, day, doc::{Doc, Sel, Then, Why}, enc, find, lang, md, os, store};
+use crate::{app::*, day, doc::{Doc, Sel, Then, Why}, enc, find, lang, md, os, problem_list::Problem, store, trouble};
 use std::{collections::BTreeMap, ops::Range, path::{Path, PathBuf}};
 use windows_sys::Win32::Foundation::HWND;
 
@@ -268,7 +268,8 @@ impl App {
         if !secret && (name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) || name.ends_with(['.', ' '])) { return self.say("Windows does not allow that name"); }
         let to = p.with_file_name(&name);
         if to.exists() && !find::same(&to, &p) { return self.say("There is a file by that name already"); }
-        if let Err(e) = std::fs::rename(&p, &to) { return self.say(format!("Not renamed: {}", why(&e))); }
+        // A name that Windows doesn't take, or too long a one, is no problem of Zakki's.
+        if let Err(e) = std::fs::rename(&p, &to) { if !matches!(e.raw_os_error(), Some(123 | 206)) { trouble::note(Problem::Save, &e); } return self.say(format!("Not renamed: {}", why(&e))); }
         crate::past::moved(&p, &to);
         crate::stick::moved(&p, &to);
         let d = self.d();
@@ -307,7 +308,7 @@ impl App {
     pub fn name_template(&mut self, q: &str) {
         let p = templates_dir().join(format!("{}.md", store::file_name(q)));
         let t = self.doc().buf.all();
-        let ok = std::fs::create_dir_all(templates_dir()).is_ok() && os::write(&p, true, |w| w.write_all(t.as_bytes())).is_ok();
+        let ok = std::fs::create_dir_all(templates_dir()).and_then(|_| os::write(&p, true, |w| w.write_all(t.as_bytes()))).map_err(|e| trouble::note(Problem::Save, &e)).is_ok();
         self.say(if ok { "Kept as a template. {date} and {time} in it are filled in." } else { "The template could not be kept" });
     }
     /// A new table, or the one at the caret with its source lined up.

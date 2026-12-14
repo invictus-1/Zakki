@@ -102,7 +102,7 @@ impl App {
         let d = &self.tabs[i].d;
         if !d.shut { return; }
         let id = d.id;
-        let Some(b) = d.path.as_ref().and_then(|p| std::fs::read(p).ok()) else { return self.say("The file could not be read") };
+        let Some(b) = d.path.as_ref().and_then(|p| std::fs::read(p).inspect_err(store::unread).ok()) else { return self.say("The file could not be read") };
         let Some((k, t)) = open(pass, &b) else { self.say(WRONG); return self.pal(Pal::Unlock, "") };
         self.said = None;
         self.fill_secret(i, Arc::new(k), &t);
@@ -174,7 +174,7 @@ impl App {
         let Some(p) = d.path.clone().filter(|p| store::secret(p)) else { return false };
         d.disk = store::disk(&p);
         let Some(k) = d.key.clone() else { return true };
-        match std::fs::read(&p).ok().and_then(|b| open_with(&k, &b)) {
+        match std::fs::read(&p).inspect_err(store::unread).ok().and_then(|b| open_with(&k, &b)) {
             Some(t) => { let n = d.buf.len(); if t != d.buf.all() { d.apply(vec![(0..n, t)], Then::Stay, Why::Other); } d.set_saved(); d.kept = d.rev; let id = d.id; self.hush("changed", id); }
             None => self.say("This note has another password now. Close it and open it again."),
         }

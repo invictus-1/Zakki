@@ -1,6 +1,6 @@
 //! The quick note: a small window over any app, opened by Ctrl+Alt+N. What is written goes to Inbox.md.
 //! A tiny helper waits for the keys, tells of reminders, and puts the sticky notes back when Windows starts.
-use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, ring, setup, stick, store};
+use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, problem_list::Problem, problems::Detail, ring, setup, stick, store, trouble};
 use std::{fs, path::PathBuf, ptr::{null, null_mut}, sync::{Mutex, OnceLock}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Shell::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
@@ -20,7 +20,7 @@ pub fn begin(a: &mut App) {
     a.add(d);
 }
 /// Until it is in the inbox, the text waits in a file of its own.
-pub fn keep(a: &App) { let t = a.doc().buf.all(); if t.trim().is_empty() { let _ = fs::remove_file(draft()); } else { let _ = fs::write(draft(), t); } }
+pub fn keep(a: &App) { let t = a.doc().buf.all(); if t.trim().is_empty() { let _ = fs::remove_file(draft()); } else if let Err(e) = fs::write(draft(), t) { trouble::note(Problem::Keep, &e); } }
 /// Puts the note in the inbox. False if it could not, so the window stays.
 pub fn finish(a: &mut App) -> bool {
     a.commit();
@@ -29,7 +29,9 @@ pub fn finish(a: &mut App) -> bool {
     if t.trim().is_empty() { keep(a); return true; }
     // An open Zakki may have the inbox in a tab, with changes.
     let h = crate::other(false);
-    if !h.is_null() && crate::send(h, crate::INBOX, &t) || write(&t) { let _ = fs::remove_file(draft()); return true; }
+    let done = if !h.is_null() && crate::send(h, crate::INBOX, &t) { Ok(()) } else { write(&t) };
+    if done.is_ok() { let _ = fs::remove_file(draft()); return true; }
+    if let Err(e) = done { trouble::note(Problem::Save, e); }
     keep(a);
     a.say("The inbox could not be written. Try again.");
     false
@@ -45,18 +47,20 @@ pub fn add(a: &mut App, t: &str) -> bool {
         a.after.push(After::Keep);
         return true;
     }
-    let ok = write(t);
+    // If not, the small window tries it itself.
+    let ok = write(t).is_ok();
     if ok { a.read_notes(); }
     ok
 }
-fn write(t: &str) -> bool {
+fn write(t: &str) -> Result<(), Detail> {
     let p = inbox();
     let _ = fs::create_dir_all(os::notes());
-    let mut d = match store::open(&p, None) { Ok(d) if d.locked => return false, Ok(d) => d, Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let mut d = Doc::new(""); d.lang = lang::NOTE; d } Err(_) => return false };
+    let mut d = match store::open(&p, None) { Ok(d) if d.locked => return Err(Detail::None), Ok(d) => d, Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let mut d = Doc::new(""); d.lang = lang::NOTE; d } Err(e) => return Err((&e).into()) };
     append(&mut d, t);
-    let ok = store::save(&mut d, &p).is_ok();
-    if ok { day::put(&[(&p, &notes::scan(&d.buf.all()))], false); stick::tell(stick::WM_SEEN, 0); }
-    ok
+    store::save(&mut d, &p).map_err(|e| match e { store::Wrong::Io(e) => Detail::from(&e), store::Wrong::Char(_) => Detail::None })?;
+    day::put(&[(&p, &notes::scan(&d.buf.all()))], false);
+    stick::tell(stick::WM_SEEN, 0);
+    Ok(())
 }
 /// At the end, under the time. The caret of an open tab stays where it is.
 fn append(d: &mut Doc, t: &str) {
@@ -190,6 +194,28 @@ pub fn stay() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Not a test by itself: `an_inbox_that_cannot_be_written` starts it.
+    #[test]
+    #[ignore]
+    fn another_zakki() {
+        if std::env::var_os("ZAKKI_TEST_HOME").is_none() { return; }
+        trouble::start(true);
+        let mut a = App::new(1.0, store::Set::default());
+        let left = || trouble::page().list.into_iter().map(|p| p.code).collect::<Vec<_>>();
+        fs::create_dir_all(inbox()).unwrap();
+        assert!(matches!(write("diary"), Err(Detail::System(5))));
+        fs::create_dir_all(draft()).unwrap();
+        // Nothing is in the note, so nothing is to be kept.
+        a.add(Doc::new(""));
+        keep(&a);
+        assert!(left().is_empty());
+        a.add(Doc::new("diary"));
+        keep(&a);
+        assert_eq!(left(), [Problem::Keep as u16]);
+        os::did_it();
+    }
+    #[test]
+    fn an_inbox_that_cannot_be_written() { os::again("quick::tests::another_zakki", "quick", &[]); }
     #[test]
     fn notes_go_under_the_time() {
         let mut d = Doc::new("# Inbox\r\n\r\nold");

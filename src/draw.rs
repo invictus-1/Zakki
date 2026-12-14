@@ -1,5 +1,5 @@
 //! Draws the whole window, and notes where everything is for the mouse, the Tab key and screen readers.
-use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, store, update, theme, view::Paper};
+use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, store, trouble::{self, Keeper}, update, theme, view::Paper};
 use std::path::{Path, PathBuf};
 
 pub const TITLE_H: f32 = 40.0;
@@ -204,6 +204,8 @@ impl App {
         }
         if edge.w > 0 && (self.put(edge, Act::Edge, Role::Text, "") && matches!(self.over, Over::None) || matches!(self.drag, Drag::Side(_))) { let w = self.cv.px(2.0); self.cv.fill(R::new(edge.x + self.cv.px(5.0) - w, edge.y, w, edge.h), t.accent); }
         if !self.calm { self.draw_status(foot); }
+        // However the settings closed: the next time they read the list of problems again.
+        if !matches!(self.over, Over::Settings) { self.problems = None; }
         if self.offer && !self.calm && matches!(self.over, Over::None) { self.draw_offer(pane); }
         match &self.over { Over::None => {} Over::Menu { .. } => self.draw_menu(), Over::Pal { .. } => self.draw_pal(), Over::Settings => self.draw_settings(), Over::Ask { .. } => self.draw_ask() }
         self.draw_peek();
@@ -1113,8 +1115,10 @@ impl App {
         if !small { self.cv.text(TITLE, R::new(c.x + self.cv.px(8.0), c.y, c.w, c.h), t.ink, "Settings"); }
         nav.top(self.cv.px(8.0));
         nav.tail(self.cv.px(10.0));
-        for (i, (name, icon)) in [("Appearance", path::PALETTE), ("Typing", path::TEXT), ("Windows", path::MAX), ("Updates", path::UPDATE), ("Keys", path::KEYS)].into_iter().enumerate() {
-            let r = nav.top(self.cv.px(32.0));
+        // In the lowest window they move closer together.
+        let row = self.cv.px(32.0).min(nav.h / 6);
+        for (i, (name, icon)) in [("Appearance", path::PALETTE), ("Typing", path::TEXT), ("Windows", path::MAX), ("Updates", path::UPDATE), ("Keys", path::KEYS), ("Problems", path::WARN)].into_iter().enumerate() {
+            let r = nav.top(row);
             let on = self.chapter as usize == i;
             let a = Act::Chapter(i as u8);
             let hot = self.put(r, a.clone(), Role::Tab, name);
@@ -1131,13 +1135,23 @@ impl App {
         let mut top = q.top(self.cv.px(32.0));
         let x = top.tail(self.cv.px(30.0));
         self.icon_btn(x.mid(x.w, x.w), path::CLOSE, 15.0, "Close (Esc)", Act::Away, false, false);
-        self.cv.text(TITLE, top, t.ink, ["Appearance", "Typing", "Windows", "Updates", "Keys"][self.chapter as usize]);
+        self.cv.text(TITLE, top, t.ink, ["Appearance", "Typing", "Windows", "Updates", "Keys", "Problems"][self.chapter as usize]);
         q.top(self.cv.px(6.0));
+        if self.chapter == 5 {
+            if self.problems.is_none() { self.problems = Some(trouble::page()); }
+            // Below the part that scrolls, so it is seen from wherever the button was.
+            if let Some((s, fine)) = self.problem_said() {
+                let h = self.cv.words_h(CAP_STRONG, q.w, 17.0, s);
+                let f = q.foot(h + self.cv.px(10.0));
+                self.cv.fill(R::new(f.x, f.y, f.w, 1), t.line);
+                self.cv.words(CAP_STRONG, R::new(f.x, f.bottom() - h, f.w, h), if fine { t.ink } else { t.danger }, 17.0, s);
+            }
+        }
         let y = self.roll(2, q, self.rolls[2].all);
         let old = self.cv.clip(q);
         let at = self.hits.len();
         let mut r = R::new(q.x, y, q.w - self.cv.px(14.0), 1 << 20);
-        match self.chapter { 0 => self.set_look(&mut r), 1 => self.set_typing(&mut r), 2 => self.set_windows(&mut r), 3 => self.set_updates(&mut r), _ => self.set_keys(&mut r, q) }
+        match self.chapter { 0 => self.set_look(&mut r), 1 => self.set_typing(&mut r), 2 => self.set_windows(&mut r), 3 => self.set_updates(&mut r), 5 => self.set_problems(&mut r, q), _ => self.set_keys(&mut r, q) }
         self.rolls[2].all = r.y - y + self.cv.px(10.0);
         // What is scrolled out of sight cannot be clicked.
         for h in &mut self.hits[at..] { h.0 = h.0.and(q); }
@@ -1334,6 +1348,67 @@ impl App {
             self.cv.text(BODY, x, t.ink, &title);
             self.ringed(r, &a);
         }
+    }
+
+    /// Words over the whole width, also for screen readers. `k` tells them apart on this page.
+    fn part(&mut self, q: &mut R, seen: R, k: usize, f: Font, c: u32, s: &str) {
+        let h = self.cv.words_h(f, q.w, 17.0, s);
+        let r = q.top(h);
+        self.nodes.push(Node::new(access::id(("problems", k)), Role::Text, s, r.and(seen)));
+        if r.and(seen).h > 0 { self.cv.words(f, r, c, 17.0, s); }
+    }
+    /// What went wrong, as a list for people and as the report to copy. `draw_settings` asked for it.
+    fn set_problems(&mut self, q: &mut R, seen: R) {
+        let Some(p) = self.problems.take() else { return };
+        let t = self.cv.th();
+        self.part(q, seen, 0, CAPTION, t.ink_muted, "When something in Zakki goes wrong, it is written down here: what, where and when. Never in it: names of files or notes, your texts, or what you searched for. The list stays on this PC, and entries older than 30 days are removed. Most problems are written down only once in a few days, however often they happen.");
+        q.top(self.cv.px(6.0));
+        let why = match p.keeper {
+            Keeper::Here => "",
+            Keeper::Another => "Another Zakki window keeps the list. Look there, or close that window and open this page again.",
+            Keeper::Administrator => "Zakki runs as administrator now, and then it writes nothing down. To see the list, close Zakki and open it the normal way.",
+            Keeper::Nobody | Keeper::Small => "This Zakki window writes nothing down.",
+        };
+        if !why.is_empty() { q.top(self.cv.px(8.0)); self.part(q, seen, 1, BODY, t.ink, why); self.problems = Some(p); return; }
+        self.toggle(q, "Write down problems", "Turning it off also empties the list.", Act::Set("problems"), p.on, false);
+        if p.list.is_empty() { q.top(self.cv.px(14.0)); self.part(q, seen, 1, BODY, t.ink, if p.on { "The list is empty." } else { "Nothing is written down." }); self.problems = Some(p); return; }
+        for (i, e) in p.list.iter().enumerate() {
+            let when = if e.times > 1 { format!("{}, {} times", e.when, e.times) } else { e.when.clone() };
+            let (a, b) = (self.cv.words_h(BODY, q.w, 18.0, e.what), self.cv.words_h(CAPTION, q.w, 17.0, e.fix));
+            let (pad, one, two, gap) = (self.cv.px(9.0), self.cv.px(20.0), self.cv.px(18.0), self.cv.px(3.0));
+            let mut r = q.top(a + b + 2 * pad + one + two + gap);
+            let v = r.and(seen);
+            self.nodes.push(Node::new(access::id(("problem", i)), Role::Text, format!("{}. {when}. {} {}", e.place, e.what, e.fix), v));
+            if v.h == 0 { continue; }
+            self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
+            r.top(pad);
+            let x = r.top(one);
+            self.cv.text(STRONG, x, t.ink, e.place);
+            let x = r.top(two);
+            self.cv.text(CAPTION, x, t.ink_muted, &when);
+            let x = r.top(a + gap);
+            self.cv.words(BODY, x, t.ink, 18.0, e.what);
+            self.cv.words(CAPTION, r, t.ink_muted, 17.0, e.fix);
+        }
+        q.top(self.cv.px(14.0));
+        self.part(q, seen, 2, STRONG, t.ink, "The report");
+        q.top(self.cv.px(2.0));
+        self.part(q, seen, 3, CAPTION, t.ink_muted, "This is all that gets copied. Zakki never sends it: paste it wherever you ask for help.");
+        q.top(self.cv.px(8.0));
+        let mut r = q.top(self.cv.px(30.0));
+        for (s, act, look) in [("Copy report", "problems-copy", Main), ("Delete all", "problems-clear", Plain)] { let w = self.button_w(s); let x = r.lead(w); self.button(x, s, Act::Do(act), look, false); r.lead(self.cv.px(8.0)); }
+        q.top(self.cv.px(10.0));
+        // Line by line: a long list is more than one text can hold, and most of it is out of sight.
+        let pad = self.cv.px(12.0);
+        let w = q.w - 2 * pad;
+        let rows: Vec<(i32, &str)> = p.report.lines().map(|l| (if self.cv.px(8.4 * l.len() as f32) <= w { self.cv.px(17.0) } else { self.cv.words_h(SMALL_CODE, w, 17.0, l) }, l)).collect();
+        let b = q.top(rows.iter().map(|l| l.0).sum::<i32>() + 2 * pad);
+        self.nodes.push(Node::new(access::id(("problems", 4)), Role::Text, p.report.as_str(), b.and(seen)));
+        let (rad, e) = (self.cv.ch().rm, self.cv.ch().edge);
+        self.cv.boxed(b, rad, t.surface_raised, t.line, e);
+        let mut x = b.inset(pad);
+        for (h, l) in rows { let r = x.top(h); if r.and(seen).h > 0 { self.cv.words(SMALL_CODE, r, t.ink, 17.0, l); } }
+        self.problems = Some(p);
     }
 
     // ---- for screen readers ----

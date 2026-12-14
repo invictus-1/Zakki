@@ -1,6 +1,6 @@
 //! Everything that is open: tabs, saving, finding, the palette. run.rs holds the commands, draw.rs shows it all, input.rs brings mouse and keys.
 pub use crate::{exec::Run, pane::{Compare, Split}, word::Words};
-use crate::{more::{Series, HUES}, cmds::{self, CMDS}, doc::{Doc, Sel, Then, Why}, enc::{self, Eol}, find::{self, Finder, Found, News, Opt}, gfx::{Canvas, R}, lang::{self, Kind, LANGS}, md, os, path, store::{self, Note, Set, Wrong}, update, theme, view::{Opts, View}};
+use crate::{more::{Series, HUES}, cmds::{self, CMDS}, doc::{Doc, Sel, Then, Why}, enc::{self, Eol}, find::{self, Finder, Found, News, Opt}, gfx::{Canvas, R}, lang::{self, Kind, LANGS}, md, os, path, problem_list::Problem, store::{self, Note, Set, Wrong}, trouble, update, theme, view::{Opts, View}};
 use std::{collections::{HashMap, HashSet}, ops::Range, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc, Arc}, time::{Duration, Instant, SystemTime}};
 use unicode_segmentation::UnicodeSegmentation;
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
@@ -81,7 +81,7 @@ pub struct App {
     pub hits: Vec<(R, Act)>, pub nodes: Vec<crate::access::Node>, /** The first hit of what lies on top. */ pub layer: usize, pub hover: (i32, i32), pub press: Option<Act>, pub drag: Drag, pub ring: Option<Act>, pub tab_x: i32, pub tab_show: bool,
     pub fields: [Field; 5], pub field_at: [R; 5], pub search: Search, pub every: Every, pub notices: Vec<Notice>, pub said: Option<(String, Instant)>,
     pub notes: Vec<Note>, pub side_hits: Option<(String, HashSet<PathBuf>)>, pub files: Vec<PathBuf>, pub open_dirs: HashSet<PathBuf>, pub outline: ((u64, u64), Vec<(usize, usize, String)>),
-    pub clips: Vec<String>, pub steps: Vec<Rec>, pub recording: bool, pub playing: bool, /** Sidebar, results, settings, palette. */ pub rolls: [Roll; 4], pub chapter: u8, pub catching: Option<&'static str>,
+    pub clips: Vec<String>, pub steps: Vec<Rec>, pub recording: bool, pub playing: bool, /** Sidebar, results, settings, palette. */ pub rolls: [Roll; 4], pub chapter: u8, /** The problem log as the settings show it, asked for once. */ pub problems: Option<crate::trouble::Page>, pub catching: Option<&'static str>,
     pub up: Up, pub release: Option<update::Release>, pub offer: bool, pub by_hand: bool, /** Install as soon as it is here. */ pub eager: bool, pub follow: Option<u64>, pub notepad: bool, pub comp_at: R,
     pub tips: Vec<(R, String)>, pub tip_on: bool, pub last_sel: usize, pub counted: ((u64, u64), String), pub moved: bool, pub dirs: HashMap<PathBuf, Vec<(bool, PathBuf)>>,
     /** What closes once it is saved, and whether Zakki does too. */ pub then_close: Option<(Vec<u64>, bool)>, /** The small note window. */ pub quick: bool, /** A second window, beside one that cannot be reached. */ pub alone: bool, /** Programs that wait for a tab to close. */ pub waits: Vec<(u64, String)>, /** The setup of an update is running already. */ pub leaving: bool,
@@ -112,7 +112,7 @@ impl App {
         App {
             window: 0, cv: Canvas::new(scale, set.theme), keymap: cmds::keymap(&set.keys, set.npp), note_keys: cmds::note_keys(&set.keys, set.npp), tabs: vec![], cur: 0, used: vec![], closed: vec![], walk: None, view: View::default(), zoom: 1.0, focus: Focus::Page, over: Over::None, active: true, lit: true, maximized: false, full: false, calm: false,
             hits: vec![], nodes: vec![], layer: 0, hover: (-1, -1), press: None, drag: Drag::None, ring: None, tab_x: 0, tab_show: true, fields: Default::default(), field_at: Default::default(), search: Search::default(), every: Every::default(), notices: vec![], said: None,
-            notes: vec![], side_hits: None, files: vec![], open_dirs: HashSet::new(), outline: Default::default(), clips: vec![], steps: vec![], recording: false, playing: false, rolls: Default::default(), chapter: 0, catching: None,
+            notes: vec![], side_hits: None, files: vec![], open_dirs: HashSet::new(), outline: Default::default(), clips: vec![], steps: vec![], recording: false, playing: false, rolls: Default::default(), chapter: 0, problems: None, catching: None,
             up: Up::Idle, release: None, offer: false, then_close: None, by_hand: false, eager: false, follow: None, notepad: false, comp_at: R::default(), tips: vec![], tip_on: false, last_sel: 0, counted: Default::default(), moved: false, dirs: HashMap::new(), quick: false, alone: false, waits: vec![], leaving: false, split: None, compare: None, words: None, hint: None, run: None, ran: None, macros: vec![], stick: None, due: vec![], month: 0, past: vec![], old: None, held: None, git: HashMap::new(), spot: None, moving: false, twins: HashSet::new(), tree: Default::default(), turned: HashSet::new(), pass: String::new(), secret: false, used_at: Instant::now(), peek: None, backing: false, pulled: (0, 0), after: vec![], send, get, count: 0, ready: false, set,
         }
     }
@@ -247,7 +247,8 @@ impl App {
         let d = match store::open(&p, None) {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let mut d = Doc::new(""); d.lang = lang::by_file(&p.file_name().unwrap_or_default().to_string_lossy(), "").unwrap_or(lang::TEXT); d.auto = false; d.gone = true; d.path = Some(p.clone()); (d.tab, d.spaces) = (self.set.tab, self.set.spaces); d }
-            Err(e) => { self.tell("open", 0, true, format!("{} could not be opened: {}.", p.display(), why(&e)), &[]); return false; }
+            // Windows says 123 or 161 to a name that no file can have.
+            Err(e) => { if !matches!(e.raw_os_error(), Some(123 | 161)) { trouble::note(Problem::Open, &e); } self.tell("open", 0, true, format!("{} could not be opened: {}.", p.display(), why(&e)), &[]); return false; }
         };
         self.recent(p);
         let (id, huge, paged, hex, part) = (d.id, d.huge(), d.buf.is_paged(), d.hex, d.part);
@@ -447,7 +448,7 @@ impl App {
                 self.hush("hex", id);
                 if odd { self.tell("hex", id, true, "Some bytes of this file do not fit this encoding. It is only shown, so that nothing is lost.", &[("Choose another encoding", "enc-open")]); }
             }
-            Err(e) => self.say(format!("Could not load it: {}", why(&e))),
+            Err(e) => { store::unread(&e); self.say(format!("Could not load it: {}", why(&e))); }
         }
         self.tabs[i].d.ro = ro;
         self.git_look(i, false);
@@ -459,6 +460,8 @@ impl App {
     /// The first things that can wait until the window is up.
     pub fn settle(&mut self) {
         self.ready = true;
+        // Behind whatever the tabs have to say, as that matters more.
+        if trouble::ended_badly() { self.tell("crashed", 0, false, "Zakki ended without closing the last time. Your text is as it was last kept.", &[("What happened", "problems")]); self.notices.rotate_right(1); }
         self.due = crate::day::load();
         crate::past::thin();
         if !self.alone { crate::stick::all(); }
@@ -580,7 +583,7 @@ impl App {
             self.tell("paste", id, false, text, b);
         }
     }
-    pub fn copied(&mut self, s: String) { if s.is_empty() { return; } let secret = self.doc().key.is_some(); if !os::clip_set(self.window as HWND, &s, secret) { self.say("Another program is holding the clipboard. Try again."); } if secret { return; } self.clips.retain(|c| *c != s); if s.len() < 1 << 20 { self.clips.insert(0, s); self.clips.truncate(20); } }
+    pub fn copied(&mut self, s: String) { if s.is_empty() { return; } let secret = self.doc().key.is_some(); if !os::clip_set(self.window as HWND, &s, secret) { trouble::note(Problem::Clipboard, trouble::windows()); self.say("Another program is holding the clipboard. Try again."); } if secret { return; } self.clips.retain(|c| *c != s); if s.len() < 1 << 20 { self.clips.insert(0, s); self.clips.truncate(20); } }
 
     // ---- finding ----
 
@@ -728,7 +731,7 @@ impl App {
                 if let Some(b) = before { if self.write(i, &x.path) { undo.push((x.path, b)); } }
                 continue;
             }
-            let done = (|| { let old = std::fs::read(&x.path).ok()?; let mut d = store::open(&x.path, None).ok()?; if d.locked { return None; } let e = f.replace_all(&d.buf.all(), &enc::with_eol(&with, d.eol)); let k = e.len(); d.apply(e, Then::Stay, Why::Other); store::save(&mut d, &x.path).ok()?; undo.push((x.path.clone(), old)); Some(k) })();
+            let done = (|| { let old = std::fs::read(&x.path).inspect_err(store::unread).ok()?; let mut d = store::open(&x.path, None).ok()?; if d.locked { return None; } let e = f.replace_all(&d.buf.all(), &enc::with_eol(&with, d.eol)); let k = e.len(); d.apply(e, Then::Stay, Why::Other); store::save(&mut d, &x.path).ok()?; undo.push((x.path.clone(), old)); Some(k) })();
             match done { Some(k) => { n += k; files += 1; } None => failed += 1 }
         }
         let some = !undo.is_empty();

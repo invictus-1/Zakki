@@ -1,7 +1,7 @@
 //! Where the notes are kept: in Documents, or in a folder that OneDrive or Syncthing brings to other devices.
 //! Moving them copies every file, writes over nothing, and deletes nothing.
 //! Also what other programs can ask: `zakki.exe --find-notes "some words"`.
-use crate::{app::*, find, os, store::{self, Note}};
+use crate::{app::*, find, os, problem_list::Problem, store::{self, Note}, trouble};
 use std::{collections::HashMap, fs, io, path::{Path, PathBuf}, time::SystemTime};
 
 /// Each file that was copied: where it was, where it is now, and how it was then.
@@ -76,7 +76,7 @@ impl App {
         let from = os::notes().to_path_buf();
         self.keep(true);
         let e = e.or_else(|| bring(&from, &to, &mut m).err()).or_else(|| os::set_notes(&to).err());
-        if let Some(e) = e { return self.tell("moved", 0, true, format!("Your notes are still where they were: {}.", why(&e)), &[]); }
+        if let Some(e) = e { trouble::note(Problem::Move, &e); return self.tell("moved", 0, true, format!("Your notes are still where they were: {}.", why(&e)), &[]); }
         let new: HashMap<String, &PathBuf> = m.iter().map(|(a, b)| (a.to_string_lossy().to_lowercase(), &b.0)).collect();
         let get = |p: &Path| new.get(&p.to_string_lossy().to_lowercase()).map(|p| p.to_path_buf());
         for t in &mut self.tabs { if let Some(n) = t.d.path.as_deref().and_then(get) { t.d.disk = t.d.disk.and_then(|_| store::disk(&n)); t.d.path = Some(n); } }

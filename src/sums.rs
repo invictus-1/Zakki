@@ -98,6 +98,10 @@ impl Sum {
     }
 }
 
+/// So that a test sees a crash in this file.
+#[cfg(test)]
+pub fn crash() { panic!("hunter2"); }
+
 #[cfg(test)]
 mod tests {
     use super::*;

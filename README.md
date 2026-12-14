@@ -118,6 +118,8 @@ Zakki looks for a new version when it starts and twice a day while it is open, a
 
 Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` under `Zakki`. Locked notes and files meant for keys, such as `.env` and `.pem`, are left out. Settings turns this off, and “Delete all earlier versions” in the command list removes them.
 
+When something goes wrong, Zakki writes down what, when and in which part of it: fixed sentences and numbers only, never the name of a file or note, or anything you type or search for. The list stays on your PC, and entries older than 30 days are removed. Settings, under Problems, shows all of it, copies it for when you ask for help, empties it, or turns it off.
+
 Looking for updates is all Zakki does on the network. Nothing about you, your PC or your files is sent.
 
 ## Part of the 生活 Suite

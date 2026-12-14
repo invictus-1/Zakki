@@ -1,6 +1,6 @@
 //! Earlier versions of files, and notes that were deleted. Before Zakki writes over a file, a copy of it goes into
 //! <home>/past: a folder for each file, a copy for each time. Also the warning before a password lands in a note.
-use crate::{app::*, day, doc::{Doc, Then, Why}, enc, md, os, store};
+use crate::{app::*, day, doc::{Doc, Then, Why}, enc, md, os, problem_list::Problem, store, trouble};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::{Duration, SystemTime}};
 
 /// Off until the window has read the settings, so tests leave nothing behind.
@@ -28,7 +28,7 @@ fn add(root: &Path, p: &Path, b: &[u8], at: i64) {
     if v.first().is_some_and(|c| fs::read(&c.1).is_ok_and(|x| x == b)) { return; }
     let _ = fs::create_dir_all(&d);
     let to = (at..).map(|n| d.join(n.to_string())).find(|f| !f.exists()).unwrap();
-    if os::write(&to, false, |w| w.write_all(b)).is_ok() { let _ = fs::write(d.join("path.txt"), p.to_string_lossy().as_bytes()); }
+    if let Err(e) = os::write(&to, false, |w| w.write_all(b)).and_then(|_| fs::write(d.join("path.txt"), p.to_string_lossy().as_bytes())) { trouble::note(Problem::Past, &e); }
 }
 fn before_in(root: &Path, p: &Path, new: Option<u64>) {
     let Ok(m) = fs::metadata(p) else { return };
@@ -165,7 +165,7 @@ impl App {
         let (Ok(p), Ok(b)) = (fs::read_to_string(dir.join("path.txt")).map(PathBuf::from), fs::read(f)) else { return self.say("That note could not be read") };
         let to = if !p.exists() { p } else if store::secret(&p) { (2..).map(|n| p.with_file_name(format!("{} {n}.zlock", p.file_stem().unwrap_or_default().to_string_lossy()))).find(|p| !p.exists()).unwrap() } else { store::note_path(&md::title(&words(&b)), None) };
         if let Some(d) = to.parent() { let _ = fs::create_dir_all(d); }
-        if os::write(&to, true, |w| w.write_all(&b)).is_err() { return self.say("That note could not be written"); }
+        if let Err(e) = os::write(&to, true, |w| w.write_all(&b)) { trouble::note(Problem::Save, &e); return self.say("That note could not be written"); }
         // A tab that still has it looks at its file again.
         match self.has(&to) { Some(i) => { self.show(i); self.tabs[i].d.gone = false; if !self.tabs[i].d.dirty() { self.load(i, None); } } None => { self.open(&to); } }
         self.read_notes();

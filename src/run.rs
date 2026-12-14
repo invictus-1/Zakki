@@ -1,10 +1,17 @@
 //! What every command and every click does.
-use crate::{app::*, doc::{Sel, Then, Why}, enc::{self, Eol}, find, lang::{self, Kind, LANGS}, md, os, store, tools, update, view::Paper};
+use crate::{app::*, doc::{Sel, Then, Why}, enc::{self, Eol}, find, lang::{self, Kind, LANGS}, md, os, store, tools, trouble, update, view::Paper};
 use std::ops::Range;
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
 fn many(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
+/// How a click on the page of problems went. The page shows it until something else is said.
+const COPIED: &str = "Copied. Paste it wherever you ask for help.";
+const NOT_COPIED: &str = "That didn't work: another program is using the clipboard. Try again in a moment.";
+const EMPTIED: &str = "The list is empty now.";
+const STUCK: &str = "That didn't work, so nothing has changed. Another program may be using the list. Try again in a moment.";
+const STARTED: &str = "Zakki writes down problems from now on.";
+const STOPPED: &str = "Nothing is written down any more, and the list is empty.";
 /// What changes the text, so a read-only tab says no to it.
 const LICENCE: &str = "Licence";
 const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "mark-menu", "remind", "remind-when", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
@@ -85,7 +92,7 @@ impl App {
             Act::Theme(t) => self.choose_theme(t),
             Act::Paper(p) => { self.set.paper = [Paper::Plain, Paper::Ruled, Paper::Grid][p as usize]; self.save_set(); }
             Act::Size(note, by) => { let s = if note { &mut self.set.note_size } else { &mut self.set.size }; *s = (*s + by as f32).clamp(8.0, 40.0); self.forget(); self.save_set(); }
-            Act::Chapter(c) => { self.chapter = c; self.rolls[2].top = 0; self.catching = None; }
+            Act::Chapter(c) => { self.problems_anew(); self.chapter = c; self.rolls[2].top = 0; self.catching = None; }
             Act::Key(id) => self.catching = if self.catching == Some(id) { None } else { Some(id) },
             Act::KeyBack(id) => { self.set.keys.retain(|k| k.0 != id); self.save_set(); }
             Act::Preset(n) => { self.set.npp = n; self.save_set(); }
@@ -102,7 +109,15 @@ impl App {
             Act::Clip(i) => if let Some(c) = self.clips.get(i).cloned() { self.paste(&c, false); },
         }
     }
+    /// The settings read the list of problems again, and what was said about it is over.
+    fn problems_anew(&mut self) { self.problems = None; if self.problem_said().is_some() { self.said = None; } }
+    /// How the last click on the page of problems went, and whether it worked.
+    pub fn problem_said(&self) -> Option<(&'static str, bool)> { let s = &self.said.as_ref()?.0; [(COPIED, true), (NOT_COPIED, false), (EMPTIED, true), (STUCK, false), (STARTED, true), (STOPPED, true)].into_iter().find(|w| w.0 == s) }
     fn switch(&mut self, k: &'static str) {
+        if k == "problems" {
+            let Some(on) = self.problems.take().map(|p| !p.on) else { return };
+            return self.say(match trouble::set_on(on) { false => STUCK, _ if on => STARTED, _ => STOPPED });
+        }
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
         let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "tint" => &mut s.tint, "peek" => &mut s.peek, "backup" => &mut s.backup, "bar" => &mut s.bar, "ask" => &mut s.ask, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, "soft" => &mut s.soft, _ => return };
@@ -466,9 +481,19 @@ impl App {
             "record" => { self.recording = !self.recording; if self.recording { self.steps.clear(); self.say("Recording. The same keys stop it."); } else { let n = self.steps.len(); self.say(format!("{} recorded. “Keep the macro” gives it a name.", many(n, "step"))); } }
             "play" | "play-end" => self.play(id == "play-end"),
             "quick" => self.call(|_| crate::quick::open()),
-            "settings" => { self.over = Over::Settings; self.ring = None; self.notepad = crate::setup::notepad_on(); }
+            "settings" => { self.problems_anew(); self.over = Over::Settings; self.ring = None; self.notepad = crate::setup::notepad_on(); }
             "keys" => { self.run("settings"); self.act(Act::Chapter(4)); }
             "update" => { self.run("settings"); self.act(Act::Chapter(3)); self.look(true); }
+            "problems" => { self.hush("crashed", 0); self.run("settings"); self.act(Act::Chapter(5)); }
+            // Straight to the clipboard: it isn't one of the texts that "Paste something copied earlier" keeps.
+            "problems-copy" => if let Some(p) = &self.problems { let ok = os::clip_set(self.window as HWND, &p.report, false); self.say(if ok { COPIED } else { NOT_COPIED }); },
+            "problems-clear" => {
+                let done = trouble::clear();
+                self.problems = None;
+                // Its button goes away, so the keyboard needs another place: one where a second Enter does nothing.
+                if done && self.ring == Some(Act::Do("problems-clear")) { self.ring = Some(Act::Chapter(5)); }
+                self.say(if done { EMPTIED } else { STUCK });
+            }
             "update-now" => match self.up.clone() {
                 Up::Ready(p) => { self.keep(true); self.set.save(); if update::go(&p, true) { (self.offer, self.leaving) = (false, true); self.after.push(After::Quit); } else { self.up = Up::Failed("The setup did not start".into()); } }
                 Up::Getting(_) => self.eager = true,

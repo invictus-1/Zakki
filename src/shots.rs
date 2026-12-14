@@ -1,5 +1,5 @@
 //! Pictures of the real drawing in every theme, with invented text, for checking by eye: cargo test --release shots -- --ignored
-use crate::{app::*, doc::{Doc, Sel}, lang, store::{Note, Set}, THEMES};
+use crate::{app::*, doc::{Doc, Sel}, lang, problem_list::Problem, problems::Shown, store::{Note, Set}, trouble::{Keeper, Page}, THEMES};
 use std::{path::{Path, PathBuf}, time::{Duration, Instant, SystemTime}};
 
 const NOTE: &str = "# Weekend\n\nRain on Saturday, so ==the desk gets sorted==. Walk to the river on Sunday if it clears.\n\n- [x] Order the keyboard switches\n- [ ] Ask Aya about the lamp\n- [ ] Back up the old laptop, see [[Laptop]]\n\n## Ideas\n\nA timer that only counts time spent *away from the screen*. #ideas\nMore at https://example.com and in **bold words**, ***or both***, ~~or gone~~. 日本語もきれいに。\n\n```rust\nlet away = now - last_key;\nif away > 300 { pause(); }\n```\n\n> Plain files, forever.\n\n1. Tea\n2. `code` inside a line\n";
@@ -16,6 +16,144 @@ pub fn app(theme: usize, scale: f32) -> App {
     a.notes = [("Weekend", "Rain on Saturday, so the desk gets sorted", 0), ("Laptop", "Photos from 2019", 3), ("Inbox", "Lamp: warm white, E27", 26), ("Reading list", "The Pencil, by Petroski", 90)].map(|(t, l, h)| Note { path: format!("C:\\n\\{t}.md").into(), title: t.into(), line: l.into(), when: ago(h), scan: Default::default() }).to_vec();
     a.lit = true;
     a
+}
+/// A made-up list of problems. The report has the shape of the real one.
+fn wrong(keeper: Keeper, some: bool) -> Page {
+    let list: Vec<Shown> = [(Problem::Save, "2026-12-12 16:40", "Windows error 112", "store.rs 88", 3), (Problem::Reach, "2026-12-11 09:05", "", "update.rs 61", 1), (Problem::ClosedUnexpectedly, "2026-12-09 22:17", "", "main.rs 500", 1)].into_iter().filter(|_| some).map(|(p, when, detail, spot, times)| { let (place, what, fix) = p.words(); Shown { when: when.into(), version: "1.11.0".into(), place, what, fix, code: p as u16, detail: detail.into(), spot: spot.into(), times } }).collect();
+    let mut report = String::from("Zakki 1.11.0, Windows 10.0.26200\n");
+    for e in &list { report += &format!("\n{}  Zakki {}\n{}: {}\ncode {}, {}{}{}\n", e.when, e.version, e.place, e.what, e.code, if e.detail.is_empty() { String::new() } else { format!("{}, ", e.detail) }, e.spot, if e.times > 1 { format!(", {} times", e.times) } else { String::new() }); }
+    Page { keeper, on: true, list, report }
+}
+/// The page of problems alone, in every state and in the smallest window.
+#[test]
+#[ignore]
+fn problem_pages() {
+    let dir = std::env::var_os("ZAKKI_SHOTS").map_or("shots".into(), PathBuf::from);
+    std::fs::create_dir_all(&dir).unwrap();
+    for i in 0..THEMES.len() {
+        for (n, w, h, scale, top, keeper, some, said) in [("list", 1100, 700, 1.0, 0, Keeper::Here, true, ""), ("report", 1100, 700, 1.0, 9999, Keeper::Here, true, "problems-said"), ("small", 420, 260, 1.0, 0, Keeper::Here, true, ""), ("small-end", 420, 260, 1.0, 9999, Keeper::Here, true, ""), ("stuck", 630, 450, 1.5, 120, Keeper::Here, true, "problems-clear"), ("none", 1100, 700, 1.0, 0, Keeper::Here, false, ""), ("another", 1100, 700, 1.0, 0, Keeper::Another, true, ""), ("administrator", 1100, 700, 1.0, 0, Keeper::Administrator, true, "")] {
+            if i > 1 && n != "list" { continue; }
+            let mut a = app(i, scale);
+            a.cv.resize(w, h);
+            a.run("problems");
+            match said { "" => {} "problems-clear" => a.run(said), _ => a.say("Copied. Paste it wherever you ask for help.") }
+            a.problems = Some(wrong(keeper, some));
+            a.render();
+            a.rolls[2].top = top;
+            a.render();
+            a.cv.png(&dir.join(format!("problems-{n}-{}.png", THEMES[i].id)));
+        }
+    }
+}
+#[test]
+fn the_page_of_problems() {
+    let mut a = app(0, 1.0);
+    a.cv.resize(420, 260);
+    a.active = true;
+    a.run("problems");
+    a.render();
+    assert!(a.chapter == 5 && a.problems.as_ref().is_some_and(|p| p.keeper == Keeper::Nobody) && !a.hits.iter().any(|h| matches!(h.1, Act::Set(_) | Act::Do("problems-copy" | "problems-clear"))), "this test keeps no list");
+    for k in [Keeper::Another, Keeper::Administrator] { a.problems = Some(wrong(k, true)); a.render(); assert!(!a.hits.iter().any(|h| matches!(h.1, Act::Set(_) | Act::Do("problems-copy" | "problems-clear")))); }
+    // Once read, it is not read again for every picture. Tab reaches each control and brings it into sight, both ways.
+    a.problems = Some(wrong(Keeper::Here, true));
+    a.render();
+    for back in [false, true] {
+        for want in [Act::Set("problems"), Act::Do("problems-copy"), Act::Do("problems-clear")] {
+            a.ring = None;
+            let mut n = 0;
+            while a.ring.as_ref() != Some(&want) { a.key(9, false, back, false); a.render(); n += 1; assert!(n < 30, "{want:?}"); }
+            let (r, s) = (a.hits.iter().find(|h| h.1 == want).unwrap().0, a.rolls[2].r);
+            assert!(r.h >= 30 && r.y >= s.y && r.bottom() <= s.bottom(), "{want:?} {r:?} in {s:?}");
+        }
+    }
+    assert_eq!(a.problems.as_ref().map(|p| p.list.len()), Some(3));
+    // Screen readers get every word, also what is scrolled away, and the report as it is copied.
+    let t = a.describe().unwrap();
+    let report = wrong(Keeper::Here, true).report;
+    for e in &wrong(Keeper::Here, true).list { assert!(t.nodes.iter().any(|n| [e.place, e.what, e.fix, &e.when].iter().all(|s| n.name.contains(s)))); }
+    assert!(t.nodes.iter().any(|n| n.name == report) && t.nodes.iter().any(|n| n.name == "Write down problems" && n.on == Some(true)));
+    assert_eq!(t.nodes[t.focus].name, "Delete all");
+    for _ in 0..30 { a.key(0x21, false, false, false); }
+    assert_eq!(a.rolls[2].top, 0);
+    a.key(0x22, false, false, false);
+    assert!(a.rolls[2].top > 0);
+    // What didn't work says so. Nobody keeps a list here, so nothing does.
+    for x in [Act::Do("problems-clear"), Act::Set("problems")] { a.problems = Some(wrong(Keeper::Here, true)); a.said = None; a.act(x); assert!(a.problem_said().is_some_and(|s| !s.1 && s.0.contains("nothing has changed"))); a.render(); }
+    // Read anew each time, and gone with the settings.
+    a.problems = Some(wrong(Keeper::Here, true));
+    a.run("settings");
+    assert!(a.problems.is_none() && a.problem_said().is_none());
+    a.render();
+    assert!(a.problems.is_some());
+    a.key(27, false, false, false);
+    a.render();
+    assert!(a.problems.is_none());
+    // As many as there can be: every line of the report is there, and all of it can be scrolled to.
+    let mut p = wrong(Keeper::Here, true);
+    p.list = (0..200).map(|i| { let (place, what, fix) = Problem::ALL[i % Problem::ALL.len()].words(); Shown { when: format!("2026-12-{:02} 10:{:02}", i % 28 + 1, i % 60), version: "1.11.0".into(), place, what, fix, code: 1, detail: String::new(), spot: format!("main.rs {i}"), times: 2 } }).collect();
+    p.report = p.list.iter().map(|e| format!("{}\n{}: {}\n", e.when, e.place, e.what)).collect();
+    a.run("problems");
+    a.problems = Some(p);
+    let t = Instant::now();
+    for _ in 0..10 { a.render(); }
+    println!("200 problems: {:.1} ms a picture", t.elapsed().as_secs_f64() * 100.0);
+    assert!(a.rolls[2].all > 200 * 100);
+}
+/// The buttons with a real list in a folder of its own, and a clipboard of its own, in another program: this PC's real one stays as it is.
+#[test]
+fn the_report_is_copied() {
+    if std::env::var_os("ZAKKI_TEST_COPY").is_none() {
+        let home = std::env::temp_dir().join(format!("zakki copy {}", std::process::id()));
+        let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "shots::the_report_is_copied", "--nocapture"]).env("ZAKKI_TEST_COPY", "1").env("ZAKKI_TEST_HOME", &home).output().unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        let s = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+        return assert!(o.status.success() && s.contains("copied as it is"), "{s}");
+    }
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE};
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateWindowStationW(name: *const u16, flags: u32, access: u32, sa: *const std::ffi::c_void) -> isize;
+        fn SetProcessWindowStation(h: isize) -> i32;
+        fn CreateDesktopW(name: *const u16, device: *const u16, mode: *const u16, flags: u32, access: u32, sa: *const std::ffi::c_void) -> isize;
+        fn SetThreadDesktop(h: isize) -> i32;
+        fn GetUserObjectInformationW(h: isize, what: i32, to: *mut u16, size: u32, need: *mut u32) -> i32;
+    }
+    let h = unsafe {
+        let s = CreateWindowStationW(null(), 0, 0x37f, null());
+        assert!(s != 0 && SetProcessWindowStation(s) != 0, "a place with its own clipboard");
+        // Tests that run at the same time share it, but never the person's own, which is "WinSta0".
+        let mut name = [0u16; 100];
+        assert!(GetUserObjectInformationW(s, 2, name.as_mut_ptr(), 200, null_mut()) != 0 && crate::os::text(&name).starts_with("Service-0x"), "{}", crate::os::text(&name));
+        let d = CreateDesktopW(windows_sys::w!("test"), null(), null(), 0, 0x1ff, null());
+        assert!(d != 0 && SetThreadDesktop(d) != 0);
+        CreateWindowExW(0, windows_sys::w!("STATIC"), null(), 0, 0, 0, 0, 0, HWND_MESSAGE, null_mut(), null_mut(), null())
+    };
+    assert!(!h.is_null());
+    let mut a = app(0, 1.0);
+    a.run("problems");
+    crate::trouble::start(true);
+    crate::trouble::note(Problem::Save, crate::problems::Detail::System(112));
+    a.render();
+    let report = a.problems.as_ref().unwrap().report.clone();
+    assert!(report.contains("Saving: ") && report.contains("Windows error 112"), "{report}");
+    // No window to copy for: it didn't work, and says so.
+    a.window = 1;
+    a.run("problems-copy");
+    assert!(a.problem_said().is_some_and(|s| !s.1));
+    a.window = h as isize;
+    a.run("problems-copy");
+    assert!(a.problem_said().is_some_and(|s| s.1));
+    assert_eq!(crate::os::clip_get(h).as_deref(), Some(report.as_str()));
+    assert!(a.clips.is_empty());
+    // "Delete all" leaves the keyboard on the switch, and the switch does what it says.
+    a.ring = Some(Act::Do("problems-clear"));
+    a.act(Act::Do("problems-clear"));
+    a.render();
+    assert!(a.problem_said().is_some_and(|s| s.1) && a.ring == Some(Act::Chapter(5)) && a.problems.as_ref().is_some_and(|p| p.on && p.list.is_empty()));
+    for on in [false, true] { a.act(Act::Set("problems")); a.render(); assert!(a.problem_said().is_some_and(|s| s.1) && a.problems.as_ref().is_some_and(|p| p.on == on)); }
+    crate::trouble::finish();
+    println!("copied as it is");
 }
 /// A theme of one's own, beside the file it is written in.
 #[test]
@@ -164,6 +302,13 @@ fn shots() {
         snap(&mut a, "menu2");
         a.over = Over::Settings;
         for c in 0..5 { a.act(Act::Chapter(c)); snap(&mut a, &format!("settings{c}")); }
+        a.act(Act::Chapter(5));
+        a.problems = Some(wrong(Keeper::Here, true));
+        snap(&mut a, "problems");
+        a.rolls[2].top = 9999;
+        a.say("Copied. Paste it wherever you ask for help.");
+        snap(&mut a, "problems-report");
+        a.said = None;
         a.act(Act::Away);
         a.tell("x", 0, true, "Another program changed this file, and this tab has changes too.", &[("Load the file", "load"), ("Keep mine", "keep-mine")]);
         a.say("Saved");

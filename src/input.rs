@@ -245,7 +245,7 @@ impl App {
                 if to != usize::MAX { *sel = to; let h = self.cv.px(34.0); let (r, y) = (&mut self.rolls[3], to as i32 * h); r.top = r.top.min(y).max(y + h - r.r.h); return true; }
             }
             Over::Settings => {
-                match k { 27 => { self.act(Act::Away); return true; } 9 => { self.step(!shift); return true; } 13 | 32 => { if let Some(a) = self.ring.clone() { self.act(a); } return true; } 0x28 | 0x26 => { self.rolls[2].top += if k == 0x28 { 1 } else { -1 } * self.cv.px(44.0); self.roll_tidy(2); return true; } _ => {} }
+                match k { 27 => { self.act(Act::Away); return true; } 9 => { self.step(!shift); return true; } 13 | 32 => { if let Some(a) = self.ring.clone() { self.act(a); } return true; } 0x28 | 0x26 => { self.rolls[2].top += if k == 0x28 { 1 } else { -1 } * self.cv.px(44.0); self.roll_tidy(2); return true; } 0x21 | 0x22 => { self.rolls[2].top += if k == 0x22 { 1 } else { -1 } * (self.rolls[2].r.h - self.cv.px(44.0)).max(self.cv.px(44.0)); self.roll_tidy(2); return true; } _ => {} }
                 if let Some("settings") = chord.as_ref().and_then(|c| self.keymap.get(c).copied()) { self.act(Act::Away); return true; }
                 return true;
             }
@@ -295,8 +295,8 @@ impl App {
         let now = self.ring.clone().or_else(|| (self.focus != Focus::Page).then_some(Act::Field(self.focus)));
         let i = now.and_then(|n| v.iter().position(|a| *a == n));
         let a = v[match i { Some(i) => if on { (i + 1) % v.len() } else { (i + v.len() - 1) % v.len() }, None => if on { 0 } else { v.len() - 1 } }].clone();
-        // Out of sight in a long page of settings: bring it in.
-        if let (Over::Settings, Some(r)) = (&self.over, self.hits.iter().rev().find(|h| h.1 == a).map(|h| h.0)) { let s = self.rolls[2]; if s.all > s.r.h && r.x >= s.r.x { if r.bottom() > s.r.bottom() { self.rolls[2].top += r.bottom() - s.r.bottom() + self.cv.px(20.0); } else if r.y < s.r.y { self.rolls[2].top -= s.r.y - r.y + self.cv.px(20.0); } self.roll_tidy(2); } }
+        // Out of sight in a long page of settings: bring it in. The hits know only what is in sight, the nodes know all of it.
+        if let (Over::Settings, Some(r)) = (&self.over, self.nodes.iter().rev().find(|n| n.id == crate::access::id(&a)).map(|n| n.r)) { let s = self.rolls[2]; if s.all > s.r.h && r.x >= s.r.x { if r.bottom() > s.r.bottom() { self.rolls[2].top += r.bottom() - s.r.bottom() + self.cv.px(20.0); } else if r.y < s.r.y { self.rolls[2].top -= s.r.y - r.y + self.cv.px(20.0); } self.roll_tidy(2); } }
         match a { Act::Field(f) => { self.focus = f; let t = &mut self.fields[f as usize]; (t.a, t.h) = (0, t.s.len()); self.ring = None; } a => { if self.focus == Focus::Page && matches!(self.over, Over::None) { self.focus = Focus::Side; } self.ring = Some(a); } }
     }
     fn rows(&self) -> Vec<(usize, usize)> { self.every.hits.iter().enumerate().filter(|(i, _)| !self.every.shut.contains(i)).flat_map(|(i, f)| (0..f.hits.len()).map(move |k| (i, k))).collect() }
@@ -357,7 +357,7 @@ impl App {
             9 if !ctrl => if !d.next_stop(shift) && !d.next_cell(shift) { d.tab(shift); },
             13 => { if shift || !d.new_row() { d.enter(); } self.touched(rev, id); self.detect(); return true; }
             45 if !ctrl && !shift => { if self.set.insert { d.over = !d.over; } return true; }
-            27 => { if d.sels.len() > 1 { d.sels = vec![d.main()]; } else if !d.main().empty() { let h = d.main().h; d.sels = vec![Sel::at(h)]; } else if self.search.on { self.search.on = false; self.search.replace = false; } else if self.calm { self.calm = false; } else if self.full { self.run("full"); } else if let Some(n) = self.notices.iter().position(|n| n.doc == id || n.doc == 0) { self.notices.remove(n); } return true; }
+            27 => { if d.sels.len() > 1 { d.sels = vec![d.main()]; } else if !d.main().empty() { let h = d.main().h; d.sels = vec![Sel::at(h)]; } else if self.search.on { self.search.on = false; self.search.replace = false; } else if self.calm { self.calm = false; } else if self.full { self.run("full"); } else if let Some(n) = self.notices.iter().rposition(|n| n.doc == id || n.doc == 0) { self.notices.remove(n); } return true; }
             93 => { let r = self.view.carets.last().copied().unwrap_or(self.view.area); self.page_menu(r.x, r.bottom()); return true; }
             _ => return false,
         }
