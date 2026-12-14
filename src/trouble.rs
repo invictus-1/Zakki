@@ -226,7 +226,7 @@ mod tests {
             "alone" => { assert_eq!(keeper(), Keeper::Here); for _ in 0..5 { note(Problem::Save, Detail::System(112)); } note(Problem::Reach, Detail::None); }
             "small-saves" => { assert_eq!((keeper(), page().keeper), (Keeper::Small, Keeper::Small)); note(Problem::Reach, Detail::None); note(Problem::Keep, Detail::System(5)); assert!(!clear() && !set_on(false)); }
             "small-crashes" => { done(); panic!("diary, hunter2"); }
-            "killed" => { done(); std::process::exit(0); }
+            "killed" => { assert_eq!(keeper(), Keeper::Here); done(); std::process::exit(0); }
             "keeps" => { assert_eq!(keeper(), Keeper::Here); done(); wait("did-second"); std::process::exit(0); }
             // A second window, while the first one is open and then ends without closing.
             "second" => { assert_eq!((keeper(), page().list.len()), (Keeper::Another, 0)); done(); let t = Instant::now(); while keeper() != Keeper::Here { assert!(t.elapsed() < Duration::from_secs(30)); std::thread::sleep(Duration::from_millis(20)); } assert!(ended_badly() && !ended_badly()); fs::write(home.join("did-take"), "").unwrap(); }
