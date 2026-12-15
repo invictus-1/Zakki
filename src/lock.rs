@@ -174,7 +174,8 @@ impl App {
         let Some(p) = d.path.clone().filter(|p| store::secret(p)) else { return false };
         d.disk = store::disk(&p);
         let Some(k) = d.key.clone() else { return true };
-        match std::fs::read(&p).inspect_err(store::unread).ok().and_then(|b| open_with(&k, &b)) {
+        let Ok(b) = std::fs::read(&p).inspect_err(store::unread) else { self.say("This note can't be read right now. Your text here is as it was."); return true };
+        match open_with(&k, &b) {
             Some(t) => { let n = d.buf.len(); if t != d.buf.all() { d.apply(vec![(0..n, t)], Then::Stay, Why::Other); } d.set_saved(); d.kept = d.rev; let id = d.id; self.hush("changed", id); }
             None => self.say("This note has another password now. Close it and open it again."),
         }

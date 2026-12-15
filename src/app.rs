@@ -216,7 +216,7 @@ impl App {
         let t = &self.tabs[i];
         if t.d.brief { if self.run.as_ref().is_some_and(|r| r.doc == id) { self.stop_run(); } self.drop_tab(i); return; }
         let own = t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty());
-        if t.asleep.is_none() && own && !t.d.locked && t.d.buf.len() > 0 && !store::keep(&t.d) { if t.d.key.is_some() { return self.say("This locked note could not be saved, so it stays open"); } self.tell("big", id, true, "This text is too big to keep without a file. Save it first.", &[("Save", "save"), ("Close without saving", "close-lose")]); return; }
+        if t.asleep.is_none() && own && !t.d.locked && t.d.buf.len() > 0 && !store::keep(&t.d) { if t.d.key.is_some() { return self.say("This locked note could not be saved, so it stays open"); } let big = t.d.buf.len() as u64 > crate::enc::BIG; self.tell("big", id, true, if big { "This text is too big to keep without a file. Save it first." } else { "This text could not be kept without a file. The disk may be full. Save it first." }, &[("Save", "save"), ("Close without saving", "close-lose")]); return; }
         self.shut(i, own);
     }
     pub fn shut(&mut self, i: usize, own: bool) {
@@ -275,7 +275,7 @@ impl App {
         if d.locked && (!d.hex || d.part) { let brief = d.brief; self.say(if brief { "This is only shown here. Copy it to keep it." } else { "This file is only shown here, so it cannot be saved" }); return false; }
         let Some(p) = d.path.clone() else {
             // A note saves itself. Anything else needs a name.
-            if d.is_note() { self.keep_tab(i, true); let ok = self.tabs[i].d.path.is_some(); self.say(if ok { "Saved in your notes" } else { "There is nothing to save yet" }); return false; }
+            if d.is_note() { self.keep_tab(i, true); let d = &self.tabs[i].d; let (ok, blank) = (d.path.is_some(), d.buf.len() < 2000 && d.buf.all().trim().is_empty()); self.say(if ok { "Saved in your notes" } else if blank { "There is nothing to save yet" } else { "This note could not be saved in your notes folder. Try again, or use Save as." }); return false; }
             self.show(i);
             self.run("save-as");
             return false;
