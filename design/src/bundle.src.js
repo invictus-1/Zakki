@@ -19,7 +19,12 @@
   };
   const Icon = (p) => h('svg', { className: cx('zk-icon', p.className), width: p.size || 16, height: p.size || 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: p.name === 'more' ? 2.8 : 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', role: p.label ? 'img' : undefined, 'aria-label': p.label, 'aria-hidden': p.label ? undefined : true }, h('path', { d: ICONS[p.name] || ICONS.info }));
 
-  const Tile = ({ size }) => h('svg', { className: 'zk-tile', width: size, height: size, viewBox: '0 0 32 32', 'aria-hidden': true }, h('rect', { width: 32, height: 32, rx: 6.4 }), h('path', { d: G.tile }));
+  // The app icon, a pocket notebook, drawn from small.svg on a 64 grid. It keeps its own colours in every theme.
+  const Notebook = () => [h('defs', { key: 'd' }, h('linearGradient', { id: 'zk-nb-b', x2: 0, y2: 1 }, h('stop', { stopColor: '#331a24' }), h('stop', { offset: 1, stopColor: '#190f1c' })), h('linearGradient', { id: 'zk-nb-g', x2: 0, y2: 1 }, h('stop', { stopColor: '#ffb087' }), h('stop', { offset: 1, stopColor: '#ff6153' }))),
+    h('rect', { key: 'b', className: 'zk-nb-bg', width: 64, height: 64, rx: 14, fill: 'url(#zk-nb-b)' }), h('rect', { key: 'g', x: 12, y: 9, width: 40, height: 48, rx: 5, fill: 'url(#zk-nb-g)' }), h('rect', { key: 's', x: 18, y: 9, width: 3, height: 48, rx: 1, fill: '#aa3938' }),
+    [16, 30, 44].map((y) => h('rect', { key: 'r' + y, x: 6, y, width: 14, height: 6, rx: 3, fill: '#fff3d9' })), h('path', { key: 'f', fill: '#fff3d9', d: 'M36 57L52 42V53Q52 57 48 57Z' }),
+    h('path', { key: 'l', d: 'M26 23H44M26 32H37', fill: 'none', stroke: '#160f28', strokeWidth: 4, strokeLinecap: 'round', strokeLinejoin: 'round' })];
+  const Tile = ({ size }) => h('svg', { className: 'zk-tile', width: size, height: size, viewBox: '0 0 64 64', 'aria-hidden': true }, Notebook());
   function Logo(p) {
     const v = p.variant || 'lockup', s = p.size || 28;
     return h('span', { className: cx('zk-logo', 'is-' + v), role: 'img', 'aria-label': 'Zakki' }, v !== 'kanji' && h(Tile, { size: s }), v !== 'tile' && h('span', { className: 'zk-logo-kanji', 'aria-hidden': true, style: { fontSize: v === 'kanji' ? s : s * 0.86 } }, '雑記'), v === 'lockup' && h('span', { className: 'zk-logo-name', 'aria-hidden': true, style: { fontSize: s * 0.56 } }, 'Zakki'));
@@ -297,7 +302,7 @@
       h('g', { className: 'zk-st-sheet' }, h('rect', { className: 'zk-st-paper', x: 10, y: 20, width: 244, height: 280, rx: 3 }), small,
         h('rect', { className: 'zk-st-cell', x: 78, y: 44, width: 108, height: 108 }), h('rect', { className: 'zk-st-cell', x: 78, y: 164, width: 108, height: 108 }), h('path', { className: 'zk-st-cross', d: 'M132 44v108M78 98h108M132 164v108M78 218h108' }),
         [[G.zatsu, a, 48, one], [G.ki, b, 168, two]].map(([d, ref, y, v], i) => h('g', { key: i, transform: 'translate(82 ' + y + ')' }, h('path', { className: 'zk-st-fill', d, style: { opacity: v >= 1 ? 1 : 0 } }), h('path', { ref, className: 'zk-st-line', d, pathLength: 1, style: { strokeDashoffset: 1 - v, opacity: v > 0 ? 1 : 0 } })))),
-      done && h('g', { className: 'zk-st-seal' }, h('rect', { x: 188, y: 246, width: 46, height: 46, rx: 5 }), h('path', { transform: 'translate(195 253)', d: G.tile })), done && h('rect', { className: 'zk-st-ring', x: 188, y: 246, width: 46, height: 46, rx: 5 }),
+      done && h('g', { className: 'zk-st-seal' }, h('g', { transform: 'translate(188 246) scale(0.71875)' }, Notebook())), done && h('rect', { className: 'zk-st-ring', x: 188, y: 246, width: 46, height: 46, rx: 10 }),
       done && Array.from({ length: 12 }, (_, i) => h('circle', { key: i, className: 'zk-st-speck', cx: 211, cy: 269, r: 1.2 + (i % 3) * 0.8, style: { '--dx': Math.cos(i * 0.52) * (36 + (i % 4) * 11) + 'px', '--dy': Math.sin(i * 0.52) * (32 + (i % 3) * 13) + 'px' } })),
       h('g', { ref: pen, className: 'zk-st-pen' }, h('g', { className: 'zk-st-sway' }, h('g', { transform: 'rotate(38)' }, h('path', { className: 'p-red', d: 'M0 0l-2-6h4z' }), h('path', { className: 'p-wood', d: 'M-2-6l-3.5-11h11L2-6z' }), h('rect', { className: 'p-red', x: -5.5, y: -66, width: 11, height: 49 }), h('rect', { className: 'p-blue', x: -5.5, y: -100, width: 11, height: 34 }), h('path', { className: 'p-wood', d: 'M-5.5-100h11L2-111h-4z' }), h('path', { className: 'p-blue', d: 'M-2-111h4l-2-6z' })))));
   }

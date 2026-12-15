@@ -1059,7 +1059,8 @@ impl App {
         self.over = Over::Pal { kind, rows, sel };
     }
     /// Zakki's sign: 記 in a square of manuscript paper.
-    pub fn tile(&mut self, r: R) { let t = self.cv.th(); let rad = self.cv.ch().r; self.cv.round(r, rad, t.accent); let f = Font { px: r.h as f32 / self.cv.scale * 0.68, ..DISPLAY }; self.cv.text_c(f, r, t.on_accent, "記"); }
+    /// Zakki's icon, the pocket notebook.
+    pub fn tile(&mut self, r: R) { crate::mark::draw(&mut self.cv, r); }
     fn draw_offer(&mut self, pane: R) {
         let Some(rel) = self.release.clone() else { return };
         let t = self.cv.th();

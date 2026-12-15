@@ -10,7 +10,7 @@ pub const APP: &str = "Zakki";
 /// `SOURCES`. Those in `TELLING` never get that far.
 pub const FILES: &[&str] = &[
     "access.rs", "app.rs", "bar.rs", "buf.rs", "checks.rs", "cmds.rs", "code.rs", "day.rs", "diff.rs", "doc.rs", "draw.rs", "dress.rs",
-    "enc.rs", "exec.rs", "find.rs", "gfx.rs", "git.rs", "glyphs.rs", "grip.rs", "input.rs", "lang.rs", "lock.rs", "main.rs", "md.rs",
+    "enc.rs", "exec.rs", "find.rs", "gfx.rs", "git.rs", "glyphs.rs", "grip.rs", "input.rs", "lang.rs", "lock.rs", "main.rs", "mark.rs", "md.rs",
     "more.rs", "notes.rs", "npp.rs", "os.rs", "pane.rs", "past.rs", "path.rs", "peek.rs", "pic.rs", "place.rs", "print.rs",
     "problem_list.rs", "problems.rs", "problems_test.rs", "quick.rs", "rich.rs", "ring.rs", "run.rs", "scene.rs", "setup.rs", "shots.rs",
     "snip.rs", "spell.rs", "stick.rs", "store.rs", "sums.rs", "theme.rs", "tools.rs", "tree.rs", "trouble.rs", "update.rs", "view.rs",

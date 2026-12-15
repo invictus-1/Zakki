@@ -1,4 +1,4 @@
-`zakki-app-icon.svg` is the app icon: 記 in near-black on Sumi's vermilion. Use it for the exe, taskbar, setup and file types.
+`zakki-app-icon.svg` is the app icon: a pocket notebook on a dark plum tile, the same in every theme. Use it for the exe, taskbar, setup and file types.
 
 `zakki-word-dark.svg` is 雑記 in Sumi's `ink`, for dark grounds. `zakki-word-light.svg` is the same in Genko's `ink`, for light grounds.
 

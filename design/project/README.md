@@ -46,7 +46,7 @@ Three promises come before any feature:
 
 - One set: the suite's own line icons in `Icon`, 24 grid, 1.75 stroke, round joins. 16px, or 14px in tabs.
 - They take the colour of their text. Only tab icons are tinted.
-- The app icon is 記 on a red tile, following the suite's one-character icons. Use `zakki-app-icon.svg`; never redraw it.
+- The app icon is a pocket notebook: coral cover, three rings, two lines of writing, on a dark plum tile. Use `zakki-app-icon.svg` (`small.svg` in the app at 32px and under); never redraw it in other colours.
 
 ## Layout
 

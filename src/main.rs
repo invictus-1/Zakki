@@ -27,6 +27,7 @@ mod npp;
 mod os;
 mod pane;
 mod past;
+mod mark;
 mod path;
 mod pic;
 mod place;

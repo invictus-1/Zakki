@@ -1,4 +1,5 @@
-# Draws the app icon: 記, in Noto Serif JP (SIL Open Font License), on a tile.
+# Drew the old app icon, 記 on a tile, up to Zakki 1.11.0. Since 1.11.1 zakki.ico is the pocket notebook
+# from the suite's icon art (design/project/assets/Logos/zakki-app-icon.svg), so don't run this to make it.
 # python design/tools/icon.py <NotoSerifJP-VF.ttf>  ->  zakki.ico
 import sys
 from PIL import Image, ImageDraw, ImageFont

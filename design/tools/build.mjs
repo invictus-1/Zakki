@@ -14,12 +14,12 @@ const CODE = 'Z.demo.main.text', box = (inner) => `return h('div',{className:'zk
 const C = [
   ['Logo', 'Brand', 90, `return h('div',{className:'zk-row',style:{gap:32}}, h(Z.Logo,{size:40}), h(Z.Logo,{variant:'kanji',size:26}), h(Z.Logo,{variant:'tile',size:32}), h(Z.Logo,{variant:'tile',size:16}));`,
     `variant?: 'lockup' | 'kanji' | 'tile'; size?: number`,
-    `The Zakki name and icon: 記, “to write down”, on a tile like a seal.
+    `The Zakki name and icon: 雑記, “notes”, and a pocket notebook.
 
 Provide \`variant\` and \`size\` in px.
 
 - \`kanji\` at 17px in the title bar with nothing beside it, as in the other suite apps. \`tile\` for the taskbar and file icons. \`lockup\` on About.
-- The tile is \`accent\` with \`on-accent\`; the app icon file is fixed in Sumi's colours.
+- The tile is the app icon and keeps its own colours in every theme.
 - 雑記 is always \`font-display\`, whatever the theme.`],
   ['Icon', 'Brand', 190, `return h('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(104px,1fr))',gap:10}}, Z.icons.map(function(n){return h('span',{key:n,className:'zk-row',style:{gap:6,flexWrap:'nowrap'}},h(Z.Icon,{name:n}),h('span',{className:'caption zk-muted'},n));}));`,
     `name: string; size?: number; label?: string`,
@@ -191,7 +191,7 @@ Provide \`mode\`. Without \`frozen\` it plays by itself; the real setup passes \
 
 - Opening: the paper's squares arrive one by one and the pencil waits, swaying.
 - Working: the pencil traces 雑, then 記, and the squares fill beside it, right to left as Japanese is written. Progress is real; if the copy takes less than 1.2 s, the writing still gets that long.
-- Done: the pencil leaves, the red 記 seal lands, the sheet jolts and ink flies.
+- Done: the pencil leaves, the notebook seal lands, the sheet jolts and ink flies.
 - Removing plays it backwards: the writing goes away.
 - Reduced motion: no pencil, sway, seal drop or specks. The writing and squares still show progress.`],
   ['NoteScreen', 'Screens', 660, `return h(Z.App,{height:620});`, null,

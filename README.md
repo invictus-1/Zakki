@@ -110,7 +110,7 @@ Download `Zakki-Setup.exe` from the [latest release](https://github.com/invictus
 
 | | |
 |---|---|
-| ![Setup at work: a pencil writes 雑記 on manuscript paper](docs/setup.png) | ![Setup finished: the 記 tile lands like a seal](docs/setup-ready.png) |
+| ![Setup at work: a pencil writes 雑記 on manuscript paper](docs/setup.png) | ![Setup finished: the notebook icon lands like a seal](docs/setup-ready.png) |
 
 To remove Zakki, use Windows' Installed apps. Your notes stay.
 

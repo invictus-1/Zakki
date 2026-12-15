@@ -118,11 +118,12 @@ impl Setup {
             let e = { let x = clamp((at_step - 0.2) / 0.3); x * x * (3.0 - 2.0 * x) };
             if at_step > 0.2 {
                 let (deg, grow) = (10.0 - 14.0 * e, 2.4 - 1.4 * e);
-                let b = round(grow, deg);
-                shape(cv, &at(&b), Some(3.0 * k), t.page, e);
-                shape(cv, &at(&b), None, t.accent, e);
-                let g = path::map(&self.glyphs[2], |x, y| { let p = turn((x - 16.0, y - 16.0), deg); (mid.0 + p.0 * grow, mid.1 + p.1 * grow) });
-                shape(cv, &at(&g), None, t.on_accent, e);
+                // The seal is Zakki's icon, the pocket notebook, 46 wide.
+                let u = 46.0 / 64.0 * grow;
+                let place = |v: &[Line]| at(&path::map(v, |x, y| { let p = turn(((x - 32.0) * u, (y - 32.0) * u), deg); (mid.0 + p.0, mid.1 + p.1) }));
+                let shapes = crate::mark::shapes();
+                shape(cv, &place(&shapes[0].0), Some(3.0 * k), t.page, e);
+                for (v, p) in &shapes { crate::mark::paint(cv, &place(v), p, u * k, e); }
             }
             let x = (at_step - 0.48) / 0.8;
             if (0.0..1.0).contains(&x) { let x2 = 1.0 - (1.0 - x).powi(2); shape(cv, &at(&round(1.0 + 1.3 * x2, 0.0)), Some(2.0 * k), t.accent, 0.9 * (1.0 - x2)); }
