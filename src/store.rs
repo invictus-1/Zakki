@@ -1,6 +1,8 @@
 //! What Zakki remembers: settings, every tab with its unsaved text, and the folder of notes.
 use crate::{doc::{Doc, Sel}, enc::{self, Enc, Eol}, find, lang::{self, LANGS}, md, os, problem_list::Problem, problems::Detail, theme, trouble, view::Paper};
-use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, PathBuf}, time::SystemTime};
+use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::SystemTime};
+/// The settings file was there at the last load, but couldn't be read.
+static UNREAD: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone)]
 pub struct Set {
@@ -19,7 +21,18 @@ impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night:
 impl Set {
     fn file() -> PathBuf { os::home().join("settings.txt") }
     /// At the very first start the theme follows Windows: light, dark or high contrast.
-    pub fn load() -> Set { theme::load(); match fs::read_to_string(Set::file()) { Ok(t) => { let mut s = Set::read(&t); s.theme = s.suits(); s } Err(e) => { if e.kind() != io::ErrorKind::NotFound { trouble::note(Problem::SettingsRead, &e); } Set { theme: theme::by_id(os::looks()).unwrap_or(0), ..Set::default() } } } }
+    /// Another program may hold the file for a moment. One that still can't be read is not written over: see `save`.
+    pub fn load() -> Set {
+        theme::load();
+        let mut r = fs::read_to_string(Set::file());
+        for _ in 0..8 { if !matches!(&r, Err(e) if e.kind() != io::ErrorKind::NotFound && e.kind() != io::ErrorKind::InvalidData) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(Set::file()); }
+        match r {
+            Ok(t) => { UNREAD.store(false, Relaxed); let mut s = Set::read(&t); s.theme = s.suits(); s }
+            Err(e) => { let lost = e.kind() != io::ErrorKind::NotFound; UNREAD.store(lost, Relaxed); if lost { trouble::note(Problem::SettingsRead, &e); } Set { theme: theme::by_id(os::looks()).unwrap_or(0), ..Set::default() } }
+        }
+    }
+    /// The settings file was there but couldn't be read at the last load.
+    pub fn unread() -> bool { UNREAD.load(Relaxed) }
     pub fn read(text: &str) -> Set {
         let mut s = Set::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
@@ -61,7 +74,19 @@ impl Set {
         for p in &self.pins { o += &format!("pin={}\n", p.display()); }
         o
     }
-    pub fn save(&self) { let t = self.text(); if let Err(e) = os::write(&Set::file(), false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::SettingsSave, &e); } }
+    pub fn save(&self) {
+        // Settings that couldn't be read are kept aside before they are written over, or left alone while they still can't be read.
+        if UNREAD.load(Relaxed) {
+            match fs::read(Set::file()) {
+                Ok(b) => { if let Err(e) = fs::write(os::home().join("settings (unread).txt"), b) { return trouble::note(Problem::SettingsSave, &e); } }
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return trouble::note(Problem::SettingsSave, &e),
+                Err(_) => {}
+            }
+            UNREAD.store(false, Relaxed);
+        }
+        let t = self.text();
+        if let Err(e) = os::write(&Set::file(), false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::SettingsSave, &e); }
+    }
 }
 
 // ---- files ----
@@ -507,6 +532,23 @@ mod tests {
         a.cur = 0;
         assert!(!a.open(&p) && a.told("open", 0));
         drop(held);
+        // Settings and the place of the notes, held by another program for longer than Zakki waits.
+        fs::write(home.join("settings.txt"), "theme=phosphor\n").unwrap();
+        fs::write(home.join("notes-folder.txt"), home.join("elsewhere").to_str().unwrap()).unwrap();
+        let held = ["settings.txt", "notes-folder.txt"].map(|f| fs::OpenOptions::new().read(true).share_mode(0).open(home.join(f)).unwrap());
+        Set::load();
+        assert!(Set::unread());
+        a.set.save();
+        os::notes_again();
+        assert!(os::notes() == os::first_notes() && os::notes_unread());
+        drop(held);
+        assert_eq!(fs::read_to_string(home.join("settings.txt")).unwrap(), "theme=phosphor\n", "not written over while it can't be read");
+        a.set.save();
+        assert!(!Set::unread() && fs::read_to_string(home.join("settings (unread).txt")).unwrap() == "theme=phosphor\n", "kept aside first");
+        os::notes_again();
+        assert!(os::notes() == home.join("elsewhere") && !os::notes_unread());
+        for f in ["settings.txt", "settings (unread).txt", "notes-folder.txt"] { fs::remove_file(home.join(f)).unwrap(); }
+        os::notes_again();
         // A folder where a file should be, and a file where a folder should be.
         for d in ["settings.txt", "session.txt"] { fs::create_dir(home.join(d)).unwrap(); }
         Set::load();

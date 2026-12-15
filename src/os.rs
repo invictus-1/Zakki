@@ -152,12 +152,20 @@ pub fn home() -> &'static Path {
 /// The folder of notes: plain files that any program can read.
 pub fn notes() -> &'static Path {
     if let Some(p) = *NOTES.read().unwrap() { return p; }
-    let p = fs::read_to_string(home().join(WHERE)).ok().map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute()).unwrap_or_else(first_notes);
+    // Another program may hold the file for a moment. If it still can't be read, the first folder is used, and the window says so.
+    let mut r = fs::read_to_string(home().join(WHERE));
+    for _ in 0..8 { if !matches!(&r, Err(e) if e.kind() != io::ErrorKind::NotFound) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(home().join(WHERE)); }
+    if let Err(e) = &r { if e.kind() != io::ErrorKind::NotFound { trouble::note(Problem::SettingsRead, e); } }
+    WHERE_UNREAD.store(matches!(&r, Err(e) if e.kind() != io::ErrorKind::NotFound), std::sync::atomic::Ordering::Relaxed);
+    let p = r.ok().map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute()).unwrap_or_else(first_notes);
     let p: &'static Path = Box::leak(p.into_boxed_path());
     *NOTES.write().unwrap() = Some(p);
     p
 }
 static NOTES: std::sync::RwLock<Option<&'static Path>> = std::sync::RwLock::new(None);
+/// The file that says where the notes are couldn't be read, so they are looked for in the first folder.
+static WHERE_UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn notes_unread() -> bool { WHERE_UNREAD.load(std::sync::atomic::Ordering::Relaxed) }
 /// Holds the folder of notes, if the person chose one.
 const WHERE: &str = "notes-folder.txt";
 /// Where the notes are unless the person chose another folder.

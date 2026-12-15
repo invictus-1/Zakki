@@ -461,6 +461,8 @@ impl App {
     pub fn settle(&mut self) {
         self.ready = true;
         // Behind whatever the tabs have to say, as that matters more.
+        if store::Set::unread() { self.tell("unread-settings", 0, true, "Your settings couldn't be read, so Zakki uses its usual ones for now. Your own settings file is left as it is.", &[("What happened", "problems")]); }
+        if os::notes_unread() { self.tell("unread-where", 0, true, format!("The file that says where your notes are couldn't be read, so Zakki uses {} for now. Close Zakki and open it again.", os::notes().display()), &[("What happened", "problems")]); }
         if trouble::ended_badly() { self.tell("crashed", 0, false, "Zakki ended without closing the last time. Your text is as it was last kept.", &[("What happened", "problems")]); self.notices.rotate_right(1); }
         self.due = crate::day::load();
         crate::past::thin();
