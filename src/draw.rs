@@ -372,6 +372,8 @@ impl App {
     }
     fn draw_title(&mut self, mut r: R) {
         let t = self.cv.th();
+        // A narrow window gives its tabs the room it keeps for dragging: the 雑記 mark is still there to take hold of it.
+        let narrow = r.w < self.cv.px(640.0);
         self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
         let w = self.cv.px(42.0);
         if !self.full {
@@ -396,7 +398,7 @@ impl App {
             self.icon_btn(q, icon, 16.0, name, act, on, false);
             if dot && icon == path::SETTINGS { let n = self.cv.px(8.0); self.cv.round(R::new(q.right() - n - 2, q.y + 3, n, n), n as f32, t.accent); }
         }
-        r.tail(self.cv.px(40.0)); // room to take hold of the window
+        r.tail(self.cv.px(if narrow { 8.0 } else { 40.0 })); // room to take hold of the window
         r.lead(self.cv.px(10.0));
         let k = r.lead(self.cv.px(40.0));
         self.cv.text(DISPLAY, k, t.accent_ink, "雑記");
@@ -414,7 +416,8 @@ impl App {
         let plus = b + self.cv.px(6.0);
         let room = (r.w - plus).max(0);
         let n = self.tabs.len() as i32;
-        let w = (room / n.max(1)).clamp(self.cv.px(116.0), self.cv.px(172.0));
+        // Never wider than the room, so the current tab is seen whole, however narrow the window.
+        let w = (room / n.max(1)).clamp(self.cv.px(116.0).min(room.max(1)), self.cv.px(172.0));
         let most = (w * n - room).max(0);
         if std::mem::take(&mut self.tab_show) { let x = self.cur as i32 * w; self.tab_x = self.tab_x.min(x).max(x + w - room); }
         self.tab_x = self.tab_x.clamp(0, most);
@@ -439,8 +442,8 @@ impl App {
             let mut q = b.inset(0);
             q.lead(self.cv.px(10.0));
             let n = self.cv.px(14.0);
-            let ic = q.lead(n + self.cv.px(6.0));
-            self.cv.icon(icon(lang), ic.x, b.y + (b.h - n) / 2, n, if on { if note { t.second } else { t.accent_ink } } else { t.ink_faint });
+            // A narrow tab keeps its room for the name.
+            if w >= self.cv.px(100.0) { let ic = q.lead(n + self.cv.px(6.0)); self.cv.icon(icon(lang), ic.x, b.y + (b.h - n) / 2, n, if on { if note { t.second } else { t.accent_ink } } else { t.ink_faint }); }
             let whole = q;
             let x = q.tail(self.cv.px(24.0)).mid(self.cv.px(20.0), self.cv.px(20.0));
             let m = self.cv.px(12.0);
