@@ -101,10 +101,10 @@ fn parse(json: &str) -> Option<Release> {
 }
 
 /// The version inside a setup. Its signature covers this, but not what GitHub calls the release: an old setup must not come back as a new one.
-fn inside(f: &Path) -> Option<(u32, u32, u32)> {
-    let b = std::fs::read(f).ok()?;
+fn inside(f: &Path) -> Option<(u32, u32, u32)> { version_in(&std::fs::read(f).ok()?) }
+fn version_in(b: &[u8]) -> Option<(u32, u32, u32)> {
     let n = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
-    let i = memchr::memmem::rfind(&b, &[0xbd, 0x04, 0xef, 0xfe, 0, 0, 1, 0])?;
+    let i = memchr::memmem::rfind(b, &[0xbd, 0x04, 0xef, 0xfe, 0, 0, 1, 0])?;
     let (hi, lo) = (n(i + 8)?, n(i + 12)?);
     Some((hi >> 16, hi & 0xffff, lo >> 16))
 }
@@ -147,8 +147,16 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
 }
 /// Starts the setup, which waits for Zakki to close. `again` opens it afterwards.
 pub fn go(setup: &Path, again: bool) -> bool {
-    // An antivirus may have taken it away, or keep it shut.
-    let r = std::fs::File::open(setup).map(drop).and_then(|_| if genuine(setup) && (stand_in().is_some() || inside(setup) > number(VERSION)) { os::launch(setup, if again { "--update" } else { "--update --silent" }).map(|_| true) } else { Ok(false) });
+    // An antivirus may have taken it away, or keep it shut. What is checked is what was read through a handle that lets
+    // nobody write, rename or delete the file, and that stays open until the setup has started: so it is what starts.
+    use std::os::windows::fs::OpenOptionsExt;
+    let r = std::fs::OpenOptions::new().read(true).share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ).open(setup).and_then(|mut f| {
+        let mut b = vec![];
+        f.read_to_end(&mut b)?;
+        let r = if genuine_in(setup, &b) && (stand_in().is_some() || version_in(&b) > number(VERSION)) { os::launch(setup, if again { "--update" } else { "--update --silent" }).map(|_| true) } else { Ok(false) };
+        drop(f);
+        r
+    });
     match r { Ok(true) => return true, Ok(false) => note(Problem::Refused, Detail::None), Err(e) => note(Problem::SetupStart, &e) }
     false
 }
@@ -158,9 +166,11 @@ pub fn tidy() { for f in std::fs::read_dir(folder()).into_iter().flatten().flatt
 // ---- the signature: ECDSA P-256 by Windows itself ----
 
 fn sig_of(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_os_string(); s.push(".sig"); s.into() }
-pub fn genuine(setup: &Path) -> bool {
+pub fn genuine(setup: &Path) -> bool { std::fs::read(setup).is_ok_and(|b| genuine_in(setup, &b)) }
+/// The same, for what was read already.
+fn genuine_in(setup: &Path, b: &[u8]) -> bool {
     let own = std::env::var_os("ZAKKI_UPDATE_KEY").filter(|_| cfg!(debug_assertions)).and_then(|p| std::fs::read(p).ok());
-    let (Ok(b), Ok(s)) = (std::fs::read(setup), std::fs::read(sig_of(setup))) else { return false }; verify(own.as_deref().unwrap_or(KEY), &b, &s)
+    std::fs::read(sig_of(setup)).is_ok_and(|s| verify(own.as_deref().unwrap_or(KEY), b, &s))
 }
 fn verify(key: &[u8], data: &[u8], sig: &[u8]) -> bool {
     if key.len() != 72 || sig.len() != 64 { return false; }
@@ -256,6 +266,22 @@ mod tests {
         assert_eq!((r.version.as_str(), r.size, r.sha256, r.news), ("1.2.0", 300, h, vec!["Faster \"search\"".to_string(), "Two".into()]));
         assert!(parse(&j.replace("v1.2.0\",", "v1.2\",")).is_none() && parse(&j.replace("Zakki-Setup", "Other")).is_none());
         assert!(number("1.10.0") > number("1.9.9") && number("1.2.3.4").is_none());
+    }
+    /// What `go` holds open while the setup starts: the setup can still start, and nothing can change or swap it.
+    #[test]
+    fn a_held_setup_still_starts_and_cannot_change() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("zakki held {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("Zakki-Setup-9.9.9.exe");
+        std::fs::copy(os::windows("System32\\cmd.exe"), &exe).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ).open(&exe).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&exe).is_err(), "written over");
+        assert!(std::fs::rename(&exe, dir.join("other.exe")).is_err() && std::fs::remove_file(&exe).is_err(), "swapped");
+        assert!(std::fs::rename(&dir, dir.with_extension("moved")).is_err(), "its folder swapped");
+        assert_eq!(os::run_out(&exe, "/c exit 7", 10_000), Some(7), "it starts");
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn only_a_genuine_setup_passes() {
