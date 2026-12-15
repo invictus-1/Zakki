@@ -19,7 +19,7 @@ pub enum Act {
     Set(&'static str), Theme(usize), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
     /** The other half of the window. */ Half, /** What is between the halves. */ Divide, /** The side panel's edge. */ Edge, /** Reminds of the line at the caret, then. */ Remind(i64), /** The same, again and again. */ Again(String), /** A colour for a highlight. */ Mark(u8), /** The handle beside a line. */ Grip(usize), /** The arrow beside a heading. */ Fold(usize), /** Something for a day: a note, a task, a reminder. Asks for the words, or puts them there. */ DayAsk(i64, u8), DayPut(i64, u8, String), /** Saves first, or not, and closes. */ Answer(bool), /** Closes a half: this one, or the other. */ HalfShut(bool), With(u64), WithFile(PathBuf), RunLine(String, bool), Macro(String, bool), NameMacro(String), NameLang(String), Word(usize),
     /** Into a column: text, or numbers. */ Column(String, bool), Put(String), Color(u8), NameSet(String), /** A set of tabs: beside the others, instead of them, or away with it. */ Tabs(String, u8), DropFolder(PathBuf), /** The right word, or (true) a word to learn. */ Spell(String, bool),
-    /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), /** Takes a reminder out of its line. */ Unremind(PathBuf, String), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Rename(String), /** Opens or closes a part of the tree. */ Node(u64), /** A place in this text. */ Spot(usize), Snip(String), /** A pattern to search with. */ Try(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
+    /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), /** Takes a reminder out of its line. */ Unremind(PathBuf, String), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Draft(PathBuf), Rename(String), /** Opens or closes a part of the tree. */ Node(u64), /** A place in this text. */ Spot(usize), Snip(String), /** A pattern to search with. */ Try(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
 }
 /// What the window has to do once the app is let go of, because Windows may call back.
 pub enum After { Command(u32), Frame, /** Write down what changed, in a moment. */ Keep, Top(bool), Full(bool), Quit, Call(Box<dyn FnOnce(HWND)>) }
@@ -56,7 +56,7 @@ impl Field {
 pub struct Tab { pub d: Doc, /** From the last session, and not read yet. True: its text is in a file of its own. */ pub asleep: Option<bool> }
 pub struct Item { pub title: String, pub key: String, pub act: Act, pub on: bool, pub dead: bool, /** A line above it. */ pub line: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Something to write on a day. */ Day(i64, u8), /** Any time for a reminder. */ When, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
+pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Something to write on a day. */ Day(i64, u8), /** Any time for a reminder. */ When, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Drafts, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
 pub struct Choice { pub icon: &'static str, pub title: String, pub note: String, pub key: String, pub act: Act }
 pub enum Over { None, Menu { x: i32, y: i32, rows: Vec<Item>, sel: Option<usize>, name: &'static str }, Pal { kind: Pal, rows: Vec<Choice>, sel: usize }, Settings, /** Before tabs close that are not saved. */ Ask { ids: Vec<u64>, lost: Vec<u64>, quit: bool } }
 pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn: bool, pub text: String, pub buttons: Vec<(&'static str, &'static str)> }
@@ -460,6 +460,9 @@ impl App {
     /// The first things that can wait until the window is up.
     pub fn settle(&mut self) {
         self.ready = true;
+        if store::new_drafts() {
+            self.tell("drafts", 0, false, "Drafts without a tab were kept separately.", &[("See drafts", "drafts")]);
+        }
         // Behind whatever the tabs have to say, as that matters more.
         if store::Set::unread() { self.tell("unread-settings", 0, true, "Your settings couldn't be read, so Zakki uses its usual ones for now. Your own settings file is left as it is.", &[("What happened", "problems")]); }
         if os::notes_unread() { self.tell("unread-where", 0, true, format!("The file that says where your notes are couldn't be read, so Zakki uses {} for now. Close Zakki and open it again.", os::notes().display()), &[("What happened", "problems")]); }
@@ -812,6 +815,7 @@ impl App {
                 }
             }
             Pal::Past => for (f, t, n) in &self.past { put(&q, path::DAYS, t.clone(), n.clone(), "", Act::Past(f.clone())); },
+            Pal::Drafts => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Draft(f.clone())); },
             Pal::Lost => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Lost(f.clone())); },
             Pal::Templates => for (n, own) in crate::notes::templates() { put(&q, path::NOTE, n.clone(), if own { "Yours".into() } else { String::new() }, "", Act::Template(n)); },
             Pal::When => { let (t, note, act) = self.when_row(&q); put("", if act == Act::No { "" } else { path::CHECK }, t, note, "", act); }
@@ -894,7 +898,7 @@ impl App {
     }
     pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
         let ids: &[&str] = match name {
-            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost", "backup", "notes-place"],
+            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost", "drafts", "backup", "notes-place"],
             "File" => &["new", "open", "open-folder", "add-folder", "-", "save", "save-as", "save-all", "reload", "rename", "timeline", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
             "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "words", "snippet", "snippets", "sum", "hint", "chars"],
             "Lines" => &["duplicate", "join", "split", "line-up", "line-down", "delete-line", "comment", "-", "sort", "sort-down", "sort-number", "reverse", "dedupe", "no-empty", "trim", "number", "column", "hide"],

@@ -326,7 +326,7 @@ fn whole(b: &[u8]) -> (Vec<&str>, bool) {
     (v, fine)
 }
 /// The last session, with what second windows left behind.
-/// A text that should be in the list but isn't comes back as a tab without its place. Nothing but `sweep` ever deletes one.
+/// Save orphaned texts outside the tab cache. Keep the old tab fallback if the copy fails.
 pub fn session() -> String {
     let f = os::home().join("session.txt");
     let kept = texts();
@@ -359,14 +359,112 @@ pub fn session() -> String {
     let lost: Vec<u64> = kept.into_iter().filter(|(at, id)| !known.contains(id) && (gone || hurt.is_some() || when.is_some_and(|w| *at > w))).map(|x| x.1).collect();
     if hurt.is_some() || !lost.is_empty() { HURT.store(true, std::sync::atomic::Ordering::Relaxed); trouble::note(Problem::TabsDamaged, hurt.unwrap_or(Detail::None)); }
     if !lost.is_empty() && !t.iter().any(|l| l.starts_with("cur\t")) || read.is_err() && !gone { t.insert(0, "cur\t0".into()); }
-    for id in lost { let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, found_name(id), lang::TEXT, false); d.set_dirty(); t.push(format!("tab\t{}", pack(&d, true))); }
+    for id in lost {
+        if protect_draft(id).is_ok() { continue; }
+        let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, found_name(id), lang::TEXT, false); d.set_dirty(); t.push(format!("tab\t{}", pack(&d, true))); }
     t.iter().map(|l| format!("{l}\n")).collect()
 }
+/// Copies of orphaned drafts have their own directory outside tabs and past.
+/// A second start after a crash recognizes the same bytes by their digest.
+static FOUND: AtomicBool = AtomicBool::new(false);
+pub fn new_drafts() -> bool { FOUND.swap(false, Relaxed) }
+fn recovered_dir() -> PathBuf { os::home().join("recovered") }
+fn ordinary(p: &Path, folder: bool) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & 0x400 == 0 &&
+        if folder { m.is_dir() } else { m.is_file() && m.len() <= enc::BIG })
+}
+fn draft_name(id: u64, b: &[u8]) -> String {
+    format!("{id}-{}-{}.txt", b.len(), os::hex(&os::sha256(b)))
+}
+fn draft_id(p: &Path) -> Option<u64> {
+    if p.parent()? != recovered_dir() || !ordinary(p.parent()?, true) || !ordinary(p, false) { return None; }
+    let mut parts = p.file_name()?.to_str()?.strip_suffix(".txt")?.split('-');
+    let id = parts.next()?.parse().ok()?;
+    let size = parts.next()?.parse::<u64>().ok()?;
+    let sum = parts.next()?;
+    (size > 0 && size == fs::symlink_metadata(p).ok()?.len() && sum.len() == 64 &&
+        sum.bytes().all(|c| c.is_ascii_hexdigit()) && parts.next().is_none()).then_some(id)
+}
+pub fn draft_text(p: &Path) -> Option<String> {
+    let id = draft_id(p)?;
+    let mut b = vec![];
+    fs::File::open(p).ok()?.take(enc::BIG + 1).read_to_end(&mut b).ok()?;
+    if b.len() as u64 > enc::BIG || p.file_name()?.to_str()? != draft_name(id, &b) { return None; }
+    String::from_utf8(b).ok()
+}
+fn protect_draft(id: u64) -> io::Result<()> {
+    use std::io::Write;
+    let dir = recovered_dir();
+    let from = kept(id);
+    let bad = || io::Error::from(io::ErrorKind::InvalidData);
+    if !ordinary(&tabs(), true) || !ordinary(&from, false) { return Err(bad()); }
+    fs::create_dir_all(&dir)?;
+    if !ordinary(&dir, true) { return Err(bad()); }
+    let mut b = vec![];
+    fs::File::open(&from)?.take(enc::BIG + 1).read_to_end(&mut b)?;
+    if b.is_empty() || b.len() as u64 > enc::BIG || std::str::from_utf8(&b).is_err() { return Err(bad()); }
+    let to = dir.join(draft_name(id, &b));
+    match fs::File::create_new(&to) {
+        Ok(mut file) => { file.write_all(&b)?; file.sync_all()?; }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    if !draft_text(&to).is_some_and(|t| t.as_bytes() == b) { return Err(bad()); }
+    FOUND.store(true, Relaxed);
+    Ok(())
+}
+
+pub fn drafts() -> Vec<(SystemTime, PathBuf, String)> {
+    let dir = recovered_dir();
+    if !ordinary(&dir, true) { return vec![]; }
+    let mut v: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|f| {
+        let p = f.path();
+        draft_id(&p)?;
+        let mut b = vec![];
+        fs::File::open(&p).ok()?.take(400).read_to_end(&mut b).ok()?;
+        let label = draft_title(&b);
+        let title = label.strip_prefix("Found again: ").unwrap_or("Untitled draft").to_string();
+        Some((f.metadata().ok()?.modified().ok()?, p, title))
+    }).collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v
+}
+
+#[test]
+fn round_two_recovery_is_separate_and_repeatable() {
+    let id = 90_001;
+    let mut d = Doc::new("# The lantern walk\n\nNo tab");
+    d.id = id;
+    assert!(keep(&d));
+    protect_draft(id).unwrap();
+    protect_draft(id).unwrap();
+    let files = drafts();
+    let matches: Vec<_> = files.iter().filter(|(_,p,_)| draft_id(p) == Some(id)).collect();
+    assert_eq!(matches.len(), 1);
+    let p = &matches[0].1;
+    assert!(!p.starts_with(tabs()));
+    assert_eq!(draft_text(p).unwrap(), d.buf.all());
+    assert!(draft_text(&kept(id)).is_none());
+    let mut a = crate::app::App::new(1., Set { look: false, git: false, spell: false, ..Default::default() });
+    a.blank();
+    a.open_draft(p);
+    assert!(a.doc().id != id && a.doc().path.is_none() && a.doc().dirty());
+    a.d().insert("Edited", crate::doc::Why::Other);
+    assert_eq!(draft_text(p).unwrap(), d.buf.all());
+    d.shut = true;
+    d.id += 1;
+    assert!(!keep(&d) && protect_draft(d.id).is_err());
+}
+
 /// A text that lost its tab, by its first words, so that several of them can be told apart.
 fn found_name(id: u64) -> String {
     let mut b = vec![];
     let _ = fs::File::open(kept(id)).and_then(|f| f.take(400).read_to_end(&mut b));
-    let t = String::from_utf8_lossy(&b);
+    draft_title(&b)
+}
+fn draft_title(b: &[u8]) -> String {
+    let t = String::from_utf8_lossy(b);
     let first: String = t.lines().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).take(40).collect();
     if first.is_empty() { "Found again".into() } else { format!("Found again: {first}") }
 }
@@ -720,27 +818,36 @@ mod tests {
         let mut t = session();
         // It crashes before anything is written down, and starts once more.
         if what == "after-crash" { assert!(extra(dead).exists()); t = session(); }
+        // Everything expected must still be present exactly once, either in
+        // the tabs that survived or as a verified copy in Recovered drafts.
+        let recovered: Vec<_> = drafts().iter().map(|(_, p, _)| {
+            let id = draft_id(p).unwrap();
+            assert_eq!(draft_text(p).unwrap(), format!("text {id}"));
+            id
+        }).collect();
         let mut got = ids(&t);
+        got.extend(&recovered);
         if what == "fine" || what == "busy" { assert_eq!(t, good, "nothing is changed in a good list"); }
         if matches!(what, "cut" | "zeros") { assert!(got[0] == 1 && t.contains("\tTab 1\t") && !t.contains("\tTab 2\t"), "what is whole stays"); }
-        if what == "missing" { assert_eq!(got, [1, 2, 3, 4], "the newest first"); }
+        if what == "missing" { assert!(ids(&t).is_empty() && recovered.len() == 4); }
         got.sort();
         assert_eq!(got, open, "{what}");
         assert_eq!(t.lines().filter(|l| l.starts_with("closed\t")).filter_map(line_id).collect::<Vec<_>>(), closed, "{what}");
         // The window itself, with everything that happens at a start and while it closes.
         let mut a = App::new(1.0, Set { look: false, offered: true, past: false, ..Set::default() });
         a.restore(&t);
-        let mut shown: Vec<u64> = a.tabs.iter().map(|t| t.d.id).collect();
+        let mut shown: Vec<u64> = a.tabs.iter().filter(|t| has_text(t.d.id)).map(|t| t.d.id).collect();
+        shown.extend(&recovered);
         shown.sort();
         assert_eq!(shown, open, "{what}");
         sweep(&a.tabs.iter().map(|t| t.d.id).chain(a.closed.iter().map(|c| c.1)).collect::<Vec<_>>());
-        for i in 0..a.tabs.len() { a.show(i); assert_eq!(a.doc().buf.all(), format!("text {}", a.doc().id)); }
+        for i in 0..a.tabs.len() { a.show(i); if has_text(a.doc().id) { assert_eq!(a.doc().buf.all(), format!("text {}", a.doc().id)); } }
         a.keep(true);
         // Only so can a text that is newer than the list be one that never got into it.
         if what != "unreadable" { assert!(fs::metadata(&list).unwrap().modified().unwrap().elapsed().unwrap().as_secs() < 60, "the list has the time it was written"); }
         assert_eq!(extra(dead).exists(), what == "after-unreadable", "{what}: its tabs are in the list now");
         assert_eq!(extra(me).exists(), what.starts_with("beside"), "{what}");
-        let there = |id: &u64| kept(*id).exists();
+        let there = |id: &u64| kept(*id).exists() || drafts().iter().any(|(_,p,_)| draft_id(p) == Some(*id) && draft_text(p).is_some());
         assert!(all.iter().filter(|i| !go.contains(i)).all(there), "{what}");
         // While a second window's list was there at the start, it waits for the next one.
         assert!(what.starts_with("after") || !go.iter().any(there), "{what}: leftovers go");
@@ -751,7 +858,7 @@ mod tests {
         drop(held);
         if what == "unreadable" { a.d().insert("x", crate::doc::Why::Other); a.keep(true); }
         let t = session();
-        for id in open { if what != "after-unreadable" || *id != 5 { assert!(ids(&t).contains(id), "{what}: {id} at the next start"); } }
+        for id in open { assert!(ids(&t).contains(id) || recovered.contains(id), "{what}: {id} at the next start"); }
         HURT.store(false, std::sync::atomic::Ordering::Relaxed);
         sweep(&t.lines().filter_map(line_id).collect::<Vec<_>>());
         assert!(open.iter().chain(closed).all(there), "{what}: they stay");

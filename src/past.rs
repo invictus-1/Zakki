@@ -144,6 +144,26 @@ impl App {
         self.after.push(After::Keep);
         self.say("This is the earlier version. Undo brings yours back.");
     }
+    pub fn recovered_drafts(&mut self) {
+        let drafts = store::drafts();
+        if drafts.is_empty() { return self.say("No recovered drafts were found"); }
+        self.past = drafts.into_iter().map(|(at, p, title)| (p, title, when(millis(at)))).collect();
+        self.pal(Pal::Drafts, "");
+    }
+
+    /// Open a new, unsaved text. Its ID and all subsequent edits belong to
+    /// the new tab, so neither editing nor closing it can change the archive.
+    pub fn open_draft(&mut self, p: &Path) {
+        let Some(text) = store::draft_text(p) else { return self.say("This draft could not be read. The saved copy is still in Recovered drafts.") };
+        let mut d = Doc::new(&text);
+        d.lang = crate::lang::TEXT;
+        d.auto = false;
+        d.kept = 0;
+        d.set_dirty();
+        self.add(d);
+        self.say("Opened a copy. The original stays in Recovered drafts.");
+    }
+
     /// Notes whose file is not there any more.
     pub fn lost(&mut self) {
         let mut v: Vec<(SystemTime, (PathBuf, String, String))> = fs::read_dir(root()).into_iter().flatten().flatten().filter_map(|d| {

@@ -43,6 +43,7 @@ impl App {
             Act::Tag(t) => self.show_tag(&t),
             Act::Past(f) => self.show_past(&f),
             Act::Lost(f) => self.bring_back(&f),
+            Act::Draft(f) => self.open_draft(&f),
             Act::Node(id) => if !self.turned.remove(&id) { self.turned.insert(id); },
             Act::Spot(p) => { self.every.on = false; self.focus = Focus::Page; let d = self.d(); let p = d.buf.floor(p); d.sels = vec![Sel::at(p)]; self.reveal(true); }
             Act::Snip(w) => self.put_snippet(&w),
@@ -312,6 +313,7 @@ impl App {
             "timeline" => self.timeline(),
             "past-take" => self.take_past(),
             "lost" => self.lost(),
+            "drafts" => self.recovered_drafts(),
             "past-clear" => self.tell("clear", 0, true, "This deletes every earlier version and every deleted note that Zakki keeps. Your files and notes stay as they are.", &[("Delete them", "past-clear-now")]),
             "past-clear-now" => { let ok = crate::past::clear(); self.hush("clear", 0); self.say(if ok { "All earlier versions are deleted" } else { "Some could not be deleted" }); }
             "warn-off" => { self.set.warn = false; self.set.save(); self.hush("held", doc); self.run("paste"); }
