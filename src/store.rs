@@ -254,8 +254,15 @@ fn line_id(l: &str) -> Option<u64> { let v = l.strip_prefix("tab\t").or_else(|| 
 /// The lines of a list that are whole, and whether all of them are. A power cut can leave zeros or only a part.
 fn whole(b: &[u8]) -> (Vec<&str>, bool) {
     let mut fine = b.ends_with(b"\n");
+    let mut seen = std::collections::HashSet::new();
     let v: Vec<&str> = b.split(|c| *c == b'\n').filter_map(|l| {
-        let l = std::str::from_utf8(l).ok().filter(|l| !l.split('\t').take(20).any(|f| f.contains('\0')) && (!l.starts_with("tab\t") && !l.starts_with("closed\t") || line_id(l).is_some()));
+        // If the word "tab" itself was damaged, look for older texts too.
+        let l = std::str::from_utf8(l).ok().filter(|l| !l.split('\t').take(20).any(|f| f.contains('\0')) && match l.split_once('\t') {
+            Some(("tab" | "closed", _)) => line_id(l).is_some() && seen.insert(*l),
+            Some(("cur", n)) => n.parse::<usize>().is_ok(),
+            Some(("split", _)) => true,
+            _ => l.is_empty(),
+        });
         fine &= l.is_some();
         l.filter(|l| !l.is_empty())
     }).collect();
@@ -365,6 +372,29 @@ mod tests {
         assert!(wake(&mut next, own));
         assert_eq!(next.buf.all(), text);
         assert!(next.dirty() && next.is_note());
+    }
+
+    #[test]
+    fn an_unrecognisable_tab_line_means_the_list_is_damaged() {
+        let d = Doc::new("Lanterns");
+        let row = format!("tab\t{}\n", pack(&d, true));
+        let good = format!("cur\t0\n{row}");
+        assert!(whole(good.as_bytes()).1);
+        assert!(!whole(good.replacen("tab\t", "ta\t", 1).as_bytes()).1);
+        let doubled = format!("{good}{row}");
+        let (lines, fine) = whole(doubled.as_bytes());
+        assert!(!fine);
+        assert_eq!(lines.iter().filter_map(|l| line_id(l)).count(), 1);
+    }
+
+    #[test]
+    fn a_painted_word_with_a_zero_byte_keeps_its_tab() {
+        let mut d = Doc::new("Lanterns by the river");
+        d.paints = vec![("riv\0er".into(), 2)];
+        let list = format!("cur\t0\ntab\t{}\n", pack(&d, true));
+        let (lines, fine) = whole(list.as_bytes());
+        assert!(fine);
+        assert_eq!(lines.iter().filter_map(|l| line_id(l)).collect::<Vec<_>>(), [d.id]);
     }
 
     #[test]
