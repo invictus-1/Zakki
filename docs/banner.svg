@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="292" viewBox="0 0 1280 292" role="img" aria-labelledby="title">
   <title id="title">雑記 Zakki · A notebook for notes, text and code</title>
   <defs>
-    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse"><path d="M38 0H0V38" fill="none" stroke="#a2bbac" stroke-width="2"/></pattern>
-    <linearGradient id="paper" x2="1" y2=".2"><stop stop-color="#f9fcf6"/><stop offset="1" stop-color="#e4eee4"/></linearGradient>
+    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse"><path d="M38 0H0V38" fill="none" stroke="#33282f" stroke-width="2"/></pattern>
+    <linearGradient id="paper" x2="1" y2=".2"><stop stop-color="#141821"/><stop offset="1" stop-color="#10131a"/></linearGradient>
     <linearGradient id="wood" x2="0" y2="1"><stop stop-color="#ffe7b5"/><stop offset=".55" stop-color="#f8d08b"/><stop offset="1" stop-color="#ba7b44"/></linearGradient>
   </defs>
   <rect width="1280" height="292" fill="url(#paper)"/>
-  <path d="M52 28v236m7-236v236" stroke="#bf6756"/>
+  <path d="M52 28v236m7-236v236" stroke="#f97e5f" stroke-opacity=".55"/>
   <g font-family="Segoe UI, sans-serif">
-    <text x="100" y="158" font-size="98" font-weight="bold" fill="#182f3c">Zakki</text>
-    <text x="102" y="221" font-size="32" fill="#345b59">A notebook for notes, text and code</text>
+    <text x="100" y="158" font-size="98" font-weight="bold" fill="#fcfcfa">Zakki</text>
+    <text x="102" y="221" font-size="32" fill="#e28772">A notebook for notes, text and code</text>
   </g>
   <g transform="translate(735 32)">
-    <rect width="494" height="228" fill="url(#grid)" stroke="#90afa0"/>
-    <rect x="19" y="19" width="190" height="190" rx="7" fill="#f9fbf3" stroke="#9abaac"/>
-    <text x="113" y="140" text-anchor="middle" font-size="84" font-weight="bold" font-family="Yu Mincho, serif" fill="#193c52">雑記</text>
+    <rect width="494" height="228" fill="#151924"/><rect width="494" height="228" fill="url(#grid)" stroke="#3d2e35"/>
+    <rect x="19" y="19" width="190" height="190" rx="7" fill="#1b1f28" stroke="#3d2e35"/>
+    <text x="113" y="140" text-anchor="middle" font-size="84" font-weight="bold" font-family="Yu Mincho, serif" fill="#f97e5f">雑記</text>
   </g>
   <g transform="translate(930 242) rotate(-36)">
     <path d="M0 0 61-22h244l61 22-61 22H61Z" fill="url(#wood)" stroke="#694630"/>
