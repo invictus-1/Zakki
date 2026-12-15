@@ -206,7 +206,7 @@ fn plain(home: &Path, admin: bool) -> bool { !admin || home.ancestors().collect:
 fn forget_updates(home: &Path, admin: bool) {
     let dir = home.join("update");
     if !plain(home, admin) || is_link(&dir) { return; }
-    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().into_owned(); if n.starts_with("Zakki-Setup-") && (n.ends_with(".exe") || n.ends_with(".exe.sig")) { erase(&f.path(), false, admin); } }
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().into_owned(); if crate::update::setup_number(&n).is_some() { erase(&f.path(), false, admin); } }
     erase(&dir, true, admin);
 }
 /// Deletes the problem log, as nothing would empty it any more: its own files and their folder, never whatever else is there.
