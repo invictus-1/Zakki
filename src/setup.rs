@@ -64,7 +64,7 @@ impl Drop for Asked { fn drop(&mut self) { for a in &self.0 { unsafe { CloseHand
 /// What an uninstalling setup gives along with its WM_CLOSE: a window that closes then starts no update that waits.
 pub const UNINSTALLING: usize = 0x5A6B;
 fn close_open(update: bool) -> Option<Asked> {
-    let all = [crate::class(), quick::CLASS, crate::stick::CLASS, crate::ring::CLASS];
+    let all = [crate::class(), quick::CLASS, crate::stick::class(), crate::ring::CLASS];
     let mut asked = Asked(vec![]);
     // The helper has a window that nobody sees.
     let these = if update { &all[..2] } else { let h = unsafe { FindWindowW(w!("ZakkiHelper"), null()) }; if !h.is_null() { asked.add(h); } quick::stop(); &all[..] };

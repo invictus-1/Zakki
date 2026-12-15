@@ -322,6 +322,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             return 0;
         }
+        stick::WM_FINISH_STICK => {
+            let status = with(h, |a| a.finish_requested(wp, lp != 0)).unwrap_or(2);
+            if status == 1 && DestroyWindow(h) == 0 { return 2; }
+            return status;
+        }
         stick::WM_SEEN | stick::WM_STICKS => { with(h, |a| if a.stick.is_some() || a.ready { a.look_again(m == stick::WM_STICKS) }); redraw(h); return 0; }
         ring::WM_DUE => { with(h, |a| if a.ready { a.due = day::load(); }); redraw(h); return 0; }
         WM_EXITSIZEMOVE => { remember(h); return 0; }
@@ -508,7 +513,7 @@ fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
 fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     unsafe {
         let me = GetModuleHandleW(null());
-        let class = if stick.is_some() { stick::CLASS } else if quick { quick::CLASS } else { class() };
+        let class = if stick.is_some() { stick::class() } else if quick { quick::CLASS } else { class() };
         let big = LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
         let small = LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
         let c = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: me, hIcon: big, hIconSm: small, hCursor: null_mut(), lpszClassName: class, ..std::mem::zeroed() };

@@ -66,9 +66,27 @@ impl App {
     }
     fn lock(&mut self, pass: &str) {
         let i = self.cur;
-        self.keep_tab(i, true);
+        // A new note has no desktop copy. Give it a name before checking.
+        if self.doc().path.is_none() { self.keep_tab(i, true); }
+        let Some(old) = self.doc().path.clone().filter(|p| store::in_notes(p) && self.doc().key.is_none() && !self.doc().shut) else { return self.say("Only notes can be locked") };
+        let dirty = self.doc().dirty();
+        if self.told("changed", self.doc().id) || self.doc().gone || self.doc().disk.is_none() || (dirty && self.doc().disk != store::disk(&old)) {
+            return self.say("The note changed elsewhere. Resolve the changes before locking.");
+        }
+        let Some(_guard) = crate::stick::finish_before_lock(&old, dirty) else {
+            return self.say("Not locked. Check the sticky note for unsaved changes and try again.");
+        };
+        if dirty {
+            if self.doc().disk != store::disk(&old) || !self.write(i, &old) {
+                return self.say("Not locked. The changes could not be saved safely.");
+            }
+        } else {
+            self.load(i, None);
+        }
         let d = &mut self.tabs[i].d;
-        let Some(old) = d.path.clone().filter(|p| store::in_notes(p) && d.key.is_none() && !d.shut) else { return self.say("Only notes can be locked") };
+        if d.locked || d.hex || d.shut || d.gone || d.dirty() || !store::open(&old, None).is_ok_and(|on_disk| !on_disk.hex && !on_disk.shut && on_disk.buf.all() == d.buf.all()) {
+            return self.say("Not locked. Check the latest version of the note first.");
+        }
         let stem = old.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let Some(to) = (1..999).map(|n| old.with_file_name(if n == 1 { format!("{stem}.zlock") } else { format!("{stem} {n}.zlock") })).find(|p| !p.exists()) else { return };
         let Some(k) = new(pass) else { return self.say("Windows could not make a key. The note is not locked.") };

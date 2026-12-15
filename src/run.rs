@@ -325,7 +325,7 @@ impl App {
             "stick" => {
                 self.keep_tab(i, true);
                 let d = self.doc();
-                match d.path.clone().filter(|p| d.is_note() && !d.shut && d.key.is_none() && !d.gone && store::in_notes(p)) { None => self.say("Write a note first. Locked notes stay off the desktop."), Some(p) if crate::stick::of(&p).is_some() => { crate::stick::drop_it(&p); self.say("Off the desktop. The note is still here."); } Some(p) => { crate::stick::put_up(&p); self.call(|_| crate::quick::poke()); } }
+                match d.path.clone().filter(|p| d.is_note() && !d.shut && d.key.is_none() && !d.gone && store::in_notes(p)) { None => self.say("Write a note first. Locked notes stay off the desktop."), Some(p) if crate::stick::of(&p).is_some() => { let Some(_guard) = crate::stick::finish_before_lock(&p, d.dirty()) else { return self.say("Check the sticky note for unsaved changes first."); }; crate::stick::drop_it(&p); self.say("Off the desktop. The note is still here."); } Some(p) => { crate::stick::put_up(&p); self.call(|_| crate::quick::poke()); } }
             }
             "stick-off" => self.stick_off(),
             "stick-hue" => if let Some(s) = &mut self.stick { s.hue = s.hue % 5 + 1; s.save(); },

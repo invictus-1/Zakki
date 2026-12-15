@@ -10,6 +10,61 @@ pub const WM_SEEN: u32 = WM_APP + 3;
 /// The sticks may be others now: a note moved, or is off the desktop.
 pub const WM_STICKS: u32 = WM_APP + 4;
 
+/// During a lock no new sticky may open the same note. The message carries
+/// no text, path or password. Only a matching sticky can complete the request.
+pub const WM_FINISH_STICK: u32 = WM_APP + 7;
+pub struct Closing(HANDLE);
+impl Drop for Closing { fn drop(&mut self) { unsafe { CloseHandle(self.0); } } }
+
+fn identity(p: &Path) -> (Vec<u16>, usize) {
+    let hash = os::sha256(p.to_string_lossy().to_lowercase().as_bytes());
+    let tag = u32::from_le_bytes(hash[..4].try_into().unwrap()) as usize;
+    (os::wide(&format!("Local\\ZakkiSaving {}", os::hex(&hash))), tag)
+}
+fn reserve(p: &Path) -> Option<Closing> {
+    unsafe {
+        let handle = CreateMutexW(null(), 0, identity(p).0.as_ptr());
+        if handle.is_null() { return None; }
+        let held = Closing(handle);
+        if GetLastError() == ERROR_ALREADY_EXISTS { return None; }
+        Some(held)
+    }
+}
+
+/// The normal record can outlive a window. A running copy must acknowledge
+/// that it has saved and closed. An older or busy copy stops the lock.
+pub fn finish_before_lock(p: &Path, editor_dirty: bool) -> Option<Closing> {
+    let guard = reserve(p)?;
+    let tag = identity(p).1;
+    let entries = match fs::read_dir(dir()) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(guard),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let file = entry.ok()?.path();
+        if file.extension().is_none_or(|e| e != "txt") { continue; }
+        let s = Stick::load(&file)?;
+        if !find::same(&s.path, p) || !s.open() { continue; }
+        let mut h = null_mut();
+        loop {
+            h = unsafe { FindWindowExW(null_mut(), h, class(), null()) };
+            if h.is_null() { return None; }
+            let mut answer = 0;
+            let ok = unsafe { SendMessageTimeoutW(h, WM_FINISH_STICK, tag, editor_dirty as isize,
+                SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &mut answer) };
+            if ok == 0 || answer == 2 { return None; }
+            if answer == 1 { break; }
+        }
+        if !Stick::load(&s.file).is_some_and(|n| find::same(&n.path, p)) { return None; }
+    }
+    Some(guard)
+}
+
+pub fn class() -> PCWSTR {
+    if std::env::var_os("ZAKKI_HOME").is_some() { w!("ZakkiTestStick") } else { CLASS }
+}
+
 #[derive(Clone, Debug)]
 pub struct Stick { pub file: PathBuf, pub path: PathBuf, pub rect: Option<[i32; 4]>, pub hue: u8, pub top: bool }
 fn dir() -> PathBuf { os::home().join("sticks") }
@@ -48,7 +103,7 @@ pub fn drop_it(p: &Path) { if let Some(s) = of(p) { let _ = fs::remove_file(&s.f
 pub fn moved(old: &Path, new: &Path) { if let Some(mut s) = of(old) { s.path = new.into(); s.save(); tell(WM_STICKS, 0); } }
 /// Posts to every other window of Zakki.
 pub fn tell(m: u32, me: isize) {
-    for c in if m == WM_STICKS { vec![CLASS] } else { vec![CLASS, crate::class()] } {
+    for c in if m == WM_STICKS { vec![class()] } else { vec![class(), crate::class()] } {
         let mut h = null_mut();
         loop { h = unsafe { FindWindowExW(null_mut(), h, c, null()) }; if h.is_null() { break; } if h as isize != me { unsafe { PostMessageW(h, m, 0, 0); } } }
     }
@@ -59,6 +114,8 @@ pub fn place(w: i32, h: i32) -> [i32; 4] { let [x, y, ..] = crate::quick::place(
 impl App {
     /// The window's own note. False if it is not there any more.
     pub fn stick_up(&mut self, s: Stick) -> bool {
+        let Some(_opening) = reserve(&s.path) else { return false };
+        if !Stick::load(&s.file).is_some_and(|current| find::same(&current.path, &s.path)) { return false; }
         let Some(mut d) = store::open(&s.path, None).ok().filter(|d| !d.hex && !d.shut) else { return false };
         // The main window gives files their names.
         d.own_name = false;
@@ -66,6 +123,31 @@ impl App {
         self.add(d);
         self.stick = Some(s);
         true
+    }
+    pub fn finish_requested(&mut self, tag: usize, editor_dirty: bool) -> isize {
+        let Some(s) = &self.stick else { return 0 };
+        let (name, mine) = identity(&s.path);
+        if mine != tag { return 0; }
+        let handle = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
+        if handle.is_null() { return 0; }
+        let _held = Closing(handle);
+        if self.finish_stick(editor_dirty) { 1 } else { 2 }
+    }
+
+    /// Never resolve a conflict by writing a second, unlocked note here.
+    fn finish_stick(&mut self, editor_dirty: bool) -> bool {
+        let Some(s) = &self.stick else { return false };
+        let p = s.path.clone();
+        if !s.ours() || !Stick::load(&s.file).is_some_and(|n| find::same(&n.path, &p)) { return false; }
+        let d = self.doc();
+        if !self.view.comp.is_empty() || d.gone || d.shut || d.disk.is_none() || d.disk != store::disk(&p)
+            || d.path.as_deref() != Some(p.as_path()) || self.told("changed", d.id) || store::has_text(d.id) { return false; }
+        if d.dirty() {
+            if editor_dirty || store::save(self.d(), &p).is_err() { return false; }
+            let d = self.d();
+            d.kept = d.rev;
+        }
+        store::open(&p, None).is_ok_and(|fresh| !fresh.hex && !fresh.shut && fresh.buf.all() == self.doc().buf.all())
     }
     /// Another window changed something: a note's text, its place, or what is on the desktop.
     pub fn look_again(&mut self, sticks: bool) {
@@ -110,6 +192,39 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn round_two_sticky_finishes_only_after_the_last_edit_is_on_disk() {
+        let path = os::notes().join("Before locking.md");
+        fs::create_dir_all(os::notes()).unwrap();
+        let mut out = fs::File::create_new(&path).unwrap();
+        std::io::Write::write_all(&mut out, b"# Plans\nTea").unwrap();
+        drop(out);
+        let s = Stick { file: dir().join("finish.txt"), path: path.clone(), rect: None, hue: 2, top: true };
+        s.save();
+        let mut a = App::new(1., crate::store::Set { look: false, spell: false, git: false, ..Default::default() });
+        assert!(a.stick_up(s.clone()));
+        a.d().insert("Last keystrokes ", crate::doc::Why::Other);
+        let expected = a.doc().buf.all();
+        let tag = identity(&path).1;
+        assert_eq!(a.finish_requested(tag, false), 0);
+        let _gate = reserve(&path).unwrap();
+        assert!(reserve(&path).is_none());
+        assert_eq!(a.finish_requested(tag, true), 2);
+        assert_eq!(a.finish_requested(tag ^ 1, false), 0);
+        a.view.comp = "字".into();
+        assert_eq!(a.finish_requested(tag, false), 2);
+        a.view.comp.clear();
+        assert!(a.doc().dirty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# Plans\nTea");
+        assert_eq!(a.finish_requested(tag, false), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        assert!(!a.doc().dirty() && !store::has_text(a.doc().id));
+        a.d().insert("More ", crate::doc::Why::Other);
+        a.d().disk = None;
+        assert_eq!(a.finish_requested(tag, false), 2);
+        assert!(a.doc().dirty());
+    }
+
     /// Another window locks the note, and so takes it off the desktop: what was typed here and not written yet is not
     /// written in the open, neither as the note again nor as a text kept with the tabs.
     #[test]
