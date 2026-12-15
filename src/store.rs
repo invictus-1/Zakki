@@ -310,11 +310,12 @@ fn line_id(l: &str) -> Option<u64> { let v = l.strip_prefix("tab\t").or_else(|| 
 fn whole(b: &[u8]) -> (Vec<&str>, bool) {
     let mut fine = b.ends_with(b"\n");
     let mut seen = std::collections::HashSet::new();
+    let mut current = false;
     let v: Vec<&str> = b.split(|c| *c == b'\n').filter_map(|l| {
         // If the word "tab" itself was damaged, look for older texts too.
         let l = std::str::from_utf8(l).ok().filter(|l| !l.split('\t').take(20).any(|f| f.contains('\0')) && match l.split_once('\t') {
-            Some(("tab" | "closed", _)) => line_id(l).is_some() && seen.insert(*l),
-            Some(("cur", n)) => n.parse::<usize>().is_ok(),
+            Some(("tab" | "closed", _)) => line_id(l).is_some_and(|id| seen.insert(id)),
+            Some(("cur", n)) => n.parse::<usize>().is_ok() && !std::mem::replace(&mut current, true),
             Some(("split", _)) => true,
             _ => l.is_empty(),
         });
@@ -448,6 +449,20 @@ mod tests {
         let (lines, fine) = whole(doubled.as_bytes());
         assert!(!fine);
         assert_eq!(lines.iter().filter_map(|l| line_id(l)).count(), 1);
+    }
+
+    #[test]
+    fn round_two_duplicate_tab_ids_do_not_share_one_text() {
+        let mut d = Doc::new("one");
+        let first = pack(&d, true);
+        d.name = "Changed title".into();
+        let row = format!("cur\t0\ntab\t{first}\ntab\t{}\n", pack(&d, true));
+        let (lines, fine) = whole(row.as_bytes());
+        assert!(!fine);
+        assert_eq!(lines.iter().filter_map(|l| line_id(l)).count(), 1);
+        let legacy = first.split('\t').take(20).collect::<Vec<_>>().join("\t");
+        assert!(whole(format!("cur\t0\ntab\t{legacy}\n").as_bytes()).1);
+        assert!(!whole(format!("cur\t0\ncur\t0\ntab\t{legacy}\n").as_bytes()).1);
     }
 
     #[test]
