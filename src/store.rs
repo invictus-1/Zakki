@@ -328,8 +328,16 @@ pub fn session() -> String {
     let lost: Vec<u64> = kept.into_iter().filter(|(at, id)| !known.contains(id) && (gone || hurt.is_some() || when.is_some_and(|w| *at > w))).map(|x| x.1).collect();
     if hurt.is_some() || !lost.is_empty() { HURT.store(true, std::sync::atomic::Ordering::Relaxed); trouble::note(Problem::TabsDamaged, hurt.unwrap_or(Detail::None)); }
     if !lost.is_empty() && !t.iter().any(|l| l.starts_with("cur\t")) || read.is_err() && !gone { t.insert(0, "cur\t0".into()); }
-    for id in lost { let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, "Found again".into(), lang::TEXT, false); d.set_dirty(); t.push(format!("tab\t{}", pack(&d, true))); }
+    for id in lost { let mut d = Doc::new(""); (d.id, d.name, d.lang, d.auto) = (id, found_name(id), lang::TEXT, false); d.set_dirty(); t.push(format!("tab\t{}", pack(&d, true))); }
     t.iter().map(|l| format!("{l}\n")).collect()
+}
+/// A text that lost its tab, by its first words, so that several of them can be told apart.
+fn found_name(id: u64) -> String {
+    let mut b = vec![];
+    let _ = fs::File::open(kept(id)).and_then(|f| f.take(400).read_to_end(&mut b));
+    let t = String::from_utf8_lossy(&b);
+    let first: String = t.lines().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).take(40).collect();
+    if first.is_empty() { "Found again".into() } else { format!("Found again: {first}") }
 }
 /// One line for each open tab and each closed one that can come back. Texts that belong to neither go.
 /// A second window must not write over the first one's.
@@ -430,6 +438,19 @@ mod tests {
         fields[19] = "18446744073709551615.0.42";
         let (tab, own) = unpack(&fields.join("\t")).unwrap();
         assert!(own && tab.id == d.id && tab.disk.is_none());
+    }
+
+    #[test]
+    fn found_texts_are_told_apart() {
+        let id = 7_000_000_000 + std::process::id() as u64;
+        fs::create_dir_all(tabs()).unwrap();
+        fs::write(kept(id), "\n# Plans for May\tand June\nTea at six").unwrap();
+        assert_eq!(found_name(id), "Found again: Plans for May and June");
+        fs::write(kept(id), " \n\n").unwrap();
+        assert_eq!(found_name(id), "Found again");
+        fs::write(kept(id), "x".repeat(100)).unwrap();
+        assert_eq!(found_name(id).chars().count(), "Found again: ".len() + 40);
+        fs::remove_file(kept(id)).unwrap();
     }
 
     #[test]
