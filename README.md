@@ -26,11 +26,12 @@ Write notes, edit text and read code in one small Windows app. A *zakki* (雑記
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
 - **Your tabs come back.** Every tab returns after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
+- **Recovered drafts.** If a draft loses its tab, open **Notes → Recovered drafts**. Pick a title to edit a copy. If the copy could not be kept separately, look for a “Found again” tab.
 - **Light.** On our test PC it is on screen in about 70 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
 
 For notes:
 
-- **Sticky notes.** Alt+S puts a note on the desktop, where it stays on top. It comes back after a restart.
+- **Sticky notes.** Alt+S puts a note on the desktop, where it stays on top. It comes back after a restart. When locking a note, Zakki saves and closes its sticky first. If both windows have unsaved edits, resolve them before locking.
 - **Pictures.** Paste a screenshot into a note, or drop a picture on it.
 - **Tasks.** Alt+Shift+T lists the open tasks of all your notes, to tick off there.
 - **Reminders.** Write `@tomorrow 9:00` or `@friday` in a note, and a small card reminds you, even when Zakki is closed. `@every monday 9:00` comes back each week. Or press Alt+R and type `5` for five minutes from now. “10 min”, “1 hour” and “Tomorrow” put a reminder off. This needs Zakki to be installed.
@@ -119,6 +120,8 @@ To remove Zakki, use Windows' Installed apps. Your notes stay.
 Zakki looks for a new version when it starts and twice a day while it is open, and installs it when you close it. Both can be turned off in Settings. An update only runs if it matches GitHub's SHA-256 and is signed with Zakki's own key.
 
 Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` under `Zakki`. Locked notes and files meant for keys, such as `.env` and `.pem`, are left out. Settings turns this off, and “Delete all earlier versions” in the command list removes them.
+
+Recovered drafts stay in the `recovered` folder under Zakki’s local settings. Clearing earlier versions leaves them there. They are plain text. Locking an edited copy later does not lock a separate recovery file.
 
 When something goes wrong, Zakki writes down what, when and in which part of it: fixed sentences and numbers only, never the name of a file or note, or anything you type or search for. The list stays on your PC, and entries older than 30 days are removed. Settings, under Problems, shows all of it, copies it for when you ask for help, empties it, or turns it off.
 
