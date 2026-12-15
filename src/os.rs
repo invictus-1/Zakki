@@ -304,6 +304,23 @@ pub fn sha256(b: &[u8]) -> [u8; 32] { let mut o = [0; 32]; unsafe { BCryptHash(B
 pub fn hash(id: &str, b: &[u8]) -> String { let (a, n) = match id { "md5" => (BCRYPT_MD5_ALG_HANDLE, 16), "sha1" => (BCRYPT_SHA1_ALG_HANDLE, 20), _ => (BCRYPT_SHA256_ALG_HANDLE, 32) }; let mut o = vec![0; n]; unsafe { BCryptHash(a, null(), 0, b.as_ptr(), b.len() as u32, o.as_mut_ptr(), n as u32); } hex(&o) }
 pub fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 
+// A failed write may have left the only complete copy in a spare. Do not
+// truncate one left by a previous instance, even if its process ID is reused.
+fn fresh_spare(path: &Path) -> io::Result<fs::File> {
+    fs::File::create_new(path)
+}
+
+#[test]
+fn round_two_existing_spare_survives_a_collision() {
+    use std::io::Write;
+    let path = home().join("previous-spare.tmp");
+    let mut first = fresh_spare(&path).unwrap();
+    first.write_all(b"unsaved text").unwrap();
+    drop(first);
+    assert!(fresh_spare(&path).is_err());
+    assert_eq!(fs::read(path).unwrap(), b"unsaved text");
+}
+
 /// Writes a whole new file beside the old one, then swaps them, so a crash can never leave half a file.
 /// The old file's rights and dates stay. Where no new file may be made, it writes into the old one.
 pub fn write(path: &Path, flush: bool, mut f: impl FnMut(&mut dyn io::Write) -> io::Result<()>) -> io::Result<()> {
@@ -317,7 +334,8 @@ pub fn write(path: &Path, flush: bool, mut f: impl FnMut(&mut dyn io::Write) -> 
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let mut to = fs::OpenOptions::new().write(true).open(path)?;
         let spare = home().join(format!("write-{}-{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        if let Err(e) = fs::File::create(&spare).and_then(|s| put(s, f)) { let _ = fs::remove_file(&spare); return Err(e); }
+        let reserved = fresh_spare(&spare)?;
+        if let Err(e) = put(reserved, f) { let _ = fs::remove_file(&spare); return Err(e); }
         // If this goes wrong, the spare file stays: it has everything.
         let mut from = fs::File::open(&spare)?;
         to.set_len(0)?;
@@ -331,7 +349,7 @@ pub fn write(path: &Path, flush: bool, mut f: impl FnMut(&mut dyn io::Write) -> 
     let mut tmp = path.file_name().unwrap_or_default().to_os_string();
     tmp.push(format!(".{}~zakki", std::process::id()));
     let tmp = path.with_file_name(tmp);
-    let file = match fs::File::create(&tmp) { Ok(f) => f, Err(e) if old.is_some() => return match fs::OpenOptions::new().write(true).open(path) { Ok(_) => into(&mut f), Err(_) => Err(e) }, Err(e) => return Err(e) };
+    let file = match fresh_spare(&tmp) { Ok(f) => f, Err(e) if old.is_some() => return match fs::OpenOptions::new().write(true).open(path) { Ok(_) => into(&mut f), Err(_) => Err(e) }, Err(e) => return Err(e) };
     let done = put(file, &mut f).and_then(|_| {
         if old.is_none() { return fs::rename(&tmp, path); }
         let (a, b) = (wpath(path), wpath(&tmp));
