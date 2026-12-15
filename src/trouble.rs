@@ -120,8 +120,14 @@ fn day(when: &str) -> Option<i64> {
 /// Two files at most, however much goes wrong, each with one number in it. The uninstaller knows them too.
 pub const CRASH: &str = "problem-crash.txt";
 pub const SAVE: &str = "problem-save.txt";
-/// Also runs in a crash, so it waits for nothing.
-fn leave(file: &str, n: i32) { if !is_off() { let _ = fs::write(os::home().join(file), n.to_string()); } }
+/// Also runs in a crash, so it waits for nothing. If recording was turned off while it wrote, what it wrote goes again:
+/// the switch writes that it is off before it deletes these files, so one of the two always comes last.
+fn leave(file: &str, n: i32) {
+    if is_off() { return; }
+    let p = os::home().join(file);
+    let _ = fs::write(&p, n.to_string());
+    if is_off() { let _ = fs::remove_file(&p); }
+}
 /// Whether the person turned recording off, as the list's file says it. One that can't be read may have said so too.
 fn is_off() -> bool { match fs::read_to_string(folder().join("problems.txt")) { Ok(t) => t.lines().take(4).any(|l| l == "Recording is off."), Err(e) => e.kind() != io::ErrorKind::NotFound } }
 fn left(p: &Path) -> Option<i32> {
@@ -173,7 +179,15 @@ pub fn page() -> Page {
 /// Forgets everything. False if the file couldn't be emptied: say so.
 pub fn clear() -> bool { keeper() == Keeper::Here && { collect(); anew(problems::clear()) } }
 /// On or off, and either way empty. False if the file couldn't be changed, and then nothing is: say so.
-pub fn set_on(on: bool) -> bool { keeper() == Keeper::Here && { collect(); anew(problems::set_on(on)) } }
+pub fn set_on(on: bool) -> bool {
+    keeper() == Keeper::Here && {
+        collect();
+        let done = problems::set_on(on);
+        // What another window left just before it knew: see `leave`.
+        if done && !on { for f in [CRASH, SAVE] { let _ = fs::remove_file(os::home().join(f)); } }
+        anew(done)
+    }
+}
 /// What an emptied list had is news again.
 fn anew(done: bool) -> bool { if done { own(&SAID).clear(); own(&SEEN).clear(); } done }
 
