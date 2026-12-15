@@ -317,8 +317,19 @@ impl App {
         f.lead(self.cv.px(12.0));
         f.tail(self.cv.px(12.0));
         let said = self.said.as_ref().map(|s| s.0.clone());
-        self.cv.text(CAPTION, f, if said.is_some() { t.warn } else { t.ink_muted }, said.as_deref().unwrap_or(if some { "Goes to your Inbox when you close it" } else { "Goes to your Inbox" }));
-        self.cv.text_r(CAPTION, f, t.ink_faint, "Esc");
+        let esc = f.tail(self.cv.width(CAPTION, "Esc") + self.cv.px(10.0));
+        let mut line = said.as_deref().unwrap_or(if some { "Goes to your Inbox when you close it" } else { "Goes to your Inbox" });
+        if self.cv.width(CAPTION, line) > f.w {
+            // The friendlier words first, the shortest when even those would run under Esc (Phosphor's wide letters).
+            let short: &[&str] = match said.as_deref() {
+                Some("The inbox could not be written. Try again.") => &["Inbox not saved. Try again.", "Not saved. Try again."],
+                None => &["Goes to Inbox on close", "To Inbox on close"],
+                _ => &[],
+            };
+            line = short.iter().copied().find(|s| self.cv.width(CAPTION, s) <= f.w).or(short.last().copied()).unwrap_or(line);
+        }
+        self.cv.text(CAPTION, f, if said.is_some() { t.warn } else { t.ink_muted }, line);
+        self.cv.text_r(CAPTION, esc, t.ink_faint, "Esc");
         if !matches!(self.over, Over::None) { self.draw_menu(); }
         self.draw_tip();
         if self.set.spell && self.window != 0 { crate::spell::ask(&self.send, self.window); }
