@@ -190,7 +190,7 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
     d.spaces = on(17);
     d.marks = f[18].split(',').filter_map(|m| m.parse().ok()).collect::<BTreeSet<_>>();
     let t: Vec<u64> = f[19].split('.').filter_map(|n| n.parse().ok()).collect();
-    if t.len() == 3 { d.disk = Some((SystemTime::UNIX_EPOCH + std::time::Duration::new(t[0], t[1] as u32 % 1_000_000_000), t[2])); }
+    if t.len() == 3 { d.disk = SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(t[0], t[1] as u32 % 1_000_000_000)).map(|at| (at, t[2])); }
     d.hex = f.get(20) == Some(&"1");
     d.ro = f.get(21) == Some(&"1");
     d.color = f.get(22).and_then(|c| c.parse().ok()).unwrap_or(0);
@@ -395,6 +395,16 @@ mod tests {
         let (lines, fine) = whole(list.as_bytes());
         assert!(fine);
         assert_eq!(lines.iter().filter_map(|l| line_id(l)).collect::<Vec<_>>(), [d.id]);
+    }
+
+    #[test]
+    fn an_impossible_date_does_not_block_the_tab_list() {
+        let d = Doc::new("");
+        let row = pack(&d, true);
+        let mut fields: Vec<_> = row.split('\t').collect();
+        fields[19] = "18446744073709551615.0.42";
+        let (tab, own) = unpack(&fields.join("\t")).unwrap();
+        assert!(own && tab.id == d.id && tab.disk.is_none());
     }
 
     #[test]
