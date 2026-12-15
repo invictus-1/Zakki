@@ -181,7 +181,7 @@ impl Setup {
             (Screen::Hello, _) => if self.had { format!("Version {VERSION}. Every open tab is kept.") } else { "One light editor for notes, text and code.".into() },
             (Screen::Done, Mode::Install) => if self.said.is_empty() { format!("Open it once. Then {} takes a note in any app.", crate::quick::keys()) } else { self.said.into() },
             (Screen::Done, Mode::Update) => "Every tab is back where it was.".into(),
-            (Screen::Done, _) => "Your notes are still in Documents\\Zakki.".into(),
+            (Screen::Done, _) => format!("Your notes are still in Documents\\Zakki. {}", self.said).trim_end().into(),
             (Screen::Failed, _) => self.said.into(),
             _ => String::new(),
         };
@@ -280,7 +280,7 @@ fn begin(h: HWND, s: &mut Setup) {
         let step = |n: usize| unsafe { PostMessageW(to as HWND, WM_STEP, n, 0); };
         let me = std::env::current_exe().unwrap_or(PathBuf::new());
         let r = match mode {
-            Mode::Remove => setup::remove(&p, h, step).map(|_| ""),
+            Mode::Remove => setup::remove(&p, h, step),
             _ => setup::install(&p, &me, (mode == Mode::Install).then_some(desk), setup::works, step).map(|_| ""),
         };
         *END.lock().unwrap() = Some(r);

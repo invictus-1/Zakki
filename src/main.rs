@@ -380,7 +380,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_ENDSESSION => { if wp != 0 { remember(h); with(h, |a| a.keep(true)); trouble::finish(); } return 0; }
         WM_CLOSE => {
             remember(h);
-            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true) = (a.up.clone(), a.set.by_itself) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
+            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true, false) = (a.up.clone(), a.set.by_itself, wp == setup::UNINSTALLING) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
             DestroyWindow(h);
             return 0;
         }

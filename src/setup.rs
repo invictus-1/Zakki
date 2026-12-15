@@ -61,6 +61,8 @@ impl Drop for Asked { fn drop(&mut self) { for a in &self.0 { unsafe { CloseHand
 /// open: they run on from the old file until the next sign-in. So nothing has to be started out of sight or put back
 /// among the programs that start with Windows, which is what an antivirus took the update for an attack for.
 /// Nothing if one stays open.
+/// What an uninstalling setup gives along with its WM_CLOSE: a window that closes then starts no update that waits.
+pub const UNINSTALLING: usize = 0x5A6B;
 fn close_open(update: bool) -> Option<Asked> {
     let all = [crate::class(), quick::CLASS, crate::stick::CLASS, crate::ring::CLASS];
     let mut asked = Asked(vec![]);
@@ -70,7 +72,7 @@ fn close_open(update: bool) -> Option<Asked> {
         let v: Vec<_> = these.iter().flat_map(|&c| { let mut h = std::ptr::null_mut(); std::iter::from_fn(move || { h = unsafe { FindWindowExW(std::ptr::null_mut(), h, c, null()) }; (!h.is_null()).then_some(h) }) }).collect();
         if v.is_empty() { std::thread::sleep(Duration::from_millis(60)); return Some(asked); }
         for h in &v { asked.add(*h); }
-        if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, 0, 0); } } }
+        if i % 40 == 0 { for h in v { unsafe { PostMessageW(h, WM_CLOSE, if update { 0 } else { UNINSTALLING }, 0); } } }
         std::thread::sleep(Duration::from_millis(50));
     }
     None
@@ -198,12 +200,21 @@ fn erase_here(p: &Path, folder: bool) {
         CloseHandle(h);
     }
 }
+/// With `admin` nothing behind a link is even looked at, from the drive down.
+fn plain(home: &Path, admin: bool) -> bool { !admin || home.ancestors().collect::<Vec<_>>().iter().rev().all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir())) }
+/// Setups that were fetched for an update: an uninstalled Zakki has no use for them, and nothing would delete them.
+fn forget_updates(home: &Path, admin: bool) {
+    let dir = home.join("update");
+    if !plain(home, admin) || is_link(&dir) { return; }
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() { let n = f.file_name().to_string_lossy().into_owned(); if n.starts_with("Zakki-Setup-") && (n.ends_with(".exe") || n.ends_with(".exe.sig")) { erase(&f.path(), false, admin); } }
+    erase(&dir, true, admin);
+}
 /// Deletes the problem log, as nothing would empty it any more: its own files and their folder, never whatever else is there.
 /// With `admin` it follows no link at all. Without those rights, a linked `home` is one the person made, to have it on another drive.
-fn forget_problems(home: &Path, admin: bool) {
+/// False if a part of it is still there, held by another program.
+fn forget_problems(home: &Path, admin: bool) -> bool {
     let dir = home.join("Problems");
-    // From the drive down, so that nothing behind a link is even looked at.
-    if admin && !home.ancestors().collect::<Vec<_>>().iter().rev().all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir())) { return; }
+    if !plain(home, admin) { return true; }
     let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
     // Another program may be reading one of them, so this is tried for a second.
     for wait in [0, 100, 200, 300, 400] {
@@ -215,12 +226,14 @@ fn forget_problems(home: &Path, admin: bool) {
         for f in &v { erase(f, false, admin); }
         erase(&dir, true, admin);
         let theirs = || !linked && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some());
-        if !v.iter().any(|f| there(f)) && (!there(&dir) || theirs()) { return; }
+        if !v.iter().any(|f| there(f)) && (!there(&dir) || theirs()) { return true; }
     }
+    false
 }
 
-/// Notepad gets its place back first. Notes, settings and unsaved tabs stay. The problem log goes.
-pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static str> {
+/// Notepad gets its place back first. Notes, settings and unsaved tabs stay. The problem log goes, and so does an update
+/// that waits. What is left to say once it is done, if anything.
+pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, &'static str> {
     step(0);
     if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } }
     let asked = if p.live { Some(close_open(false).ok_or("Zakki is still open. Close it and try again.")?) } else { None };
@@ -240,9 +253,13 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<(), &'static s
     // Now that none can start any more, and once the last one has ended: it would write the log again.
     if let Some(a) = asked { a.wait(4000); }
     let admin = trouble::raised();
-    if let Some(h) = p.home.clone().or_else(|| own_home(admin)) { forget_problems(&h, admin); }
+    let mut said = "";
+    if let Some(h) = p.home.clone().or_else(|| own_home(admin)) {
+        forget_updates(&h, admin);
+        if !forget_problems(&h, admin) { said = "Zakki's list of problems couldn't be deleted, as another program has it open. It is in the Problems folder in %LOCALAPPDATA%\\Zakki, and you can delete it yourself."; }
+    }
     step(3);
-    Ok(())
+    Ok(said)
 }
 pub fn works(e: &Path) -> bool { os::run_out(e, "--check", 20_000) == Some(YES) }
 
@@ -310,7 +327,7 @@ pub fn from_args(a: &[String]) -> Option<i32> {
     let mode = if one == "--uninstall" { Mode::Remove } else if one == "--update" { Mode::Update } else if one == "--setup" || named { Mode::Install } else { return None };
     if has("--silent") {
         let p = Place::real();
-        return code(match mode { Mode::Remove => remove(&p, std::ptr::null_mut(), |_| {}), _ => install(&p, &std::env::current_exe().ok()?, None, works, |_| {}) }.is_ok());
+        return code(match mode { Mode::Remove => remove(&p, std::ptr::null_mut(), |_| {}).map(|_| ()), _ => install(&p, &std::env::current_exe().ok()?, None, works, |_| {}) }.is_ok());
     }
     scene::run(mode);
     Some(0)
@@ -346,7 +363,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p.exe()).unwrap(), "two");
         assert!(get(p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File").is_none());
         assert!(log.iter().all(|f| f.exists()), "installing and updating keep the log");
-        remove(&p, std::ptr::null_mut(), |_| {}).unwrap();
+        // An update that was fetched and waits.
+        let up = dir.join("home/update");
+        std::fs::create_dir_all(&up).unwrap();
+        for f in ["Zakki-Setup-9.9.9.exe", "Zakki-Setup-9.9.9.exe.sig"] { std::fs::write(up.join(f), "x").unwrap(); }
+        assert_eq!(remove(&p, std::ptr::null_mut(), |_| {}), Ok(""));
+        assert!(!up.exists(), "the waiting update goes too");
         assert!(!p.dir.exists() && !dir.join("a.lnk").exists() && get(p.entry(), "DisplayName").is_none() && get(p.k("Classes\\.txt\\OpenWithProgids"), "Zakki.File").is_none());
         assert!(!dir.join("home/Problems").exists() && !log.iter().any(|f| f.exists()) && left.iter().all(|f| f.exists()));
         std::fs::remove_dir_all(dir).unwrap();
@@ -441,13 +463,13 @@ mod tests {
             let hold = || std::fs::OpenOptions::new().read(true).share_mode(0).open(&log[0]).unwrap();
             let held = hold();
             let t = Instant::now();
-            forget_problems(&home, admin);
+            assert!(!forget_problems(&home, admin), "says what is left");
             assert!(t.elapsed() < Duration::from_secs(5) && log[0].exists() && !log[1..].iter().any(|f| f.exists()), "{admin}");
             drop(held);
             // One that is free again soon goes too.
             let held = hold();
             let t = std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(250)); drop(held); });
-            forget_problems(&home, admin);
+            assert!(forget_problems(&home, admin));
             t.join().unwrap();
             assert!(!home.join("Problems").exists() && left.iter().all(|f| f.exists()), "{admin}");
         }
