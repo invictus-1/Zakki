@@ -1,6 +1,10 @@
-<img src="docs/icon.png" width="96" alt="The Zakki icon: the character 記 on a red tile">
+![Zakki · A notebook for notes, text and code](docs/banner.svg)
 
 # 雑記 Zakki
+
+Write notes, edit text and read code in one small Windows app. A *zakki* (雑記) is a notebook for whatever comes to mind.
+
+[Install Zakki](#installing) · [Build with Rust](#building)
 
 > [!CAUTION]
 > **Zakki has no Windows code signature yet,** so Windows may warn you when you open it, and an antivirus may object. Never turn your antivirus off for Zakki. If you are unsure, wait for a signed release.
@@ -15,15 +19,13 @@
 
 **Want the whole suite?** [Get Seikatsu](https://github.com/invictus-1/Seikatsu/releases/latest): one installer for every app, and it keeps them up to date.
 
-A *zakki* (雑記) is a notebook for whatever comes to mind.
-
 ## What it does
 
 - **Typing never eats your text.** The Insert key can't switch on overtype unless you allow it, and pasting removes the broken characters that upset other editors, and says so.
 - **Notes that keep themselves.** Plain Markdown files in `Documents\Zakki`, or a folder you choose, saved as you type. Tasks, links, tags, tables and pictures, and a quick note over any app with Ctrl+Alt+N.
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
-- **Nothing is lost.** Every tab comes back after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
+- **Your tabs come back.** Every tab returns after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
 - **Light.** On our test PC it is on screen in about 70 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
 
 For notes:
@@ -120,7 +122,7 @@ Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` und
 
 When something goes wrong, Zakki writes down what, when and in which part of it: fixed sentences and numbers only, never the name of a file or note, or anything you type or search for. The list stays on your PC, and entries older than 30 days are removed. Settings, under Problems, shows all of it, copies it for when you ask for help, empties it, or turns it off.
 
-Looking for updates is all Zakki does on the network. Nothing about you, your PC or your files is sent.
+Looking for updates is all Zakki does on the network. Nothing about you, your PC or your files is sent. If you choose a shared or synced folder, its users or sync service may also have access.
 
 ## Part of the 生活 Suite
 

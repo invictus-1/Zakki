@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="292" viewBox="0 0 1280 292" role="img" aria-labelledby="title">
+  <title id="title">雑記 Zakki · A notebook for notes, text and code</title>
+  <defs>
+    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse"><path d="M38 0H0V38" fill="none" stroke="#a2bbac" stroke-width="2"/></pattern>
+    <linearGradient id="paper" x2="1" y2=".2"><stop stop-color="#f9fcf6"/><stop offset="1" stop-color="#e4eee4"/></linearGradient>
+    <linearGradient id="wood" x2="0" y2="1"><stop stop-color="#ffe7b5"/><stop offset=".55" stop-color="#f8d08b"/><stop offset="1" stop-color="#ba7b44"/></linearGradient>
+  </defs>
+  <rect width="1280" height="292" fill="url(#paper)"/>
+  <path d="M52 28v236m7-236v236" stroke="#bf6756"/>
+  <g font-family="Segoe UI, sans-serif">
+    <text x="100" y="158" font-size="98" font-weight="bold" fill="#182f3c">Zakki</text>
+    <text x="102" y="221" font-size="32" fill="#345b59">A notebook for notes, text and code</text>
+  </g>
+  <g transform="translate(735 32)">
+    <rect width="494" height="228" fill="url(#grid)" stroke="#90afa0"/>
+    <rect x="19" y="19" width="190" height="190" rx="7" fill="#f9fbf3" stroke="#9abaac"/>
+    <text x="113" y="140" text-anchor="middle" font-size="84" font-weight="bold" font-family="Yu Mincho, serif" fill="#193c52">雑記</text>
+  </g>
+  <g transform="translate(930 242) rotate(-36)">
+    <path d="M0 0 61-22h244l61 22-61 22H61Z" fill="url(#wood)" stroke="#694630"/>
+    <path d="M0 0 19-7V7Z" fill="#a32923"/><path d="M366 0 347-7V7Z" fill="#19426d"/>
+    <path d="M61-22h122v44H61l-8-14 8-15Z" fill="#be3f2e"/><path d="M183-22h122l8 14-8 15v15H183Z" fill="#296092"/>
+    <path d="M61-21H305l7 13H61Z" fill="white" opacity=".23"/><path d="M53 8h252v14H61Z" opacity=".27"/>
+    <path d="M177-22h12v44h-12Z" fill="url(#wood)"/>
+  </g>
+</svg>
