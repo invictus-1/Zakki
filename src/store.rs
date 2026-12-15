@@ -166,7 +166,7 @@ pub fn pack(d: &Doc, own: bool) -> String {
     // Words from a locked note are not for the list of tabs.
     let paints = if d.key.is_some() { &[][..] } else { &d.paints[..] };
     let t = d.disk.and_then(|t| t.0.duration_since(SystemTime::UNIX_EPOCH).ok().map(|s| format!("{}.{}.{}", s.as_secs(), s.subsec_nanos(), t.1))).unwrap_or_default();
-    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.clone(), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex), b(d.ro), d.color.to_string(), paints.iter().map(|p| format!("{}{}", p.1, p.0)).collect::<Vec<_>>().join("\u{1f}")].join("\t")
+    [d.id.to_string(), d.path.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned()), d.name.replace(['\t', '\r', '\n'], " "), LANGS[d.lang].id.into(), b(d.detected), b(d.auto), b(d.pinned), b(d.own_name), d.enc.key(), d.eol.name().into(), m.a.to_string(), m.h.to_string(), d.top.to_string(), d.off.to_string(), b(d.dirty()), b(own), d.tab.to_string(), b(d.spaces), d.marks.iter().take(500).map(|m| m.to_string()).collect::<Vec<_>>().join(","), t, b(d.hex), b(d.ro), d.color.to_string(), paints.iter().map(|p| format!("{}{}", p.1, p.0)).collect::<Vec<_>>().join("\u{1f}")].join("\t")
 }
 /// The document again, still without its text.
 pub fn unpack(l: &str) -> Option<(Doc, bool)> {
@@ -354,6 +354,19 @@ pub fn notes(old: &[Note]) -> Vec<Note> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_title_with_tabs_keeps_the_unsaved_text() {
+        let text = "# River\t夜\t🌙\nA change that is only in the tab.";
+        let mut d = Doc::new(text);
+        d.name = crate::app::App::name(&d);
+        d.set_dirty();
+        assert!(keep(&d));
+        let (mut next, own) = unpack(&pack(&d, true)).unwrap();
+        assert!(wake(&mut next, own));
+        assert_eq!(next.buf.all(), text);
+        assert!(next.dirty() && next.is_note());
+    }
+
     #[test]
     fn names_from_titles() {
         assert_eq!(["Things: to try?", "con", "a/b\\c", "  ..", "日本語のノート", "COM1.x"].map(file_name), ["Things to try", "con note", "a b c", "Note", "日本語のノート", "COM1.x note"]);
