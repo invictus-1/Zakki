@@ -100,6 +100,7 @@ fn afterwards(h: HWND, after: Vec<After>) {
     }
 }
 /// While a locked note is open, looks now and then whether the person is still there.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // The handle only goes to Windows, which checks it.
 pub fn guard(h: HWND, on: bool) { unsafe { if on { SetTimer(h, GUARD, 30_000, None); } else { KillTimer(h, GUARD); } } }
 fn redraw(h: HWND) { unsafe { InvalidateRect(h, null(), 0); } }
 /// After a key or a click: draw, and let the caret start its blink again.
@@ -433,6 +434,7 @@ fn wanted(text: &str, notepad: bool) -> (String, bool) {
     (out, wait)
 }
 /// Hands text to a window that is open already.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // The handle only goes to Windows, which checks it.
 pub fn send(to: HWND, what: usize, s: &str) -> bool {
     let u: Vec<u16> = s.encode_utf16().collect();
     let d = COPYDATASTRUCT { dwData: what, cbData: u.len() as u32 * 2, lpData: u.as_ptr() as *mut _ };
