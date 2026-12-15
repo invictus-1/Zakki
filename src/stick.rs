@@ -71,7 +71,14 @@ impl App {
     pub fn look_again(&mut self, sticks: bool) {
         if sticks { os::notes_again(); }
         if let (Some(s), true) = (&self.stick, sticks) {
-            match Stick::load(&s.file) { Some(n) => { self.stick.as_mut().unwrap().path = n.path.clone(); let d = self.d(); d.path = Some(n.path); } None => return self.after.push(After::Quit) }
+            match Stick::load(&s.file) {
+                Some(n) => { self.stick.as_mut().unwrap().path = n.path.clone(); let d = self.d(); d.path = Some(n.path); }
+                // Can't be read at this moment: it is still on the desktop.
+                None if s.file.exists() => {}
+                // Another window took it off the desktop, as it does when it locks the note. Whatever was typed here and is
+                // not in the note yet is not written in the open any more: the locked note has what that window had.
+                None => { let id = self.doc().id; let d = self.d(); d.gone = true; d.set_saved(); self.hush("changed", id); store::forget(id); return self.after.push(After::Quit) }
+            }
         }
         for i in 0..self.tabs.len() { if self.tabs[i].asleep.is_none() && self.tabs[i].d.path.as_ref().is_some_and(|p| store::in_notes(p)) { self.check(i); } }
         if self.stick.is_none() && !self.quick { self.read_notes(); }
@@ -97,5 +104,32 @@ impl App {
         // Only while the note can't be written is its text kept with the tabs. A copy left there would come back as a tab.
         let d = self.doc();
         if !d.dirty() && !d.gone && d.path.as_ref().is_some_and(|p| p.is_file()) && store::has_text(id) { store::forget(id); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Another window locks the note, and so takes it off the desktop: what was typed here and not written yet is not
+    /// written in the open, neither as the note again nor as a text kept with the tabs.
+    #[test]
+    fn a_note_locked_elsewhere_leaves_nothing_in_the_open() {
+        let p = os::notes().join(format!("Locked elsewhere {}.md", std::process::id()));
+        fs::create_dir_all(os::notes()).unwrap();
+        fs::write(&p, "# Plans\n\nTea at six").unwrap();
+        let s = Stick { file: dir().join(format!("locked {}.txt", std::process::id())), path: p.clone(), rect: None, hue: 2, top: true };
+        s.save();
+        let mut a = App::new(1.0, crate::store::Set { look: false, spell: false, git: false, ..Default::default() });
+        assert!(a.stick_up(s.clone()));
+        a.d().insert("Under the bridge", crate::doc::Why::Other);
+        // As `lock` does it, once the locked file is written.
+        drop_it(&p);
+        fs::remove_file(&p).unwrap();
+        a.look_again(true);
+        a.keep(true);
+        let id = a.doc().id;
+        assert!(!p.exists() && !store::has_text(id) && !s.file.exists());
+        let open = |d: PathBuf| fs::read_dir(d).into_iter().flatten().flatten().any(|f| fs::read_to_string(f.path()).is_ok_and(|t| t.contains("Under the bridge")));
+        assert!(!open(os::notes().to_path_buf()) && !open(os::home().join("tabs")), "nowhere in the open");
     }
 }
