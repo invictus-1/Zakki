@@ -569,6 +569,9 @@ mod tests {
         once.dedup();
         assert_eq!(once, [10, 11, 12, 13, 14, 17, 20, 21], "{c:?}");
         assert!(codes().contains(&(11, "Windows error 32".into())));
+        // The weekly backup, while the chosen folder of notes is on a drive that is away.
+        a.backed(home.join("backups").join("x.zip"), true, Err(std::io::ErrorKind::NotFound.into()));
+        assert!(a.told("backup", 0));
         fs::write(home.join("did-all"), "").unwrap();
         // As if it had crashed.
         std::process::exit(0);

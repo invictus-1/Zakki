@@ -100,6 +100,8 @@ impl App {
                 let text = format!("{n} file{} from your notes {} in “{}”.{lost}", if n == 1 { "" } else { "s" }, if n == 1 { "is" } else { "are" }, p.file_name().unwrap_or_default().to_string_lossy());
                 if self.set.backup { self.tell("backup", 0, bad > 0, text, &[("Show it", "backup-show")]); } else { self.tell("backup", 0, bad > 0, text, &[("Show it", "backup-show"), ("Do this every week", "backup-weekly")]); }
             }
+            // A chosen folder that isn't there is on a drive that is away, not empty.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !os::notes().is_dir() && os::notes() != os::first_notes() => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, format!("Your notes were not backed up: their folder can't be reached. Check that the drive with {} is connected.", os::notes().display()), &[("Choose another folder", "notes-place")]) }
             Err(e) if e.kind() == io::ErrorKind::NotFound && !files(os::notes()).iter().any(|_| true) => if !own { self.say("There are no notes to back up yet"); },
             Err(e) if e.kind() == io::ErrorKind::FileTooLarge => self.tell("backup", 0, true, "Your notes are too big for one zip file. Copy their folder instead.", &[("Show the folder", "notes-folder")]),
             Err(e) => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, format!("Your notes were not backed up: {}.", why(&e)), &[("Choose another folder", "backup-place")]) }
