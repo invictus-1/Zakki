@@ -19,13 +19,18 @@ pub const SIDE_LEAST: f32 = 176.0;
 pub const SIDE_MOST: f32 = 640.0;
 impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, bar: true, ask: true, styled: vec![], peek: true, hue: 0, backup: false, backup_to: None, backed: 0, theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, soft: true, as_note: vec![], look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 /// Each failed load gets its own recovery file, including when the first
-/// backup is busy. Only return success once all its bytes are on disk.
+/// backup is busy. Only return success once all its bytes are on disk. One that couldn't be written whole goes again,
+/// so a full disk doesn't leave a new half file at every save.
 fn save_unread(dir: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     for n in 1..=1000 {
         let name = if n == 1 { "settings (unread).txt".into() } else { format!("settings (unread {n}).txt") };
-        match fs::File::create_new(dir.join(name)) {
-            Ok(mut out) => { out.write_all(bytes)?; return out.sync_all(); }
+        match fs::File::create_new(dir.join(&name)) {
+            Ok(mut out) => {
+                let done = out.write_all(bytes).and_then(|_| out.sync_all());
+                if done.is_err() { drop(out); let _ = fs::remove_file(dir.join(&name)); }
+                return done;
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
