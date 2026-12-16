@@ -77,6 +77,8 @@ const SAID: usize = 7;
 const GUARD: usize = 8;
 const WM_SETTLE: u32 = WM_APP + 2;
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
+// Set once the window starts closing. Files sent to it then are refused, so the start that sent them opens its own window.
+thread_local! { static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 /// Runs `f` on the app, then does whatever it asked of the window. Window calls wait until the app
 /// is released, because Windows answers them by calling `proc` again.
@@ -349,7 +351,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         // From a second start, or the quick note. Any program can send this, so it only ever opens files or adds to the inbox.
         WM_COPYDATA if lp != 0 => {
             let d = &*(lp as *const COPYDATASTRUCT);
-            if !matches!(d.dwData, OPEN | INBOX) || d.lpData.is_null() || d.cbData > 8 << 20 { return 0; }
+            if !matches!(d.dwData, OPEN | INBOX) || d.lpData.is_null() || d.cbData > 8 << 20 || CLOSING.get() { return 0; }
             let u: Vec<u16> = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
             let s = String::from_utf16_lossy(&u);
             let ok = with(h, |a| if d.dwData == INBOX { quick::add(a, &s) } else { open_all(a, &s); true }) == Some(true);
@@ -383,10 +385,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return 0;
         }
         WM_QUERYENDSESSION => { with(h, |a| a.keep(true)); return 1; }
-        WM_ENDSESSION => { if wp != 0 { remember(h); with(h, |a| a.keep(true)); trouble::finish(); } return 0; }
+        WM_ENDSESSION => { if wp != 0 { CLOSING.set(true); remember(h); with(h, |a| a.keep(true)); trouble::finish(); } return 0; }
         WM_CLOSE => {
+            CLOSING.set(true);
             remember(h);
-            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true, false) = (a.up.clone(), a.set.by_itself, wp == setup::UNINSTALLING) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { redraw(h); return 0; }
+            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true, false) = (a.up.clone(), a.set.by_itself, wp == setup::UNINSTALLING) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { CLOSING.set(false); redraw(h); return 0; }
             DestroyWindow(h);
             return 0;
         }
@@ -536,6 +539,23 @@ unsafe fn on_screen(rect: [i32; 4], quick: bool, scale: f32) -> [i32; 4] {
     let (mut dx, mut dy) = (0, 0);
     let k = if GetDpiForMonitor(at, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 { dx as f32 / 96. } else { scale };
     if seen(rect, &m.rcWork, min(k), k) { rect } else { fit(rect, &m.rcWork, min(k)) }
+}
+
+#[test]
+fn a_closing_window_turns_files_away() {
+    let mut a = App::new(1.0, Default::default());
+    a.alone = true;
+    APP.with(|x| *x.borrow_mut() = Some(a));
+    let tabs = || with(null_mut(), |a| a.tabs.len()).unwrap();
+    let file = os::home().join("sent.txt");
+    std::fs::write(&file, "Tea at six.").unwrap();
+    let say = |what: usize| { let u: Vec<u16> = format!("file\t{}\n", file.display()).encode_utf16().collect(); let d = COPYDATASTRUCT { dwData: what, cbData: u.len() as u32 * 2, lpData: u.as_ptr() as *mut _ }; unsafe { proc(null_mut(), WM_COPYDATA, 0, &d as *const _ as LPARAM) } };
+    let before = tabs();
+    CLOSING.set(true);
+    assert_eq!((say(OPEN), say(INBOX), tabs()), (0, 0, before), "a closing window takes nothing");
+    CLOSING.set(false);
+    assert_eq!((say(OPEN), tabs()), (1, before + 1), "an open one takes the file");
+    APP.with(|x| x.borrow_mut().take());
 }
 
 #[test]
