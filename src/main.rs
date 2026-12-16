@@ -60,7 +60,7 @@ mod word;
 
 use app::{Act, After, App, Drag, Over, WM_DATA};
 use std::{cell::RefCell, path::PathBuf, ptr::{null, null_mut}, sync::atomic::Ordering::Relaxed};
-use windows_sys::{w, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::COPYDATASTRUCT, Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX}, Environment::GetCommandLineW, LibraryLoader::*, Threading::*}, UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::{Ime::*, KeyboardAndMouse::*}, Shell::*, WindowsAndMessaging::*}}};
+use windows_sys::{w, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{DataExchange::COPYDATASTRUCT, Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX}, Environment::GetCommandLineW, LibraryLoader::*, SystemInformation::GetTickCount, Threading::*}, UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::{Ime::*, KeyboardAndMouse::*}, Shell::*, WindowsAndMessaging::*}}};
 
 const CLASS: *const u16 = w!("ZakkiWindow");
 /// A test with a home of its own does not talk to the person's windows, nor they to it.
@@ -79,6 +79,14 @@ const WM_SETTLE: u32 = WM_APP + 2;
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 // Set once the window starts closing. Files sent to it then are refused, so the start that sent them opens its own window.
 thread_local! { static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+// A start can also get in just before that: what a program sends overtakes a close that is still waiting in line. Windows'
+// clock says when the last start was taken in, and when the person asked to close. If the start came after it, Zakki opens
+// again once it has closed, with what was sent, instead of leaving nobody there.
+thread_local! { static TAKEN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
+thread_local! { static ASKED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
+thread_local! { static AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+/// Whether the start came at the same time as the close or after it. Counted back from now, as the clock starts over after 49 days.
+fn overtook(taken: Option<u32>, asked: u32, now: u32) -> bool { taken.is_some_and(|t| now.wrapping_sub(t) <= now.wrapping_sub(asked)) }
 
 /// Runs `f` on the app, then does whatever it asked of the window. Window calls wait until the app
 /// is released, because Windows answers them by calling `proc` again.
@@ -96,7 +104,7 @@ fn afterwards(h: HWND, after: Vec<After>) {
                 After::Keep => { SetTimer(h, KEEP, 700, None); if with(h, |a| a.follow.is_some()) == Some(true) { SetTimer(h, FOLLOW, 1000, None); } }
                 After::Top(on) => { SetWindowPos(h, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
                 After::Full(on) => full(h, on),
-                After::Quit => { PostMessageW(h, WM_CLOSE, 0, 0); }
+                After::Quit => { ASKED.set(Some(GetMessageTime() as u32)); PostMessageW(h, WM_CLOSE, 0, 0); }
                 After::Call(f) => { f(h); redraw(h); }
             }
         }
@@ -354,6 +362,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if !matches!(d.dwData, OPEN | INBOX) || d.lpData.is_null() || d.cbData > 8 << 20 || CLOSING.get() { return 0; }
             let u: Vec<u16> = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
             let s = String::from_utf16_lossy(&u);
+            if d.dwData == OPEN { TAKEN.set(Some(GetTickCount())); }
             let ok = with(h, |a| if d.dwData == INBOX { quick::add(a, &s) } else { open_all(a, &s); true }) == Some(true);
             if d.dwData == OPEN { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } os::front(h, None); }
             redraw(h);
@@ -389,7 +398,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_CLOSE => {
             CLOSING.set(true);
             remember(h);
-            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); if let (app::Up::Ready(p), true, false) = (a.up.clone(), a.set.by_itself, wp == setup::UNINSTALLING) { if !std::mem::take(&mut a.leaving) { update::go(&p, false); } } true }) == Some(false) { CLOSING.set(false); redraw(h); return 0; }
+            let asked = ASKED.take().unwrap_or(GetMessageTime() as u32);
+            let again = wp != setup::UNINSTALLING && overtook(TAKEN.get(), asked, GetTickCount());
+            if with(h, |a| { if a.stick.is_some() { a.keep(true); return true; } if a.quick { return quick::finish(a); } a.keep(true); a.let_wait(None); a.stop_run(); AGAIN.set(again && !a.leaving); if let (app::Up::Ready(p), true, false) = (a.up.clone(), a.set.by_itself, wp == setup::UNINSTALLING) { if !std::mem::take(&mut a.leaving) { if update::go(&p, again) { AGAIN.set(false); } } } true }) == Some(false) { CLOSING.set(false); redraw(h); return 0; }
             DestroyWindow(h);
             return 0;
         }
@@ -559,6 +570,24 @@ fn a_closing_window_turns_files_away() {
 }
 
 #[test]
+fn a_start_that_overtakes_the_close_opens_zakki_again() {
+    let mut a = App::new(1.0, Default::default());
+    a.alone = true;
+    APP.with(|x| *x.borrow_mut() = Some(a));
+    let now = unsafe { GetTickCount() };
+    let open = || { let d = COPYDATASTRUCT { dwData: OPEN, cbData: 0, lpData: [0u16].as_ptr() as *mut _ }; unsafe { proc(null_mut(), WM_COPYDATA, 0, &d as *const _ as LPARAM) } };
+    let close = |asked: u32, how: usize| { ASKED.set(Some(asked)); unsafe { proc(null_mut(), WM_CLOSE, how, 0); } CLOSING.set(false); AGAIN.take() };
+    assert!(!close(now, 0), "nothing was sent");
+    assert_eq!(open(), 1);
+    assert!(close(now.wrapping_sub(50), 0), "closed first, and the start got in before it");
+    assert!(!close(now.wrapping_sub(50), setup::UNINSTALLING), "an uninstall never brings it back");
+    APP.with(|x| x.borrow_mut().take());
+    // Opened, then closed; and the same over the clock's end.
+    assert!(!overtook(Some(1000), 1300, 1310) && overtook(Some(1300), 1000, 1310) && !overtook(None, 1000, 1310));
+    assert!(!overtook(Some(u32::MAX - 5), 20, 30) && overtook(Some(20), u32::MAX - 5, 30));
+}
+
+#[test]
 fn a_window_stays_where_it_was_unless_it_is_lost() {
     let work = RECT { left: -1600, top: 40, right: 0, bottom: 900 };
     let min = (420, 260);
@@ -580,6 +609,7 @@ fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     show(quick, want, alone, stick);
     // Last of all, as what fails while closing belongs in the list too.
     trouble::finish();
+    if AGAIN.take() { if let Some(p) = std::env::current_exe().ok().and_then(|e| os::start(&e, "")) { unsafe { AllowSetForegroundWindow(p); } } }
 }
 fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     unsafe {
