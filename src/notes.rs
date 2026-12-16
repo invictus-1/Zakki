@@ -23,6 +23,118 @@ pub fn scan(text: &str) -> Scan {
     }
     o
 }
+// Keep the archive in this document. A locked note must never acquire a plaintext side file.
+// The numbers preserve original line slots. If the text has changed, restore at the block.
+const FINISHED: &str = "~~~zakki-finished-v1";
+fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+}
+pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(String, usize, Option<usize>), &'static str> {
+    let damaged = "The task archive was edited. Its contents are still in this note.";
+    if text.len() > 16 << 20 || text.as_bytes().iter().filter(|&&c| c == b'\n').take(500_001).count() > 500_000 {
+        return Err("This note is too large to archive tasks safely.");
+    }
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let clean = |i: usize| lines[i].trim_end_matches(['\r', '\n']);
+    let mut state = 0;
+    let mut archive = None;
+    let mut done = vec![];
+    for (i, line) in lines.iter().enumerate() {
+        let s = clean(i);
+        if state == 0 && s == FINISHED { archive = Some(i); }
+        if md::kind(s, state).0 == md::Line::Task(true) && day::again(s).is_none() {
+            // Do not detach indented children from their parent.
+            let indent = s.len() - s.trim_start().len();
+            if !lines.get(i + 1).is_some_and(|next| !next.trim().is_empty() && next.len() - next.trim_start().len() > indent) {
+                done.push((i, *line));
+            }
+        }
+        state = md::next(s, state);
+    }
+    if restore {
+        let start = archive.ok_or("No archived tasks in this note.")?;
+        let end = (start + 1..lines.len()).find(|&i| clean(i) == "~~~").ok_or(damaged)?;
+        let meta = lines.get(start + 1).ok_or(damaged)?.trim_end();
+        let (stamp, gap) = meta.split_once(' ').ok_or(damaged)?;
+        let stamp = u64::from_str_radix(stamp, 16).map_err(|_| damaged)?;
+        let sep = match gap { "0" => "", "1" => "\n", "2" => "\r\n", _ => return Err(damaged) };
+        let mut rows = vec![];
+        for i in start + 2..end {
+            let mut parts = clean(i).splitn(3, ' ');
+            let slot = parts.next().and_then(|s| s.parse::<usize>().ok()).ok_or(damaged)?;
+            let eol = match parts.next() { Some("0") => "", Some("1") => "\n", Some("2") => "\r\n", _ => return Err(damaged) };
+            let task = parts.next().ok_or(damaged)?;
+            if md::kind(task, 0).0 != md::Line::Task(true) { return Err(damaged); }
+            rows.push((slot, task, eol));
+        }
+        if rows.is_empty() { return Err(damaged); }
+        if start == 0 || clean(start - 1) != "## Finished tasks" { return Err(damaged); }
+        let before = lines[..start - 1].concat();
+        let after = lines[end + 1..].concat();
+        let body = before.strip_suffix(sep).filter(|b| fingerprint(b) == stamp && after.is_empty());
+        let mut out = String::new();
+        if let Some(body) = body {
+            let mut rest = body.split_inclusive('\n');
+            let mut at = 0;
+            for &(slot, s, eol) in &rows {
+                if slot < at { return Err(damaged); }
+                while at < slot { out.push_str(rest.next().ok_or(damaged)?); at += 1; }
+                out.push_str(s);
+                out.push_str(eol);
+                at += 1;
+            }
+            out.extend(rest);
+        } else {
+            out = before;
+            for &(_, task, _) in &rows { out.push_str(task); out.push_str(nl); }
+            out.push_str(&after);
+        }
+        return Ok((out, rows.len(), None));
+    }
+    if state != 0 { return Err("Close the code block first. Nothing was moved."); }
+    if done.is_empty() { return Err("No finished tasks to move. Recurring tasks and parents with indented lines stay."); }
+    let mut out = String::new();
+    let mut it = done.iter().peekable();
+    for (i, line) in lines.iter().enumerate() {
+        if it.peek().is_some_and(|x| x.0 == i) { it.next(); } else { out.push_str(line); }
+    }
+    let gap = if out.ends_with('\n') { "" } else { nl };
+    let stamp = fingerprint(&out);
+    out.push_str(gap);
+    let fold = out.lines().count();
+    out += &format!("## Finished tasks{nl}{FINISHED}{nl}{stamp:x} {}{nl}", gap.len());
+    for &(slot, raw) in &done {
+        let s = raw.trim_end_matches(['\r', '\n']);
+        if !matches!(&raw[s.len()..], "" | "\n" | "\r\n") { return Err("Check the line endings before moving tasks."); }
+        out += &format!("{slot} {} {s}{nl}", raw.len() - s.len());
+    }
+    out += "~~~";
+    out += nl;
+    Ok((out, done.len(), Some(fold)))
+}
+
+#[test]
+fn finished_tasks_round_trip() {
+    let text = "# List\r\n- [x] 日本語\r\n- [ ] keep\n~~~txt\n- [x] sample\n~~~\n- [X] done\n- [x] done";
+    let (short, n, _) = finished_tasks(text, "\r\n", false).unwrap();
+    assert_eq!(n, 3);
+    assert!(short.starts_with("# List\r\n- [ ] keep\n~~~txt\n- [x] sample\n~~~\n"));
+    assert_eq!(finished_tasks(&short, "\r\n", true).unwrap().0, text);
+    let edited = format!("New\n{short}Tail");
+    let full = finished_tasks(&edited, "\n", true).unwrap().0;
+    assert!(full.starts_with("New\n") && full.ends_with("- [X] done\n- [x] done\nTail"));
+    assert!(finished_tasks(&short.replace("~~~zakki-finished-v1", "~~~other"), "\n", true).is_err());
+    assert!(finished_tasks("- [x] parent\n  - [ ] child", "\n", false).is_err());
+    assert!(finished_tasks("- [x] done\n~~~txt", "\n", false).is_err());
+    let batch = format!("- [x] later\n{short}");
+    let (twice, _, _) = finished_tasks(&batch, "\n", false).unwrap();
+    assert_eq!(finished_tasks(&twice, "\n", true).unwrap().0, batch);
+    assert!(finished_tasks("- [x] read @every day", "\n", false).is_err());
+    assert_eq!(scan(&short).tasks.len(), 1);
+    let (one, _, _) = finished_tasks("- [x] last", "\n", false).unwrap();
+    assert_eq!(finished_tasks(&one, "\n", true).unwrap().0, "- [x] last");
+}
+
 /// The places where a text links to a note that has another name now.
 fn relinked(text: &str, old: &str, new: &str) -> Vec<(Range<usize>, String)> {
     let (mut v, mut st, mut at) = (vec![], 0, 0);

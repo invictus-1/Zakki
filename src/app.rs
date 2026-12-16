@@ -898,7 +898,7 @@ impl App {
     }
     pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
         let ids: &[&str] = match name {
-            "Notes" => &["today", "calendar", "tasks", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost", "drafts", "backup", "notes-place"],
+            "Notes" => &["today", "calendar", "tasks", "clear-finished", "restore-finished", "tags", "inbox", "-", "template", "template-keep", "table", "rename", "links", "-", "stick", "-", "lock", "unlock", "lock-now", "lock-off", "-", "lost", "drafts", "backup", "notes-place"],
             "File" => &["new", "open", "open-folder", "add-folder", "-", "save", "save-as", "save-all", "reload", "rename", "timeline", "-", "print", "reveal", "copy-path", "delete-file", "-", "close", "close-others", "close-saved", "reopen"],
             "Edit" => &["undo", "redo", "-", "cut", "copy", "paste", "paste-exact", "paste-old", "all", "-", "date", "same-next", "same-all", "bracket", "words", "snippet", "snippets", "sum", "hint", "chars"],
             "Lines" => &["duplicate", "join", "split", "line-up", "line-down", "delete-line", "comment", "-", "sort", "sort-down", "sort-number", "reverse", "dedupe", "no-empty", "trim", "number", "column", "hide"],

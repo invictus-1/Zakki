@@ -14,7 +14,7 @@ const STARTED: &str = "Zakki writes down problems from now on.";
 const STOPPED: &str = "Nothing is written down any more, and the list is empty.";
 /// What changes the text, so a read-only tab says no to it.
 const LICENCE: &str = "Licence";
-const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "mark-menu", "remind", "remind-when", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut"];
+const CHANGES: &[&str] = &["undo", "redo", "cut", "duplicate", "delete-line", "cut-line", "join", "split", "line-up", "line-down", "swap-line", "line-above", "line-below", "comment", "indent", "unindent", "upper", "lower", "title", "sentence", "swap", "sort", "sort-down", "sort-number", "sort-length", "reverse", "dedupe", "no-empty", "trim", "trim-both", "tabs-to-spaces", "spaces-to-tabs", "number", "hidden", "format", "sheet-sort", "sheet-sort-down", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "mark-menu", "remind", "remind-when", "task", "list", "heading", "date", "day", "base64", "unbase64", "url", "unurl", "match-cut", "match-keep", "column", "table", "hex-add", "hex-cut", "clear-finished", "restore-finished"];
 const QUICK: &[&str] = &["undo", "redo", "cut", "copy", "paste", "paste-exact", "all", "duplicate", "delete-line", "cut-line", "copy-line", "line-up", "line-down", "join", "bold", "italic", "underline", "strike", "mono", "link-web", "highlight", "task", "list", "heading", "date", "day", "upper", "lower", "same-next", "same-all", "bigger", "smaller", "normal", "hidden", "table", "stick-off", "stick-open", "stick-hue"];
 
 impl App {
@@ -317,6 +317,21 @@ impl App {
             "past-clear" => self.tell("clear", 0, true, "This deletes every earlier version and every deleted note that Zakki keeps. Your files and notes stay as they are.", &[("Delete them", "past-clear-now")]),
             "past-clear-now" => { let ok = crate::past::clear(); self.hush("clear", 0); self.say(if ok { "All earlier versions are deleted" } else { "Some could not be deleted" }); }
             "warn-off" => { self.set.warn = false; self.set.save(); self.hush("held", doc); self.run("paste"); }
+            "clear-finished" | "restore-finished" => {
+                let d = self.doc();
+                if !d.dresses() || d.part || d.locked || d.ro || d.huge() || d.hex || d.brief || d.sift.is_some() {
+                    return self.say("Open an editable note or text file first.");
+                }
+                let restore = id == "restore-finished";
+                let (text, count, fold) = match crate::notes::finished_tasks(&d.buf.all(), d.eol.str(), restore) {
+                    Ok(result) => result, Err(why) => return self.say(why),
+                };
+                let d = self.d();
+                let caret = fold.and_then(|n| text.match_indices('\n').nth(n.saturating_sub(1)).map(|(a, _)| a + 1)).unwrap_or(0);
+                d.apply(vec![(0..d.buf.len(), text)], Then::At(vec![Sel::at(caret)]), Why::Other);
+                if let Some(line) = fold { d.folds.push((line, d.buf.lines() - 2)); d.folds.sort(); }
+                self.say(format!("{} {} in this note. Ctrl+Z to undo.", if restore { "Restored" } else { "Archived" }, many(count, "task")));
+            }
             "tasks" | "calendar" => { self.set.side = true; self.month = 0; self.act(Act::Panel(if id == "tasks" { 4 } else { 5 })); }
             "tags" => if self.tags().is_empty() { self.say("No tags yet. Write #home in a note to make one."); } else { self.pal(Pal::Tags, ""); },
             "template" => self.pal(Pal::Templates, ""),

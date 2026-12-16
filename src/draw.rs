@@ -567,6 +567,17 @@ impl App {
                 }
             }
             4 => {
+                let off = !self.doc().dresses() || self.doc().locked || self.doc().ro || self.doc().part;
+                let label = format!("In {}", self.doc().name);
+                self.cv.text(CAPTION, q.top(self.cv.px(21.0)), t.ink_muted, &label);
+                let h = self.cv.px(29.0);
+                let mut row = q.top(h);
+                let a = self.button_w("Clear finished");
+                let b = self.button_w("Restore");
+                let first = if row.w >= a + b + self.cv.px(4.0) { row.lead(a) } else { let wide = row; row = q.top(h); wide };
+                self.button(first, "Clear finished", Act::Do("clear-finished"), Plain, off);
+                self.button(row, "Restore", Act::Do("restore-finished"), Ghost, off);
+                q.top(self.cv.px(8.0));
                 let v = self.tasks();
                 let now = crate::day::now();
                 let h = self.cv.px(46.0);
