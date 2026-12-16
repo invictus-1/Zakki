@@ -29,9 +29,12 @@ const FINISHED: &str = "~~~zakki-finished-v1";
 fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
 }
+fn archive_fits(text: &str) -> bool {
+    text.len() <= 16 << 20 && text.as_bytes().iter().filter(|&&c| c == b'\n').take(500_001).count() <= 500_000
+}
 pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(String, usize, Option<usize>), &'static str> {
     let damaged = "The task archive was edited. Its contents are still in this note.";
-    if text.len() > 16 << 20 || text.as_bytes().iter().filter(|&&c| c == b'\n').take(500_001).count() > 500_000 {
+    if !archive_fits(text) {
         return Err("This note is too large to archive tasks safely.");
     }
     let lines: Vec<_> = text.split_inclusive('\n').collect();
@@ -110,6 +113,8 @@ pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(Str
     }
     out += "~~~";
     out += nl;
+    // Leave enough space for Restore to read the complete batch.
+    if !archive_fits(&out) { return Err("The task archive would make this note too large. Nothing was moved."); }
     Ok((out, done.len(), Some(fold)))
 }
 
@@ -131,6 +136,9 @@ fn finished_tasks_round_trip() {
     assert_eq!(finished_tasks(&twice, "\n", true).unwrap().0, batch);
     assert!(finished_tasks("- [x] read @every day", "\n", false).is_err());
     assert_eq!(scan(&short).tasks.len(), 1);
+    let near_limit = format!("- [x] last\n{}", "a".repeat((16 << 20) - 12));
+    assert!(archive_fits(&near_limit));
+    assert!(finished_tasks(&near_limit, "\n", false).is_err());
     let (one, _, _) = finished_tasks("- [x] last", "\n", false).unwrap();
     assert_eq!(finished_tasks(&one, "\n", true).unwrap().0, "- [x] last");
 }

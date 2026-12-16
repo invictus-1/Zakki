@@ -322,6 +322,7 @@ impl App {
                 if !d.dresses() || d.part || d.locked || d.ro || d.huge() || d.hex || d.brief || d.sift.is_some() {
                     return self.say("Open an editable note or text file first.");
                 }
+                if d.buf.len() > 16 << 20 { return self.say("This note is too large to archive tasks safely."); }
                 let restore = id == "restore-finished";
                 let (text, count, fold) = match crate::notes::finished_tasks(&d.buf.all(), d.eol.str(), restore) {
                     Ok(result) => result, Err(why) => return self.say(why),
