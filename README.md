@@ -33,7 +33,7 @@ For notes:
 
 - **Sticky notes.** Alt+S puts a note on the desktop, where it stays on top. It comes back after a restart. When locking a note, Zakki saves and closes its sticky first. If both windows have unsaved edits, resolve them before locking.
 - **Pictures.** Paste a screenshot into a note, or drop a picture on it.
-- **Tasks.** Alt+Shift+T lists the open tasks of all your notes, to tick off there.
+- **Tasks.** Alt+T makes a task. Alt+Shift+T lists open tasks from all your notes. **Clear finished** moves checked tasks from the current note into a folded section at the end. Recurring tasks and tasks with indented lines beneath them stay in place. **Restore** brings back the last batch, still checked. If you edited the note in the meantime, look for the tasks where the archive was. Ctrl+Z undoes either action.
 - **Reminders.** Write `@tomorrow 9:00` or `@friday` in a note, and a small card reminds you, even when Zakki is closed. `@every monday 9:00` comes back each week. Or press Alt+R and type `5` for five minutes from now. “10 min”, “1 hour” and “Tomorrow” put a reminder off. This needs Zakki to be installed.
 - **Calendar.** Alt+Shift+C shows the month. Click a day to open its note, or right-click it to add a note, a task or a reminder.
 - **Peek at a link.** Rest the mouse on a link to see the first lines of that note, or where a web address really goes. Zakki warns you when a link names one site and opens another. Peeking opens and downloads nothing, and locked notes stay hidden.
@@ -139,7 +139,7 @@ Zakki is one of the apps in the 生活 Suite. [**Seikatsu**](https://github.com/
 
 ## Building
 
-Rust with the MSVC tools: `cargo build --release`. `tools/release.sh` makes a signed setup, and needs the secret key.
+Use Rust with the MSVC tools and run `cargo build --release`. In Git Bash, `tools/release.sh` builds the setup and prints its SHA-256 hash. The maintainer signs it separately before publishing.
 
 ## Licence
 
