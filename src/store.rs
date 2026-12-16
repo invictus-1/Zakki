@@ -405,12 +405,17 @@ fn protect_draft(id: u64) -> io::Result<()> {
     fs::File::open(&from)?.take(enc::BIG + 1).read_to_end(&mut b)?;
     if b.is_empty() || b.len() as u64 > enc::BIG || std::str::from_utf8(&b).is_err() { return Err(bad()); }
     let to = dir.join(draft_name(id, &b));
+    let same = || draft_text(&to).is_some_and(|t| t.as_bytes() == b);
+    // A copy cut short, by a full disk or a crash, would never be listed and would keep its name taken: it goes.
+    if !same() && ordinary(&to, false) { fs::remove_file(&to)?; }
     match fs::File::create_new(&to) {
-        Ok(mut file) => { file.write_all(&b)?; file.sync_all()?; }
+        Ok(mut file) => {
+            if let Err(e) = file.write_all(&b).and_then(|_| file.sync_all()) { drop(file); let _ = fs::remove_file(&to); return Err(e); }
+        }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e),
     }
-    if !draft_text(&to).is_some_and(|t| t.as_bytes() == b) { return Err(bad()); }
+    if !same() { return Err(bad()); }
     FOUND.store(true, Relaxed);
     Ok(())
 }
@@ -439,6 +444,11 @@ fn round_two_recovery_is_separate_and_repeatable() {
     assert!(keep(&d));
     protect_draft(id).unwrap();
     protect_draft(id).unwrap();
+    // A copy that was cut short is made again.
+    let whole = recovered_dir().join(draft_name(id, d.buf.all().as_bytes()));
+    fs::write(&whole, "# The lan").unwrap();
+    protect_draft(id).unwrap();
+    assert_eq!(fs::read_to_string(&whole).unwrap(), d.buf.all());
     let files = drafts();
     let matches: Vec<_> = files.iter().filter(|(_,p,_)| draft_id(p) == Some(id)).collect();
     assert_eq!(matches.len(), 1);
