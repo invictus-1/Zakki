@@ -503,6 +503,57 @@ fn main() {
     window(false, want, unsafe { !FindWindowW(class(), null()).is_null() }, None);
 }
 
+/// How much of a rectangle lies on an area.
+fn shared([x, y, w, h]: [i32; 4], r: &RECT) -> i64 {
+    let (right, bottom) = (x.saturating_add(w).min(r.right), y.saturating_add(h).min(r.bottom));
+    let (a, b) = (right.saturating_sub(x.max(r.left)), bottom.saturating_sub(y.max(r.top)));
+    if a <= 0 || b <= 0 { 0 } else { a as i64 * b as i64 }
+}
+/// A remembered window stays where it was when most of it, or enough of its title to drag it by, is on the screen.
+/// Windows' frames have invisible borders of a few pixels, so one put against an edge always sticks out a little.
+fn seen(rect: [i32; 4], work: &RECT, min: (i32, i32), k: f32) -> bool {
+    let [x, y, w, h] = rect;
+    if w < min.0 || h < min.1 { return false; }
+    let title = [x, y, w, (30. * k) as i32];
+    shared(rect, work) * 2 >= w as i64 * h as i64 || shared(title, work) >= (w.min((120. * k) as i32) as i64) * title[3] as i64
+}
+/// In the middle of the work area, no bigger than it.
+fn fit([_, _, w, h]: [i32; 4], work: &RECT, min: (i32, i32)) -> [i32; 4] {
+    let (width, height) = ((work.right - work.left).max(1), (work.bottom - work.top).max(1));
+    let (w, h) = (w.max(min.0).min(width), h.max(min.1).min(height));
+    [work.left + (width - w) / 2, work.top + (height - h) / 2, w, h]
+}
+/// Where a remembered window goes: where it was, or on the nearest screen when that one is gone or it is off it.
+/// `quick` is any small window: the quick note, or a note on the desktop.
+unsafe fn on_screen(rect: [i32; 4], quick: bool, scale: f32) -> [i32; 4] {
+    let min = |s: f32| if quick { ((240. * s) as i32, (140. * s) as i32) } else { ((420. * s) as i32, (260. * s) as i32) };
+    if rect[0] == CW_USEDEFAULT { return rect; }
+    let mut m: MONITORINFO = std::mem::zeroed();
+    m.cbSize = size_of::<MONITORINFO>() as u32;
+    let r = RECT { left: rect[0], top: rect[1], right: rect[0].saturating_add(rect[2]), bottom: rect[1].saturating_add(rect[3]) };
+    let at = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+    if GetMonitorInfoW(at, &mut m) == 0 { return rect; }
+    let (mut dx, mut dy) = (0, 0);
+    let k = if GetDpiForMonitor(at, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) == 0 { dx as f32 / 96. } else { scale };
+    if seen(rect, &m.rcWork, min(k), k) { rect } else { fit(rect, &m.rcWork, min(k)) }
+}
+
+#[test]
+fn a_window_stays_where_it_was_unless_it_is_lost() {
+    let work = RECT { left: -1600, top: 40, right: 0, bottom: 900 };
+    let min = (420, 260);
+    // Wholly on, and against the left, right and bottom edges with Windows' invisible borders sticking out.
+    for rect in [[-1500, 80, 1200, 710], [-1607, 80, 800, 600], [-793, 80, 800, 600], [-1200, 307, 800, 600]] { assert!(seen(rect, &work, min, 1.), "{rect:?}"); }
+    // Mostly off, but its title can still be dragged; and most of it on, with only its edge off.
+    assert!(seen([-150, 100, 800, 600], &work, min, 1.) && seen([-1300, 500, 800, 600], &work, min, 1.));
+    // Lost: off the screen, above it, too small or nonsense.
+    for rect in [[200, 80, 500, 400], [-800, -700, 500, 400], [-800, 100, 1, 1], [-600, 100, i32::MAX, i32::MIN], [-60, 100, 800, 600]] {
+        assert!(!seen(rect, &work, min, 1.), "{rect:?}");
+        assert!(seen(fit(rect, &work, min), &work, min, 1.));
+    }
+    assert_eq!(fit([5000, 5000, 3000, 300], &work, min), [-1600, 320, 1600, 300]);
+}
+
 /// `quick` is any small window: the quick note, or with `stick` a note on the desktop.
 fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
     trouble::start(!quick);
@@ -528,7 +579,8 @@ fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
         if let Some(s) = stick { a.active = false; if !a.stick_up(s) { return; } } else if quick { quick::begin(&mut a); } else { let s = if alone { String::new() } else { store::session() }; a.restore(&s); open_all(&mut a, &want); }
         let (rect, max, top) = (if let Some(s) = &stuck { s.rect } else { a.set.rect }, a.set.max, a.set.top);
         let p = |v: f32| (v * scale) as i32;
-        let [x, y, w, t] = if stuck.is_some() { rect.unwrap_or_else(|| stick::place(p(280.0), p(240.0))) } else if quick { quick::place(p(360.0), p(248.0)) } else { rect.unwrap_or([CW_USEDEFAULT, 0, p(1180.0), p(760.0)]) };
+        let requested = if stuck.is_some() { rect.unwrap_or_else(|| stick::place(p(280.0), p(240.0))) } else if quick { quick::place(p(360.0), p(248.0)) } else { rect.unwrap_or([CW_USEDEFAULT, 0, p(1180.0), p(760.0)]) };
+        let [x, y, w, t] = if !quick || stuck.is_some() { on_screen(requested, quick, scale) } else { requested };
         let style = if quick { WS_POPUP | WS_THICKFRAME | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW };
         APP.with(|x| *x.borrow_mut() = Some(a));
         let h = CreateWindowExW(if quick && stuck.is_none() || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, if stuck.is_some() { w!("Sticky note") } else if quick { w!("Quick note") } else { w!("Zakki") }, style, x, y, w, t, null_mut(), null_mut(), me, null());
@@ -541,6 +593,7 @@ fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
         // The frame is worked out again now that the top belongs to the window.
         SetWindowPos(h, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
         // Sticky notes come back by themselves, so they never take the keyboard.
+        // Never minimized, however it was left: Zakki is only ever started by hand or to open a file. Maximized if it was.
         if stuck.is_some() { ShowWindow(h, SW_SHOWNOACTIVATE); } else { os::front(h, Some(if max && !quick { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL })); }
         UpdateWindow(h);
         if stuck.is_none() { busy(h); }
