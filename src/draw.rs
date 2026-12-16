@@ -575,8 +575,14 @@ impl App {
                 let a = self.button_w("Clear finished");
                 let b = self.button_w("Restore");
                 let first = if row.w >= a + b + self.cv.px(4.0) { row.lead(a) } else { let wide = row; row = q.top(h); wide };
-                self.button(first, "Clear finished", Act::Do("clear-finished"), Plain, off);
-                self.button(row, "Restore", Act::Do("restore-finished"), Ghost, off);
+                // Each is grey with nothing to do: no ticked task, or nothing archived. Worked out once for each change.
+                let (id, rev) = (self.doc().id, self.doc().rev);
+                if !off && (self.finished.0, self.finished.1) != (id, rev) {
+                    let (text, nl) = (self.doc().buf.all(), self.doc().eol.str());
+                    self.finished = (id, rev, crate::notes::finished_tasks(&text, nl, false).is_ok(), crate::notes::finished_tasks(&text, nl, true).is_ok());
+                }
+                self.button(first, "Clear finished", Act::Do("clear-finished"), Plain, off || !self.finished.2);
+                self.button(row, "Restore", Act::Do("restore-finished"), Ghost, off || !self.finished.3);
                 q.top(self.cv.px(8.0));
                 let v = self.tasks();
                 let now = crate::day::now();
