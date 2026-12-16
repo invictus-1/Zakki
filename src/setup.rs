@@ -164,7 +164,11 @@ const LOG: [&str; 3] = ["problems.txt", "problems.tmp", "open.txt"];
 /// Where this person's Zakki keeps its settings and the problem log. An administrator goes by what Windows itself says: any
 /// program can change the person's variables, and so lead an uninstaller with more rights to files that aren't Zakki's.
 fn own_home(admin: bool) -> Option<PathBuf> {
-    if !admin { return Some(os::home().into()); }
+    if !admin {
+        // Computing the path here must not create a directory through a link.
+        return std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(p).ok())
+            .unwrap_or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Zakki")));
+    }
     if std::env::var_os("ZAKKI_HOME").is_some() { return None; }
     use windows_sys::Win32::{Security::TOKEN_QUERY, System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32}};
     unsafe {
@@ -201,7 +205,7 @@ fn erase_here(p: &Path, folder: bool) {
     }
 }
 /// With `admin` nothing behind a link is even looked at, from the drive down.
-fn plain(home: &Path, admin: bool) -> bool { !admin || home.ancestors().collect::<Vec<_>>().iter().rev().all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir())) }
+fn plain(home: &Path, _admin: bool) -> bool { removal_root(home) }
 /// Setups that were fetched for an update: an uninstalled Zakki has no use for them, and nothing would delete them.
 fn forget_updates(home: &Path, admin: bool) {
     let dir = home.join("update");
@@ -210,7 +214,7 @@ fn forget_updates(home: &Path, admin: bool) {
     erase(&dir, true, admin);
 }
 /// Deletes the problem log, as nothing would empty it any more: its own files and their folder, never whatever else is there.
-/// With `admin` it follows no link at all. Without those rights, a linked `home` is one the person made, to have it on another drive.
+/// Neither mode may follow a redirected home.
 /// False if a part of it is still there, held by another program.
 fn forget_problems(home: &Path, admin: bool) -> bool {
     let dir = home.join("Problems");
@@ -234,6 +238,11 @@ fn forget_problems(home: &Path, admin: bool) -> bool {
 /// Notepad gets its place back first. Notes, settings and unsaved tabs stay. The problem log goes, and so does an update
 /// that waits. What is left to say once it is done, if anything.
 pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, &'static str> {
+    let admin = trouble::raised();
+    let data = p.home.clone().or_else(|| own_home(admin));
+    if !removal_root(&p.dir) || data.as_ref().is_none_or(|d| !removal_root(&d.join("Problems")) || !removal_root(&d.join("update"))) {
+        return Err("The program or data folder is linked or unreadable. Nothing was removed.");
+    }
     step(0);
     if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } }
     let asked = if p.live { Some(close_open(false).ok_or("Zakki is still open. Close it and try again.")?) } else { None };
@@ -252,9 +261,8 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, 
     os::reg_drop(HKEY_CURRENT_USER, &p.entry());
     // Now that none can start any more, and once the last one has ended: it would write the log again.
     if let Some(a) = asked { a.wait(4000); }
-    let admin = trouble::raised();
     let mut said = "";
-    if let Some(h) = p.home.clone().or_else(|| own_home(admin)) {
+    if let Some(h) = data {
         forget_updates(&h, admin);
         if !forget_problems(&h, admin) { said = "Zakki's list of problems couldn't be deleted, as another program has it open. It is in the Problems folder in %LOCALAPPDATA%\\Zakki, and you can delete it yourself."; }
     }
@@ -442,7 +450,7 @@ mod tests {
             std::fs::remove_dir_all(&home).unwrap();
             junction(&home, &other);
             forget_problems(&home, admin);
-            assert!(if admin { whole() } else { !log.iter().any(|f| f.exists()) }, "{admin}");
+            assert!(whole(), "{admin}");
         }
         // Put there after the look from the drive down, it still doesn't lead an administrator away.
         let way = d.join("home true");
@@ -502,5 +510,41 @@ mod tests {
         assert_eq!(after_me("\"z k.exe\"  a.txt"), ("a.txt", false));
         assert_eq!(after_me("z.exe"), ("", false));
         assert!(from_args(&["z".into(), "--notepad".into(), "x".into(), "--uninstall".into()]).is_none());
+    }
+}
+
+/// Check before closing the app, changing registration or removing any shortcuts.
+/// A missing leaf is normal. An unreadable or redirected ancestor is not.
+fn removal_root(root: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    removal_chain(root, |p| match std::fs::symlink_metadata(p) {
+        Ok(m) => m.is_dir() && m.file_attributes() & 0x400 == 0,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    })
+}
+fn removal_chain(root: &std::path::Path, check: impl FnMut(&std::path::Path) -> bool) -> bool {
+    use std::path::{Component, Prefix};
+    root.is_absolute() && matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        && root.file_name().is_some()
+        && !root.to_string_lossy().split(['/', '\\']).skip(1).any(|s| s.contains(':') || s.ends_with([' ', '.']))
+        && root.ancestors().collect::<Vec<_>>().into_iter().rev().all(check)
+}
+
+#[test]
+fn both_modes_stop_before_a_linked_root() {
+    use std::path::Path;
+    let root = Path::new(r"Q:\Sample\Books\Local");
+    assert!(removal_chain(root, |_| true));
+    for denied in root.ancestors() {
+        let mut reached = false;
+        assert!(!removal_chain(root, |p| {
+            assert!(!reached);
+            reached = p == denied;
+            !reached
+        }));
+        assert!(reached);
+    }
+    for bad in [r"relative", r"Q:\Sample\..\Local", r"Q:\Sample. \Local", r"Q:\", r"\\server\share\App"] {
+        assert!(!removal_chain(Path::new(bad), |_| true));
     }
 }
