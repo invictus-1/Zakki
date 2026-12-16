@@ -18,17 +18,12 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Line {
 /// Its shapes, back to front, in the icon's own units.
 pub fn shapes() -> Vec<(Vec<Line>, Paint)> {
     let ring = |y: f32| (vec![rounded(6.0, y, 14.0, 6.0, 3.0)], Paint::Flat(0xfff3d9));
-    // The turned-up corner: M36 57 L52 42 V53 Q52 57 48 57 Z
-    let mut fold = vec![(36.0, 57.0), (52.0, 42.0), (52.0, 53.0)];
-    for s in 1..=6 { let t = s as f32 / 6.0; let u = 1.0 - t; fold.push((u * u * 52.0 + 2.0 * u * t * 52.0 + t * t * 48.0, u * u * 53.0 + 2.0 * u * t * 57.0 + t * t * 57.0)); }
-    fold.push((36.0, 57.0));
     vec![
         (vec![rounded(0.0, 0.0, 64.0, 64.0, 14.0)], Paint::Down(0x331a24, 0x190f1c)),
         (vec![rounded(0.65, 0.65, 62.7, 62.7, 13.5)], Paint::Stroke(1.3, 0x5c4b53)),
         (vec![rounded(12.0, 9.0, 40.0, 48.0, 5.0)], Paint::Down(0xffb087, 0xff6153)),
         (vec![rounded(18.0, 9.0, 3.0, 48.0, 1.0)], Paint::Flat(0xaa3938)),
         ring(16.0), ring(30.0), ring(44.0),
-        (vec![fold], Paint::Flat(0xfff3d9)),
         (vec![vec![(26.0, 23.0), (44.0, 23.0)], vec![(26.0, 32.0), (37.0, 32.0)]], Paint::Stroke(4.0, 0x160f28)),
     ]
 }

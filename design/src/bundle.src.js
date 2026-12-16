@@ -22,7 +22,7 @@
   // The app icon, a pocket notebook, drawn from small.svg on a 64 grid. It keeps its own colours in every theme.
   const Notebook = () => [h('defs', { key: 'd' }, h('linearGradient', { id: 'zk-nb-b', x2: 0, y2: 1 }, h('stop', { stopColor: '#331a24' }), h('stop', { offset: 1, stopColor: '#190f1c' })), h('linearGradient', { id: 'zk-nb-g', x2: 0, y2: 1 }, h('stop', { stopColor: '#ffb087' }), h('stop', { offset: 1, stopColor: '#ff6153' }))),
     h('rect', { key: 'b', className: 'zk-nb-bg', width: 64, height: 64, rx: 14, fill: 'url(#zk-nb-b)' }), h('rect', { key: 'g', x: 12, y: 9, width: 40, height: 48, rx: 5, fill: 'url(#zk-nb-g)' }), h('rect', { key: 's', x: 18, y: 9, width: 3, height: 48, rx: 1, fill: '#aa3938' }),
-    [16, 30, 44].map((y) => h('rect', { key: 'r' + y, x: 6, y, width: 14, height: 6, rx: 3, fill: '#fff3d9' })), h('path', { key: 'f', fill: '#fff3d9', d: 'M36 57L52 42V53Q52 57 48 57Z' }),
+    [16, 30, 44].map((y) => h('rect', { key: 'r' + y, x: 6, y, width: 14, height: 6, rx: 3, fill: '#fff3d9' })),
     h('path', { key: 'l', d: 'M26 23H44M26 32H37', fill: 'none', stroke: '#160f28', strokeWidth: 4, strokeLinecap: 'round', strokeLinejoin: 'round' })];
   const Tile = ({ size }) => h('svg', { className: 'zk-tile', width: size, height: size, viewBox: '0 0 64 64', 'aria-hidden': true }, Notebook());
   function Logo(p) {
