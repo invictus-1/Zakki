@@ -143,11 +143,15 @@ pub fn desktop() -> Option<PathBuf> { known(FOLDERID_Desktop) }
 /// Where Zakki keeps its settings and the tabs. ZAKKI_HOME is for tests, so they never touch the real ones.
 pub fn home() -> &'static Path {
     static H: OnceLock<PathBuf> = OnceLock::new();
+    H.get_or_init(|| { let d = home_path(); let _ = fs::create_dir_all(&d); d })
+}
+/// The same folder, worked out only: nothing is made, so nothing is made through a link either.
+pub fn home_path() -> PathBuf {
     // The tests of the parts never touch the person's own files.
     #[cfg(test)]
-    return H.get_or_init(|| { let d = std::env::var_os("ZAKKI_TEST_HOME").map_or_else(|| std::env::temp_dir().join(format!("zakki home {}", std::process::id())), PathBuf::from); let _ = fs::create_dir_all(&d); d });
+    return std::env::var_os("ZAKKI_TEST_HOME").map_or_else(|| std::env::temp_dir().join(format!("zakki home {}", std::process::id())), PathBuf::from);
     #[cfg(not(test))]
-    H.get_or_init(|| { let d = std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki")); let _ = fs::create_dir_all(&d); d })
+    std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string())).join("Zakki"))
 }
 /// The folder of notes: plain files that any program can read.
 pub fn notes() -> &'static Path {

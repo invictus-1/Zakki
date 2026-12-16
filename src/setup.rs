@@ -164,11 +164,8 @@ const LOG: [&str; 3] = ["problems.txt", "problems.tmp", "open.txt"];
 /// Where this person's Zakki keeps its settings and the problem log. An administrator goes by what Windows itself says: any
 /// program can change the person's variables, and so lead an uninstaller with more rights to files that aren't Zakki's.
 fn own_home(admin: bool) -> Option<PathBuf> {
-    if !admin {
-        // Computing the path here must not create a directory through a link.
-        return std::env::var_os("ZAKKI_HOME").map(|p| std::path::absolute(p).ok())
-            .unwrap_or_else(|| Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Zakki")));
-    }
+    // Only worked out: making it here could make it through a link.
+    if !admin { return Some(os::home_path()); }
     if std::env::var_os("ZAKKI_HOME").is_some() { return None; }
     use windows_sys::Win32::{Security::TOKEN_QUERY, System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32}};
     unsafe {
@@ -239,8 +236,10 @@ fn forget_problems(home: &Path, admin: bool) -> bool {
 /// that waits. What is left to say once it is done, if anything.
 pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, &'static str> {
     let admin = trouble::raised();
+    // Only the two folders themselves, and those above them. A linked Problems or update folder inside is left alone
+    // further down, and without a data folder of its own (an administrator's, set by a variable) the log just stays.
     let data = p.home.clone().or_else(|| own_home(admin));
-    if !removal_root(&p.dir) || data.as_ref().is_none_or(|d| !removal_root(&d.join("Problems")) || !removal_root(&d.join("update"))) {
+    if !removal_root(&p.dir) || data.as_ref().is_some_and(|d| !removal_root(d)) {
         return Err("The program or data folder is linked or unreadable. Nothing was removed.");
     }
     step(0);
@@ -461,6 +460,20 @@ mod tests {
         for a in ["home true", "home false"] { std::fs::remove_dir(d.join(a)).unwrap(); }
         std::fs::remove_dir_all(d).unwrap();
     }
+    /// Only the folder itself and those above it count: a link inside it, or a folder not made yet, stops nothing.
+    #[test]
+    fn a_linked_folder_inside_stops_nothing() {
+        let d = room("roots");
+        let (home, other) = (d.join("home"), d.join("other"));
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        junction(&home.join("Problems"), &other);
+        junction(&home.join("update"), &other);
+        assert!(removal_root(&home) && removal_root(&d.join("not yet")));
+        junction(&d.join("linked"), &home);
+        assert!(!removal_root(&d.join("linked")) && !removal_root(&d.join("linked").join("Problems")));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn a_file_in_use_holds_nothing_up() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -514,11 +527,11 @@ mod tests {
 }
 
 /// Check before closing the app, changing registration or removing any shortcuts.
-/// A missing leaf is normal. An unreadable or redirected ancestor is not.
+/// A missing leaf is normal. An unreadable or redirected ancestor is not. Only junctions and symbolic links lead
+/// elsewhere: a folder that OneDrive or another cloud service keeps is an ordinary folder.
 fn removal_root(root: &std::path::Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
     removal_chain(root, |p| match std::fs::symlink_metadata(p) {
-        Ok(m) => m.is_dir() && m.file_attributes() & 0x400 == 0,
+        Ok(m) => m.is_dir() && !m.file_type().is_symlink(),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     })
 }
