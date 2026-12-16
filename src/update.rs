@@ -115,14 +115,16 @@ fn plain_file(p: &Path, limit: u64) -> bool {
     use std::os::windows::fs::MetadataExt;
     std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0 && m.len() <= limit)
 }
-fn hold_dir(p: &Path, create: bool) -> Option<std::fs::File> {
+/// The folder, held open so that it can't be swapped while it is used. Something else under its name (a file, a link)
+/// counts as Windows error 183, "already exists", as when the folder can't be made.
+fn hold_dir(p: &Path, create: bool) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
-    if create && vacant(p) { std::fs::create_dir(p).ok()?; }
+    if create && vacant(p) { std::fs::create_dir(p)?; }
     let held = std::fs::OpenOptions::new().access_mode(0).share_mode(3)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(p).ok()?;
-    let m = held.metadata().ok()?;
-    (m.is_dir() && m.file_attributes() & 0x400 == 0).then_some(held)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(p)?;
+    let m = held.metadata()?;
+    if m.is_dir() && m.file_attributes() & 0x400 == 0 { Ok(held) } else { Err(std::io::Error::from_raw_os_error(183)) }
 }
 
 /// Only the exact names produced by get. A failed parse never compares as an old version.
@@ -149,7 +151,7 @@ fn round_two_only_known_setups_are_eligible() {
         assert_eq!(setup_number(name), Some((1,2,3)));
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(hold_dir(root, false).is_some() && hold_dir(&root.join("Cargo.toml"), false).is_none());
+    assert!(hold_dir(root, false).is_ok() && hold_dir(&root.join("Cargo.toml"), false).is_err());
     assert!(!plain_file(&root.join("Cargo.toml"), 1));
 }
 /// Downloads the setup and checks it, on a thread of its own.
@@ -157,7 +159,7 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
     std::thread::spawn(move || {
         let dir = folder();
         let file = dir.join(format!("Zakki-Setup-{}.exe", r.version));
-        let Some(_held) = hold_dir(&dir, true) else { return tell(News::Failed("The update folder is unavailable.".into())); };
+        let held = match hold_dir(&dir, true) { Ok(h) => h, Err(e) => { note(Problem::Disk, &e); return tell(News::Failed("The update could not be saved".into())); } };
         // Fetched the last time, and still good.
         if plain_file(&file, MOST) && plain_file(&sig_of(&file), 4096) && std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) && genuine(&file) && right(&file, &r.version) { return tell(News::Ready(file)); }
         // Leave an earlier failed download in place. Never empty an update folder.
@@ -165,9 +167,11 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
             let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
             dir.join(format!("Zakki-Setup-{}-{}-{stamp}.exe", r.version, std::process::id()))
         };
+        // What this attempt made, and only that, goes again if it fails: never anything else in the folder.
+        let made = std::cell::RefCell::new(Vec::new());
         let go = || -> Result<(), &'static str> {
             let lost = |e: std::io::Error| { note(Problem::Reach, &e); "Could not reach GitHub" };
-            let output = |path: &Path| std::fs::File::create_new(path).map_err(|e| { note(Problem::Disk, &e); "The update could not be saved" });
+            let output = |path: &Path| std::fs::File::create_new(path).map(|f| { made.borrow_mut().push(path.to_path_buf()); f }).map_err(|e| { note(Problem::Disk, &e); "The update could not be saved" });
             // curl writes to the already reserved file. Only its numeric status goes to the pipe.
             let mut c = curl(&r.url(), 900).args(["-f", "--no-show-error", "-w", "%{stderr}%{http_code}", "--max-filesize", &MOST.to_string()])
                 .stdout(output(&file)?).stderr(Stdio::piped()).spawn().map_err(lost)?;
@@ -184,22 +188,35 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
                 .stdout(output(&sig_of(&file))?).stderr(Stdio::piped()).output();
             match sig { Ok(o) if o.status.success() => {} Ok(o) => { missed(o.status.code(), &String::from_utf8_lossy(&o.stderr)); return Err(stopped); } Err(e) => { lost(e); return Err(stopped); } }
             let refused = |say| { note(Problem::Refused, Detail::None); Err(say) };
-            let damaged = "The download was damaged, so it was not used";
+            let damaged = "The download was damaged, so it was deleted";
             // An antivirus may have taken it away.
             if !plain_file(&file, MOST) || !plain_file(&sig_of(&file), 4096) { return refused(damaged); }
             let b = std::fs::read(&file).map_err(|e| { note(Problem::Disk, &e); damaged })?;
             if b.len() as u64 != r.size || os::hex(&os::sha256(&b)) != r.sha256 { return refused(damaged); }
-            if !genuine(&file) { return refused("The update is not signed by Zakki, so it was not used"); }
-            if !right(&file, &r.version) { return refused("The update is not the version it says, so it was not used"); }
+            if !genuine(&file) { return refused("The update is not signed by Zakki, so it was deleted"); }
+            if !right(&file, &r.version) { return refused("The update is not the version it says, so it was deleted"); }
             Ok(())
         };
-        match go() { Ok(()) => { tell(News::Part(100)); tell(News::Ready(file)); } Err(e) => tell(News::Failed(e.into())) }
+        match go() {
+            Ok(()) => { tell(News::Part(100)); tell(News::Ready(file)); }
+            Err(e) => {
+                for f in made.take() { let _ = std::fs::remove_file(f); }
+                // Gone only if nothing else is in it.
+                drop(held);
+                let _ = std::fs::remove_dir(&dir);
+                tell(News::Failed(e.into()));
+            }
+        }
     });
 }
 /// Starts the setup, which waits for Zakki to close. `again` opens it afterwards.
 pub fn go(setup: &Path, again: bool) -> bool {
-    let Some(_held) = setup.parent().and_then(|dir| hold_dir(dir, false)) else { return false };
-    if !plain_file(setup, MOST) || !plain_file(&sig_of(setup), 4096) { return false; }
+    let _held = match setup.parent().map(|dir| hold_dir(dir, false).and_then(|h| std::fs::symlink_metadata(setup).map(|_| h))) {
+        Some(Ok(h)) => h,
+        Some(Err(e)) => { note(Problem::SetupStart, &e); return false; }
+        None => return false,
+    };
+    if !plain_file(setup, MOST) || !plain_file(&sig_of(setup), 4096) { note(Problem::Refused, Detail::None); return false; }
     // An antivirus may have taken it away, or keep it shut. What is checked is what was read through a handle that lets
     // nobody write, rename or delete the file, and that stays open until the setup has started: so it is what starts.
     use std::os::windows::fs::OpenOptionsExt;
@@ -215,7 +232,7 @@ pub fn go(setup: &Path, again: bool) -> bool {
 }
 /// A setup that brought this version, or an older one, is done with.
 pub fn tidy() {
-    let Some(held) = hold_dir(&folder(), false) else { return };
+    let Ok(held) = hold_dir(&folder(), false) else { return };
     for f in std::fs::read_dir(folder()).into_iter().flatten().flatten() {
         if setup_number(&f.file_name().to_string_lossy()).is_some_and(|v| Some(v) <= number(VERSION)) && plain_file(&f.path(), MOST) {
             let _ = std::fs::remove_file(f.path());
@@ -296,6 +313,8 @@ mod tests {
             r.iter().find_map(|n| if let News::Failed(e) = n { Some(e) } else { assert!(matches!(n, News::Part(_))); None }).unwrap()
         };
         assert_eq!([fetch(), fetch(), fetch()], ["The download stopped", "The download stopped", "The download was damaged, so it was deleted"]);
+        // Nothing of the three is left, and an emptied folder goes too.
+        assert!(!folder().exists(), "left behind: {:?}", std::fs::read_dir(folder()).map(|d| d.flatten().map(|f| f.file_name()).collect::<Vec<_>>()));
         std::fs::write(folder(), "").unwrap();
         assert_eq!(fetch(), "The update could not be saved");
         assert!(!go(&dir.join("diary.exe"), true));
@@ -313,7 +332,8 @@ mod tests {
         std::thread::spawn(move || {
             // One for each time that curl asks. An empty one hangs up, and a file comes with its signature.
             let say = |code: &str, n: usize, body: &str| format!("HTTP/1.1 {code} x\r\nContent-Length: {n}\r\nConnection: close\r\n\r\n{body}");
-            let all = [say("500", 5, "diary"), say("403", 0, ""), String::new(), say("404", 0, ""), say("404", 0, ""), say("404", 0, ""), say("200", 300, "abc"), say("200", 1, "s"), say("200", 3, "abc"), say("200", 1, "s")];
+            // The signature is asked for only once the setup came whole.
+            let all = [say("500", 5, "diary"), say("403", 0, ""), String::new(), say("404", 0, ""), say("404", 0, ""), say("200", 300, "abc"), say("200", 3, "abc"), say("200", 1, "s")];
             for a in all { let (mut s, _) = l.accept().unwrap(); let mut b = [0; 4096]; let _ = s.read(&mut b); let _ = s.write_all(a.as_bytes()); }
         });
         os::again("update::tests::another_zakki", "github", &[("ZAKKI_UPDATE_FROM", &at)]);
