@@ -463,15 +463,31 @@ pub fn send(to: HWND, what: usize, s: &str) -> bool {
 }
 /// The window that is open already. An administrator's and the person's own stay apart, as Windows wants it.
 /// Waits for it a moment if it is only just starting.
-pub fn other(patient: bool) -> HWND {
+pub fn other(patient: bool) -> HWND { other_than(patient, null_mut()) }
+fn other_than(patient: bool, not: HWND) -> HWND {
     let me = os::elevated(None);
     for _ in 0..if patient { 200 } else { 1 } {
         let mut h = null_mut();
-        loop { h = unsafe { FindWindowExW(null_mut(), h, class(), null()) }; if h.is_null() { break; } let mut pid = 0; unsafe { GetWindowThreadProcessId(h, &mut pid); } if os::elevated(Some(pid)) == me { return h; } }
+        loop { h = unsafe { FindWindowExW(null_mut(), h, class(), null()) }; if h.is_null() { break; } let mut pid = 0; unsafe { GetWindowThreadProcessId(h, &mut pid); } if h != not && os::elevated(Some(pid)) == me { return h; } }
         if patient { std::thread::sleep(std::time::Duration::from_millis(25)); }
     }
     null_mut()
 }
+/// Held by a start from its last look for another window until its own can be found. Two starts in the same moment would
+/// otherwise both open one, with the same tabs, and the one closed last would write its list over the other's.
+struct Turn(HANDLE);
+impl Turn {
+    /// None if another start has had it for `ms` already.
+    fn take(name: &str, ms: u32) -> Option<Turn> {
+        let t = Turn(unsafe { CreateMutexW(null(), 0, os::wide(name).as_ptr()) });
+        // One that can't even be made stops nobody. One whose start ended on the way is free.
+        if !t.0.is_null() && unsafe { WaitForSingleObject(t.0, ms) } == WAIT_TIMEOUT { return None; }
+        Some(t)
+    }
+}
+impl Drop for Turn { fn drop(&mut self) { if !self.0.is_null() { unsafe { ReleaseMutex(self.0); CloseHandle(self.0); } } } }
+/// As with the windows: an administrator's and the person's own stay apart, and so do those of tests.
+fn turn_name(elevated: Option<bool>) -> String { format!("Local\\{}Start{}", if std::env::var_os("ZAKKI_HOME").is_some() { "ZakkiTest" } else { "Zakki" }, match elevated { Some(true) => "Administrator", Some(false) => "", None => "Unknown" }) }
 
 fn main() {
     // From System32 only, never beside the exe. The linker's flag for this does not cover libraries loaded later.
@@ -487,12 +503,12 @@ fn main() {
     let raw = unsafe { let p = GetCommandLineW(); let mut n = 0; while *p.add(n) != 0 { n += 1; } String::from_utf16_lossy(std::slice::from_raw_parts(p, n)) };
     let (rest, notepad) = setup::after_me(&raw);
     if setup::hand_over(&raw) { return; }
-    if has("--quick") { return window(true, String::new(), false, None); }
+    if has("--quick") { return window(true, String::new(), false, None, None); }
     if has("--stick") {
         let Some(s) = args.get(2).and_then(|f| stick::Stick::load(std::path::Path::new(f))).filter(|s| s.ours()) else { return };
         // Its note was deleted. If the whole folder is away, such as on a drive that is not plugged in, it may come back.
         if !s.path.exists() { if os::notes().exists() { let _ = std::fs::remove_file(&s.file); } return; }
-        if s.hold() { window(true, String::new(), false, Some(s)); }
+        if s.hold() { window(true, String::new(), false, Some(s), None); }
         return;
     }
     let (want, wait) = wanted(rest, notepad);
@@ -502,7 +518,16 @@ fn main() {
     let wait = wait && want.contains("file\t");
     let mut h = other(false);
     if wait && h.is_null() { if let Ok(e) = std::env::current_exe() { os::start(&e, ""); h = other(true); } }
-    if !h.is_null() {
+    let (mut turn, mut refused) = (None, null_mut());
+    // A window may be closing just now, and another start may open one meanwhile. So it looks again, with the turn.
+    for _ in 0..4 {
+        if h.is_null() {
+            turn = Turn::take(&turn_name(os::elevated(None)), 5000);
+            h = other_than(false, refused);
+            if h.is_null() { break; }
+            // Only for opening a window. Handing something over can take long.
+            turn = None;
+        }
         let name = format!("Local\\ZakkiTab{}", std::process::id());
         let event = if wait { unsafe { CreateEventW(null(), 1, 0, os::wide(&name).as_ptr()) } } else { null_mut() };
         let mut pid = 0;
@@ -512,9 +537,27 @@ fn main() {
             if wait { unsafe { let p = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid); let v = [event, p]; WaitForMultipleObjects(if p.is_null() { 1 } else { 2 }, v.as_ptr(), 0, INFINITE); } }
             return;
         }
+        refused = std::mem::replace(&mut h, null_mut());
     }
-    // A window that does not answer, such as an administrator's, keeps its tabs to itself.
-    window(false, want, unsafe { !FindWindowW(class(), null()).is_null() }, None);
+    // A window that does not answer, such as an administrator's, keeps its tabs to itself. So does one that is still on its
+    // way after all that time: this one gets a list of its own then.
+    let alone = turn.is_none() || unsafe { !FindWindowW(class(), null()).is_null() };
+    window(false, want, alone, None, turn);
+}
+
+#[test]
+fn one_start_at_a_time() {
+    let name = format!("Local\\ZakkiTest {}", std::process::id());
+    let first = Turn::take(&name, 0).unwrap();
+    let other = |ms: u32| { let n = name.clone(); std::thread::spawn(move || Turn::take(&n, ms).is_some()).join().unwrap() };
+    assert!(!other(50), "another start waits, and no longer than it was told");
+    let late = { let n = name.clone(); std::thread::spawn(move || Turn::take(&n, 5000).is_some()) };
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    drop(first);
+    assert!(late.join().unwrap(), "it goes on as soon as the window is there");
+    { let n = name.clone(); std::thread::spawn(move || std::mem::forget(Turn::take(&n, 0).unwrap())).join().unwrap(); }
+    assert!(other(0), "a start that ended on the way keeps nobody waiting");
+    assert_ne!(turn_name(Some(true)), turn_name(Some(false)), "an administrator's has its own");
 }
 
 /// How much of a rectangle lies on an area.
@@ -604,14 +647,14 @@ fn a_window_stays_where_it_was_unless_it_is_lost() {
 }
 
 /// `quick` is any small window: the quick note, or with `stick` a note on the desktop.
-fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
+fn window(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>, turn: Option<Turn>) {
     trouble::start(!quick);
-    show(quick, want, alone, stick);
+    show(quick, want, alone, stick, turn);
     // Last of all, as what fails while closing belongs in the list too.
     trouble::finish();
     if AGAIN.take() { if let Some(p) = std::env::current_exe().ok().and_then(|e| os::start(&e, "")) { unsafe { AllowSetForegroundWindow(p); } } }
 }
-fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
+fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>, turn: Option<Turn>) {
     unsafe {
         let me = GetModuleHandleW(null());
         let class = if stick.is_some() { stick::class() } else if quick { quick::CLASS } else { class() };
@@ -635,6 +678,8 @@ fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>) {
         APP.with(|x| *x.borrow_mut() = Some(a));
         let h = CreateWindowExW(if quick && stuck.is_none() || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, if stuck.is_some() { w!("Sticky note") } else if quick { w!("Quick note") } else { w!("Zakki") }, style, x, y, w, t, null_mut(), null_mut(), me, null());
         if h.is_null() { return trouble::note(problem_list::Problem::Page, trouble::windows()); }
+        // From here on, other starts find this window.
+        drop(turn);
         let dpi = GetDpiForWindow(h) as f32 / 96.0;
         // On a screen that is no longer there: back to one that is.
         if (!quick || stuck.is_some()) && rect.is_some() && MonitorFromWindow(h, MONITOR_DEFAULTTONULL).is_null() { let m = monitor(h).rcWork; SetWindowPos(h, null_mut(), m.left + 40, m.top + 40, w.min(m.right - m.left - 80), t.min(m.bottom - m.top - 80), SWP_NOZORDER); }
