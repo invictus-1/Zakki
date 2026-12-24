@@ -1,6 +1,10 @@
 //! Zakki: one light editor for notes, text and code. This file is the window; app.rs is what is in it.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 include!(concat!(env!("OUT_DIR"), "/themes.rs"));
+#[macro_use]
+mod words;
+#[cfg(test)]
+mod words_list;
 mod access;
 mod app;
 mod bar;
@@ -353,7 +357,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             DragFinish(d);
             with(h, |a| {
                 // A picture that is dropped on a note goes into it.
-                if a.doc().is_note() && !a.doc().locked && !a.doc().shut && v.iter().all(|p| pic::is_picture(p)) { for p in v { match pic::take(&p) { Some(p) => a.put_picture(&p), None => a.say("This picture could not be read") } } }
+                if a.doc().is_note() && !a.doc().locked && !a.doc().shut && v.iter().all(|p| pic::is_picture(p)) { for p in v { match pic::take(&p) { Some(p) => a.put_picture(&p), None => a.say(words::tr("This picture could not be read")) } } }
                 else if !a.quick { for p in v { a.open(&p); } }
             });
             SetForegroundWindow(h);
@@ -500,7 +504,10 @@ fn main() {
     let args: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
     // Only the first word is an order to Zakki itself: in Notepad's place, the rest is whatever a program wanted of Notepad.
     let has = |s: &str| args.get(1).is_some_and(|a| a == s);
+    // Setup goes by Windows' language, everything else by the one that was chosen.
+    words::speak(None);
     if let Some(c) = update::from_args(&args).or_else(|| setup::from_args(&args)) { std::process::exit(c); }
+    words::speak(store::Set::spoken());
     if has("--find-notes") { return place::print(&args[2..].join(" ")); }
     if has("--stay") { trouble::start(false); return quick::stay(); }
     if has("--remind") { trouble::start(false); return ring::run(); }
@@ -691,7 +698,7 @@ fn show(quick: bool, want: String, alone: bool, stick: Option<stick::Stick>, tur
         let [x, y, w, t] = if !quick || stuck.is_some() { on_screen(requested, quick, scale) } else { requested };
         let style = if quick { WS_POPUP | WS_THICKFRAME | WS_SYSMENU } else { WS_OVERLAPPEDWINDOW };
         APP.with(|x| *x.borrow_mut() = Some(a));
-        let h = CreateWindowExW(if quick && stuck.is_none() || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, if stuck.is_some() { w!("Sticky note") } else if quick { w!("Quick note") } else { w!("Zakki") }, style, x, y, w, t, null_mut(), null_mut(), me, null());
+        let h = CreateWindowExW(if quick && stuck.is_none() || top { WS_EX_TOPMOST } else { 0 } | if quick { WS_EX_TOOLWINDOW } else { 0 }, class, os::wide(if stuck.is_some() { words::tr("Sticky note") } else if quick { words::tr("Quick note") } else { "Zakki" }).as_ptr(), style, x, y, w, t, null_mut(), null_mut(), me, null());
         if h.is_null() { return trouble::note(problem_list::Problem::Page, trouble::windows()); }
         // From here on, other starts find this window.
         drop(turn);

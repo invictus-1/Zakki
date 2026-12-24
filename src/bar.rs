@@ -1,4 +1,5 @@
 //! The small bar over a note or text, what a right click on a day offers, and the question before unsaved work is closed.
+use crate::words::{key, tr};
 use crate::{access::Role, app::*, day, doc::{Doc, Sel, Then, Why}, draw::Look2, enc, gfx::*, lang, md::{self, Style}, notes, os, path, quick, stick, store};
 
 /// Text in a file that Zakki has not been told to leave alone, and that may have been closed by mistake.
@@ -20,10 +21,10 @@ pub fn can_soften(d: &Doc) -> bool { !d.is_note() && !d.hex && !d.brief && d.bas
 pub fn start(s: &str, txt: bool) -> (md::Line, usize) { let k = md::kind(s, 0); if !txt || matches!(k.0, md::Line::Task(_) | md::Line::Item | md::Line::Number) { k } else { (md::Line::Text, 0) } }
 
 const BAR: &[(&str, &str, &str, bool)] = &[
-    ("bold", path::BOLD, "Bold", true), ("italic", path::ITALIC, "Italic", true), ("underline", path::UNDER, "Underline", true), ("strike", path::STRIKE, "Cross out", true), ("mark-menu", path::MARKER, "Highlight", true), ("", "", "", true),
-    ("heading", path::HEADING, "Heading: big, middle, small, none", false), ("list", path::LIST, "List", true), ("task", path::TASK, "Task", true), ("", "", "", true),
-    ("link-web", path::LINK, "Make a link", false), ("mono", path::CODE, "Code", false), ("table", path::TABLE, "Table", false), ("remind", path::BELL, "Remind me of this line", false), ("date", path::DAYS, "Time and date", true), ("", "", "", true),
-    ("text-more", path::MORE, "More for text", true),
+    ("bold", path::BOLD, key("Bold"), true), ("italic", path::ITALIC, key("Italic"), true), ("underline", path::UNDER, key("Underline"), true), ("strike", path::STRIKE, key("Cross out"), true), ("mark-menu", path::MARKER, key("Highlight"), true), ("", "", "", true),
+    ("heading", path::HEADING, key("Heading: big, middle, small, none"), false), ("list", path::LIST, key("List"), true), ("task", path::TASK, key("Task"), true), ("", "", "", true),
+    ("link-web", path::LINK, key("Make a link"), false), ("mono", path::CODE, key("Code"), false), ("table", path::TABLE, key("Table"), false), ("remind", path::BELL, key("Remind me of this line"), false), ("date", path::DAYS, key("Time and date"), true), ("", "", "", true),
+    ("text-more", path::MORE, key("More for text"), true),
 ];
 
 impl App {
@@ -108,7 +109,7 @@ impl App {
                 d.detected = true;
                 d.guess_indent();
                 let id = d.id;
-                self.tell("txt", id, false, format!("This text file looks like {}, so it opens as code.", if lang::LANGS[l].id == "log" { "a log" } else { lang::LANGS[l].name }), &[("Show it like a note", "as-note")]);
+                self.tell("txt", id, false, fill!("This text file looks like {what}, so it opens as code.", what = if lang::LANGS[l].id == "log" { tr("a log") } else { lang::name(l) }), &[(tr("Show it like a note"), "as-note")]);
             }
         }
         let soft = self.set.soft;
@@ -122,7 +123,7 @@ impl App {
     /// Makes the selected lines a list, tasks or headings, or takes that off again.
     pub fn lines_as(&mut self, what: &str) {
         let txt = !self.doc().is_note();
-        if !self.doc().dresses() || txt && what == "heading" { return self.say("This is for notes"); }
+        if !self.doc().dresses() || txt && what == "heading" { return self.say(tr("This is for notes")); }
         self.style_txt(true);
         let d = self.d();
         let mut v: Vec<usize> = d.sels.iter().flat_map(|x| { let r = x.range(); let a = d.buf.line_of(r.start); let mut b = d.buf.line_of(r.end); if b > a && d.buf.line_start(b) == r.end { b -= 1; } a..=b.min(a + 20_000) }).collect();
@@ -154,7 +155,7 @@ impl App {
     fn remindable(&mut self) -> Option<String> {
         let d = self.doc();
         let l = d.buf.line(d.buf.line_of(d.main().h)).to_string();
-        let no = if !d.is_note() || d.shut || d.path.as_ref().is_some_and(|p| !store::in_notes(p)) { "Reminders work in your notes" } else if d.key.is_some() { "Locked notes cannot remind you" } else if md::plain(&l).trim().is_empty() { "Write what to remind you of first" } else { return Some(l) };
+        let no = if !d.is_note() || d.shut || d.path.as_ref().is_some_and(|p| !store::in_notes(p)) { tr("Reminders work in your notes") } else if d.key.is_some() { tr("Locked notes cannot remind you") } else if md::plain(&l).trim().is_empty() { tr("Write what to remind you of first") } else { return Some(l) };
         self.say(no);
         None
     }
@@ -163,34 +164,35 @@ impl App {
     /// The one row of that box: what Zakki understood.
     pub fn when_row(&self, q: &str) -> (String, String, Act) {
         let now = day::now();
-        if q.trim().is_empty() { return ("A number is minutes from now".into(), "or 2h, 18:30, friday 9:00".into(), Act::No); }
+        if q.trim().is_empty() { return (tr("A number is minutes from now").into(), tr("or 2h, 18:30, friday 9:00").into(), Act::No); }
         match day::typed(q, day::near()) {
-            None => ("Zakki does not know this time".into(), "Try 5, 2h, 18:30 or friday 9:00".into(), Act::No),
-            Some((_, at)) if at <= now => ("That time is over".into(), day::say(at, now), Act::No),
-            Some((Some(s), at)) => (format!("Remind me {}", &s[1..]), format!("First: {}", day::say(at, now)), Act::Again(s)),
-            Some((None, at)) => (format!("Remind me {}", match at - day::near() { 1 => "in 1 minute".into(), n @ 2..=59 => format!("in {n} minutes"), 60 => "in 1 hour".into(), n @ 61..=720 if n % 60 == 0 => format!("in {} hours", n / 60), n @ 61..=720 => format!("in {} h {} min", n / 60, n % 60), _ => "then".into() }), day::say(at, now), Act::Remind(at)),
+            None => (tr("Zakki does not know this time").into(), tr("Try 5, 2h, 18:30 or friday 9:00").into(), Act::No),
+            Some((_, at)) if at <= now => (tr("That time is over").into(), day::say(at, now), Act::No),
+            Some((Some(s), at)) => (fill!("Remind me {what}||what was typed, always in English: every monday 9:00", what = &s[1..]), fill!("First: {say}", say = day::say(at, now)), Act::Again(s)),
+            Some((None, at)) => (match at - day::near() { n @ 1..=59 => count!("Remind me in {n} minutes", n as usize), n @ 60..=720 if n % 60 == 0 => count!("Remind me in {n} hours", n as usize / 60), n @ 61..=720 => fill!("Remind me in {h} h {m} min", h = n / 60, m = n % 60), _ => tr("Remind me then||at the time beside it").into() }, day::say(at, now), Act::Remind(at)),
         }
     }
     /// Some times to choose from, for the line at the caret.
     pub fn remind_menu(&mut self) {
         let Some(l) = self.remindable() else { return };
         let (now, today, near) = (day::now(), day::today(), day::near());
-        let mut v = vec![("In 10 minutes".to_string(), near + 10), ("In 30 minutes".into(), near + 30), ("In an hour".into(), near + 60)];
-        if now < today * day::DAY + 19 * 60 { v.push(("This evening".into(), today * day::DAY + 20 * 60)); }
-        v.push(("Tomorrow morning".into(), (today + 1) * day::DAY + 9 * 60));
+        let mut v = vec![(tr("In 10 minutes").to_string(), near + 10), (tr("In 30 minutes").into(), near + 30), (tr("In an hour").into(), near + 60)];
+        if now < today * day::DAY + 19 * 60 { v.push((tr("This evening").into(), today * day::DAY + 20 * 60)); }
+        v.push((tr("Tomorrow morning").into(), (today + 1) * day::DAY + 9 * 60));
         let monday = today + 7 - day::weekday(today);
-        if (today + 2..today + 7).contains(&monday) { v.push(("Next Monday".into(), monday * day::DAY + 9 * 60)); }
-        v.push(("In a week".into(), (today + 7) * day::DAY + 9 * 60));
+        if (today + 2..today + 7).contains(&monday) { v.push((tr("Next Monday").into(), monday * day::DAY + 9 * 60)); }
+        v.push((tr("In a week").into(), (today + 7) * day::DAY + 9 * 60));
         let mut rows: Vec<Item> = v.into_iter().map(|(t, at)| Item { title: t, key: day::say(at, now), act: Act::Remind(at), on: false, dead: false, line: false }).collect();
-        rows.insert(0, Item { title: "Type a time".into(), key: "5 min, 18:30".into(), act: Act::Do("remind-when"), on: false, dead: false, line: false });
+        rows.insert(0, Item { title: tr("Type a time").into(), key: tr("5 min, 18:30").into(), act: Act::Do("remind-when"), on: false, dead: false, line: false });
         rows[1].line = true;
         // The same time of day as the line has already, if it has one.
         let t = day::clock(day::find(&l).and_then(|r| day::read(&l[r.start + 1..], now)).map_or(9 * 60, |r| r.1));
         let d = day::date(today).2;
-        let week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][day::weekday(today) as usize];
+        // What is written in the note is always English, as that is what the reminders are read by.
+        let (week, on) = [("monday", tr("Every Monday")), ("tuesday", tr("Every Tuesday")), ("wednesday", tr("Every Wednesday")), ("thursday", tr("Every Thursday")), ("friday", tr("Every Friday")), ("saturday", tr("Every Saturday")), ("sunday", tr("Every Sunday"))][day::weekday(today) as usize];
         let nth = format!("{d}{}", match (d % 10, d / 10) { (1, 0 | 2 | 3) => "st", (2, 0 | 2) => "nd", (3, 0 | 2) => "rd", _ => "th" });
-        for (i, w) in ["day".to_string(), week.into(), nth].into_iter().enumerate() { rows.push(Item { title: if i == 2 { "Every month".into() } else { format!("Every {w}") }, key: if i == 2 { format!("{w}, {t}") } else { t.clone() }, act: Act::Again(format!("@every {} {t}", w.to_lowercase())), on: false, dead: false, line: i == 0 }); }
-        rows.push(Item { title: "Choose a day".into(), key: String::new(), act: Act::Do("calendar"), on: false, dead: false, line: true });
+        for (i, w) in ["day".to_string(), week.into(), nth].into_iter().enumerate() { rows.push(Item { title: [tr("Every day"), on, tr("Every month")][i].into(), key: if i < 2 { t.clone() } else if crate::words::lang() == crate::words::Lang::En { format!("{w}, {t}") } else { fill!("day {d}, {t}||of every month, at a time", d = d, t = t) }, act: Act::Again(format!("@every {w} {t}")), on: false, dead: false, line: i == 0 }); }
+        rows.push(Item { title: tr("Choose a day").into(), key: String::new(), act: Act::Do("calendar"), on: false, dead: false, line: true });
         let (x, y) = self.hits.iter().find(|h| h.1 == Act::Do("remind")).map_or((self.cv.w / 2, self.cv.px(60.0)), |h| (h.0.x, h.0.bottom() + 2));
         self.over = Over::Menu { x, y, rows, sel: None, name: "remind" };
     }
@@ -205,7 +207,7 @@ impl App {
         let end = e.0.start + e.1.len() + a + s.len() - e.0.end;
         d.apply(vec![e], Then::At(vec![Sel::at(end)]), Why::Other);
         self.after.push(After::Keep);
-        self.say(format!("You will be reminded: {}", day::say(at, day::now())));
+        self.say(fill!("You will be reminded: {say}", say = day::say(at, day::now())));
     }
 
     // ---- a day in the calendar ----
@@ -214,19 +216,19 @@ impl App {
         let t = day::title(n);
         let there = self.notes.iter().any(|x| x.title.eq_ignore_ascii_case(&t));
         let row = |title: String, act, dead, line| Item { title, key: String::new(), act, on: false, dead, line };
-        let rows = vec![row(format!("{} {t}", if there { "Open" } else { "Start a note for" }), Act::Day(n), false, false), row("Add a quick note".into(), Act::DayAsk(n, 0), false, true), row("Add a task".into(), Act::DayAsk(n, 1), false, false), row("Set a reminder".into(), Act::DayAsk(n, 2), n < day::today(), false)];
+        let rows = vec![row(if there { fill!("Open {name}||a note", name = t) } else { fill!("Start a note for {day}", day = t) }, Act::Day(n), false, false), row(tr("Add a quick note").into(), Act::DayAsk(n, 0), false, true), row(tr("Add a task").into(), Act::DayAsk(n, 1), false, false), row(tr("Set a reminder").into(), Act::DayAsk(n, 2), n < day::today(), false)];
         self.over = Over::Menu { x, y, rows, sel: None, name: "day" };
     }
     /// The one row of the box that asks what to write.
     pub fn day_row(&self, n: i64, what: u8, q: &str) -> (String, String, Act) {
         let (q, t) = (q.trim(), day::title(n));
-        if q.is_empty() { return (["Write a note", "Write what there is to do", "Write what and when, such as: Dentist 14:30"][what as usize % 3].into(), t, Act::No); }
-        if what < 2 { return (format!("{} “{q}”", if what == 0 { "Add" } else { "Add the task" }), t, Act::DayPut(n, what, q.into())); }
+        if q.is_empty() { return ([tr("Write a note"), tr("Write what there is to do"), tr("Write what and when, such as: Dentist 14:30")][what as usize % 3].into(), t, Act::No); }
+        if what < 2 { return (if what == 0 { fill!("Add “{text}”", text = q) } else { fill!("Add the task “{text}”", text = q) }, t, Act::DayPut(n, what, q.into())); }
         let (words, at) = day::timed(q);
         let at = n * day::DAY + at;
-        if words.is_empty() { return ("Write what to remind you of too".into(), day::say(at, day::now()), Act::No); }
-        if at <= day::now() { return ("That time is over. Write a later one, such as 18:30".into(), day::say(at, day::now()), Act::No); }
-        (format!("Remind me: {words}"), day::say(at, day::now()), Act::DayPut(n, 2, q.into()))
+        if words.is_empty() { return (tr("Write what to remind you of too").into(), day::say(at, day::now()), Act::No); }
+        if at <= day::now() { return (tr("That time is over. Write a later one, such as 18:30").into(), day::say(at, day::now()), Act::No); }
+        (fill!("Remind me: {words}", words = words), day::say(at, day::now()), Act::DayPut(n, 2, q.into()))
     }
     /// Puts a line at the end of a day's note, without going there.
     pub fn day_put(&mut self, n: i64, what: u8, q: &str) {
@@ -245,7 +247,7 @@ impl App {
             d.is_some_and(|mut d| { append(&mut d, &t, &line); let ok = store::save(&mut d, &p).is_ok(); if ok { day::put(&[(&p, &notes::scan(&d.buf.all()))], false); stick::tell(stick::WM_SEEN, 0); } ok })
         };
         if ok { self.read_notes(); quick::poke(); }
-        self.say(if !ok { format!("The note of {t} could not be changed") } else if what == 2 { format!("You will be reminded: {}", day::say(n * day::DAY + day::timed(q).1, day::now())) } else { format!("Added to {t}") });
+        self.say(if !ok { fill!("The note of {t} could not be changed", t = t) } else if what == 2 { fill!("You will be reminded: {say}", say = day::say(n * day::DAY + day::timed(q).1, day::now())) } else { fill!("Added to {t}", t = t) });
     }
 
     // ---- closing ----
@@ -293,11 +295,11 @@ impl App {
         self.cover(true);
         let t = self.cv.th();
         let names: Vec<String> = lost.iter().filter_map(|id| self.find(*id)).map(|i| self.tabs[i].d.name.clone()).collect();
-        let title = match &names[..] { [n] => format!("Save “{}”?", n.chars().take(40).collect::<String>()), v => format!("Save {} files?", v.len()) };
-        let mut text = if names.len() > 1 { format!("{}{}\n\n", names.iter().take(6).map(|n| n.chars().take(44).collect::<String>()).collect::<Vec<_>>().join("\n"), if names.len() > 6 { format!("\nand {} more", names.len() - 6) } else { String::new() }) } else { String::new() };
+        let title = match &names[..] { [n] => fill!("Save “{name}”?", name = n.chars().take(40).collect::<String>()), v => count!("Save {n} files?", v.len()) };
+        let mut text = if names.len() > 1 { format!("{}{}\n\n", names.iter().take(6).map(|n| n.chars().take(44).collect::<String>()).collect::<Vec<_>>().join("\n"), if names.len() > 6 { format!("\n{}", count!("and {n} more", names.len() - 6)) } else { String::new() }) } else { String::new() };
         let big = lost.iter().filter_map(|id| self.find(*id)).any(|i| self.tabs[i].d.buf.len() as u64 > enc::BIG);
         let locked = lost.iter().filter_map(|id| self.find(*id)).any(|i| self.tabs[i].d.key.is_some());
-        text += if locked { "Your changes are not in the file yet. If you don't save, Zakki keeps what you wrote in a locked note as a second locked note, with the same password." } else if big { "Your changes are not in the file yet. This is too big for Zakki to keep by itself, so without saving, the changes are gone." } else if quit { "Your changes are not in the file yet. If you don't save, Zakki still has them the next time you open it." } else { "Your changes are not in the file yet. If you don't save, Ctrl+Shift+T still brings them back." };
+        text += if locked { tr("Your changes are not in the file yet. If you don't save, Zakki keeps what you wrote in a locked note as a second locked note, with the same password.") } else if big { tr("Your changes are not in the file yet. This is too big for Zakki to keep by itself, so without saving, the changes are gone.") } else if quit { tr("Your changes are not in the file yet. If you don't save, Zakki still has them the next time you open it.") } else { tr("Your changes are not in the file yet. If you don't save, Ctrl+Shift+T still brings them back.") };
         let w = self.cv.px(440.0).min(self.cv.w - self.cv.px(24.0));
         let pad = self.cv.px(20.0);
         let high = self.cv.words_h(BODY, w - 2 * pad, 19.0, &text);
@@ -312,7 +314,7 @@ impl App {
         self.cv.text(TITLE, R::new(r.x, r.y, r.w, self.cv.px(24.0)), t.ink, &title);
         self.cv.words(BODY, q, t.ink_muted, 19.0, &text);
         let mut r = q.foot(self.cv.px(32.0));
-        for (name, act, look) in [(if names.len() > 1 { "Save all" } else { "Save" }, Act::Answer(true), Look2::Main), ("Don't save", Act::Answer(false), Look2::Plain), ("Cancel", Act::Away, Look2::Ghost)] {
+        for (name, act, look) in [(if names.len() > 1 { tr("Save all") } else { tr("Save") }, Act::Answer(true), Look2::Main), (tr("Don't save"), Act::Answer(false), Look2::Plain), (tr("Cancel"), Act::Away, Look2::Ghost)] {
             let w = self.button_w(name) + self.cv.px(8.0);
             let z = r.tail(w);
             r.tail(self.cv.px(8.0));

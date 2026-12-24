@@ -1,4 +1,5 @@
 //! The mouse, the keys, and text from an input method.
+use crate::words::tr;
 use crate::{app::*, cmds, doc::{Sel, Why}, lang::{Kind, LANGS}, os, store, view::On};
 use windows_sys::Win32::Foundation::HWND;
 
@@ -144,8 +145,8 @@ impl App {
         let Some((_, w)) = self.misspelt() else { return };
         let item = |title: String, act| Item { title, key: String::new(), act, on: false, dead: false, line: false };
         let mut v: Vec<Item> = crate::spell::suggest(&w).into_iter().map(|s| item(s.clone(), Act::Spell(s, false))).collect();
-        if v.is_empty() { v.push(Item { dead: true, ..item("No other word is close".into(), Act::No) }); }
-        v.push(item(format!("“{w}” is right"), Act::Spell(w, true)));
+        if v.is_empty() { v.push(Item { dead: true, ..item(tr("No other word is close").into(), Act::No) }); }
+        v.push(item(fill!("“{w}” is right", w = w), Act::Spell(w, true)));
         if let Over::Menu { rows, .. } = &mut self.over { rows[0].line = true; rows.splice(0..0, v); }
     }
     /// The word at the caret, if it is not in the dictionary.
@@ -211,11 +212,11 @@ impl App {
             let Some(c) = chord else { return true };
             if k == 8 && !ctrl && !alt { self.set.keys.retain(|x| x.0 != id); self.set.keys.push((id.into(), String::new())); self.catching = None; self.save_set(); return true; }
             // A letter alone must stay a letter.
-            if !ctrl && !alt && !(0x70..=0x87).contains(&k) && k != 45 { self.say("Use Ctrl, Alt or an F key with it"); return true; }
+            if !ctrl && !alt && !(0x70..=0x87).contains(&k) && k != 45 { self.say(tr("Use Ctrl, Alt or an F key with it")); return true; }
             let mine = self.set.keys.iter().any(|k| k.1 == c);
             let taken = if cmds::NOTES.contains(&id) { self.note_keys.get(&c).or_else(|| self.keymap.get(&c).filter(|_| mine)) } else { self.keymap.get(&c).or_else(|| self.note_keys.get(&c)) }.copied().filter(|t| *t != id);
             self.set.keys.retain(|x| x.0 != id && Some(x.0.as_str()) != taken);
-            if let Some(t) = taken { self.set.keys.push((t.into(), String::new())); self.say(format!("{} has no keys now", cmds::title(t))); }
+            if let Some(t) = taken { self.set.keys.push((t.into(), String::new())); self.say(fill!("{title} has no keys now", title = cmds::title(t))); }
             self.set.keys.push((id.into(), c));
             self.catching = None;
             self.save_set();
@@ -322,9 +323,9 @@ impl App {
         let o = self.opts();
         let d = &mut self.tabs[i].d;
         let locked = d.locked && matches!(k, 8 | 9 | 13 | 46);
-        if d.ro && (matches!(k, 8 | 9 | 13 | 46) || k == 45 && d.hex) { self.say(RO); return true; }
+        if d.ro && (matches!(k, 8 | 9 | 13 | 46) || k == 45 && d.hex) { self.say(tr(RO)); return true; }
         match k {
-            46 | 45 if d.hex && !d.part && !ctrl && !shift => { if !d.hex_edit(k == 45) { self.say("There is no byte here"); } }
+            46 | 45 if d.hex && !d.part && !ctrl && !shift => { if !d.hex_edit(k == 45) { self.say(tr("There is no byte here")); } }
             0x25 if ctrl => d.each(shift, |d, s| d.prev_word(s.h)),
             0x27 if ctrl => d.each(shift, |d, s| d.next_word(s.h)),
             0x25 => d.each(shift, |d, s| if !shift && !s.empty() { s.range().start } else { d.prev(s.h) }),
@@ -349,8 +350,8 @@ impl App {
             }
             // Among numbers, Backspace only goes back.
             8 if locked && d.hex && !d.part => d.each(false, |d, s| d.prev(s.h)),
-            _ if locked && d.hex && !d.part => self.say("Delete takes a byte out, Insert puts one in"),
-            _ if locked => self.say("This file cannot be changed here"),
+            _ if locked && d.hex && !d.part => self.say(tr("Delete takes a byte out, Insert puts one in")),
+            _ if locked => self.say(tr("This file cannot be changed here")),
             8 if ctrl && shift => { let l = d.buf.line_start(d.buf.line_of(d.main().h)); let h = d.main().h; d.sels = vec![Sel::new(l, h)]; d.back(false); }
             8 => { d.back(ctrl); self.touched(rev, id); if self.words.is_some() { self.suggest(false); } if self.hint.is_some() { self.hint(false); } return true; }
             46 => d.delete(ctrl),
@@ -381,14 +382,14 @@ impl App {
         self.lit = true;
         if self.focus != Focus::Page { self.ring = None; let f = self.focus as usize; self.fields[f].put(s); self.field_changed(); return; }
         let (rev, id) = (self.doc().rev, self.doc().id);
-        if self.doc().ro { return self.say(RO); }
+        if self.doc().ro { return self.say(tr(RO)); }
         // The first letter of the password is not lost.
         if self.doc().shut { self.pal(Pal::Unlock, ""); return self.write_in(s); }
         if self.doc().locked {
             let d = self.d();
             let fine = d.hex && !d.part && s.chars().all(|c| d.hex_type(c));
             self.touched(rev, id);
-            if !fine { let hex = self.doc().hex && !self.doc().part; self.say(if hex { "Only 0 to 9 and a to f fit here" } else { "This file cannot be changed here" }); }
+            if !fine { let hex = self.doc().hex && !self.doc().part; self.say(if hex { tr("Only 0 to 9 and a to f fit here") } else { tr("This file cannot be changed here") }); }
             return;
         }
         if self.recording { match self.steps.last_mut() { Some(Rec::Type(t)) => t.push_str(s), _ => self.steps.push(Rec::Type(s.into())) } }

@@ -1,4 +1,5 @@
 //! Snippets: a short word and Tab give a block to fill in. They only come when the list at the caret shows them, and one undo brings the word back.
+use crate::words::tr;
 use crate::{app::*, doc::{Doc, Sel, Then, Why}, enc, lang::{Kind, LANGS}, os};
 use std::{ops::Range, path::PathBuf, sync::{LazyLock, RwLock}};
 
@@ -136,8 +137,8 @@ impl App {
     pub fn put_snippet(&mut self, word: &str) {
         let d = self.doc();
         let (rev, id) = (d.rev, d.id);
-        if d.ro { return self.say(RO); }
-        if d.locked { return self.say("This file cannot be changed here"); }
+        if d.ro { return self.say(tr(RO)); }
+        if d.locked { return self.say(tr("This file cannot be changed here")); }
         let Some(s) = of(d.lang, word) else { return };
         let d = self.d();
         let r = d.main().range();

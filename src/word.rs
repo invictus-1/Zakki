@@ -1,5 +1,6 @@
 //! Finishing words. Only ever adds the letters that are missing: nothing that was typed is replaced, and Enter stays Enter.
 //! Only a snippet takes the place of its word. It is in the list first, and needs Tab.
+use crate::words::tr;
 use crate::{app::*, doc::{Doc, Sel, Then, Why}, lang::{self, Kind, LANGS}, snip};
 use std::{collections::HashMap, time::Instant};
 
@@ -59,19 +60,19 @@ impl App {
         if none && snip.is_none() { return; }
         let (first, all) = match old { _ if none => (from.to_string(), vec![]), Some(w) if w.id == id && w.start == start && !w.link && !w.all.is_empty() && from.starts_with(&w.from) => (w.from, w.all), _ => (from.to_string(), near(d, start, from)) };
         let list: Vec<String> = snip.iter().map(|s| format!("{from}   {}", s.about())).chain(all.iter().filter(|w| w.len() > from.len() && w.starts_with(from)).take(50).cloned()).collect();
-        if asked && list.is_empty() { self.said = Some((format!("No other word starts with “{from}”"), Instant::now())); }
+        if asked && list.is_empty() { self.said = Some((fill!("No other word starts with “{from}”", from = from), Instant::now())); }
         self.words = Some(Words { id, rev, caret: h, start, from: first, all, list, sel: 0, moved: false, link: false, snip });
     }
     /// Writes the answer behind the sum that is selected, or that this line ends with.
     pub fn work_out(&mut self) {
         let (rev, id, d) = (self.doc().rev, self.doc().id, self.d());
-        if d.locked { return self.say("This file cannot be changed here"); }
+        if d.locked { return self.say(tr("This file cannot be changed here")); }
         let (m, l) = (d.main(), d.buf.line_of(d.main().h));
         let r = if m.empty() { d.buf.line_start(l)..d.buf.line_end(l) } else { m.range() };
-        if r.len() > 1000 { return self.say("Select a sum first, such as 12*4"); }
+        if r.len() > 1000 { return self.say(tr("Select a sum first, such as 12*4")); }
         let t = d.buf.slice(r.clone());
         let t = t.trim_end();
-        let Some(a) = crate::sums::offered(&if t.ends_with('=') { t.to_string() } else { format!("{t}=") }) else { return self.say("Select a sum first, such as 12*4") };
+        let Some(a) = crate::sums::offered(&if t.ends_with('=') { t.to_string() } else { format!("{t}=") }) else { return self.say(tr("Select a sum first, such as 12*4")) };
         let (at, s) = (r.start + t.len(), if t.ends_with('=') { a } else if t.contains(' ') { format!(" = {}", a.trim()) } else { format!("={a}") });
         d.apply(vec![(at..at, s.clone())], Then::At(vec![Sel::at(at + s.len())]), Why::Other);
         self.touched(rev, id);

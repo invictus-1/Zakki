@@ -1,5 +1,6 @@
 //! The card that a reminder shows in the corner of the screen: got it, or again in a while.
 //! What it shows is in <home>/ringing.txt until the person has answered, so a restart loses nothing.
+use crate::words::tr;
 use crate::{access::{self, Node, Role, Tree}, day::{self, Due, DAY}, gfx::*, os, path, peek, quick, stick, store::Set};
 use std::{cell::RefCell, path::PathBuf, ptr::{null, null_mut}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{Diagnostics::Debug::MessageBeep, LibraryLoader::GetModuleHandleW}, UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
@@ -33,7 +34,7 @@ impl Card {
     fn render(&mut self) {
         let (w, pad) = (self.cv.px(380.0), self.cv.px(16.0));
         let now = day::now();
-        let v: Vec<(String, String, i32)> = self.list.iter().take(MOST).map(|d| { let t = peek::clean(&day::without(&d.line), 140); (if t.is_empty() { "Reminder".into() } else { t }, day::say(d.at, now)) }).collect::<Vec<_>>().into_iter().map(|(t, s)| { let h = self.cv.words_h(BODY, w - 2 * pad, 19.0, &t).min(self.cv.px(60.0)); (t, s, h) }).collect();
+        let v: Vec<(String, String, i32)> = self.list.iter().take(MOST).map(|d| { let t = peek::clean(&day::without(&d.line), 140); (if t.is_empty() { tr("Reminder").into() } else { t }, day::say(d.at, now)) }).collect::<Vec<_>>().into_iter().map(|(t, s)| { let h = self.cv.words_h(BODY, w - 2 * pad, 19.0, &t).min(self.cv.px(60.0)); (t, s, h) }).collect();
         let more = self.list.len().saturating_sub(MOST);
         let h = self.cv.px(40.0) + v.iter().map(|x| x.2 + self.cv.px(72.0)).sum::<i32>() + if more > 0 { self.cv.px(26.0) } else { 0 };
         if (self.cv.w, self.cv.h) != (w, h) { self.cv.resize(w, h); }
@@ -51,7 +52,7 @@ impl Card {
         let shut = top.tail(n);
         let k = top.lead(self.cv.px(36.0));
         self.cv.text(Font { px: 14.0, ..crate::draw::DISPLAY }, k, t.accent_ink, "雑記");
-        self.cv.text(CAPTION, top, t.ink_muted, if self.list.len() == 1 { "Reminder" } else { "Reminders" });
+        self.cv.text(CAPTION, top, t.ink_muted, if self.list.len() == 1 { tr("Reminder") } else { tr("Reminders") });
         for (i, (text, at, high)) in v.into_iter().enumerate() {
             if i > 0 { self.cv.fill(R::new(q.x, q.y, q.w, 1), t.line); }
             q.top(self.cv.px(6.0));
@@ -61,9 +62,9 @@ impl Card {
             self.cv.unclip(old);
             let r = q.top(self.cv.px(20.0));
             self.cv.text(CAPTION, r, t.ink_muted, &at);
-            self.told.push(format!("Reminder: {text}. {at}"));
+            self.told.push(fill!("Reminder: {text}. {at}", text = text, at = at));
             let mut r = q.top(self.cv.px(30.0));
-            for (a, name, main) in [(A::Fine(i), "Got it", true), (A::Later(i, Again::Soon), "10 min", false), (A::Later(i, Again::Hour), "1 hour", false), (A::Later(i, Again::Morning), "Tomorrow", false), (A::Open(i), "Open", false)] {
+            for (a, name, main) in [(A::Fine(i), tr("Got it"), true), (A::Later(i, Again::Soon), tr("10 min"), false), (A::Later(i, Again::Hour), tr("1 hour"), false), (A::Later(i, Again::Morning), tr("Tomorrow"), false), (A::Open(i), tr("Open"), false)] {
                 let n = self.cv.width(STRONG, name) + self.cv.px(20.0);
                 let b = r.lead(n);
                 r.lead(self.cv.px(6.0));
@@ -73,7 +74,7 @@ impl Card {
                 self.cv.boxed(b, rad, if hot { blend(t.ink, fill, 28) } else { fill }, edge, e);
                 self.cv.text_c(STRONG, b, ink, name);
                 if self.keys && self.at == self.hits.len() { self.cv.ring(b.inset(-2), rad + 2.0, t.focus, 2.0); }
-                let long = match a { A::Later(_, Again::Soon) => "Again in 10 minutes", A::Later(_, Again::Hour) => "Again in an hour", A::Later(_, Again::Morning) => "Again tomorrow at 9:00", A::Open(_) => "Open the note", _ => name };
+                let long = match a { A::Later(_, Again::Soon) => tr("Again in 10 minutes"), A::Later(_, Again::Hour) => tr("Again in an hour"), A::Later(_, Again::Morning) => tr("Again tomorrow at 9:00"), A::Open(_) => tr("Open the note"), _ => name };
                 self.hits.push((b, a, format!("{long}: {text}")));
             }
             q.top(self.cv.px(16.0));
@@ -84,11 +85,11 @@ impl Card {
         let m = shut.mid(z, z);
         self.cv.icon(path::CLOSE, m.x, m.y, z, if hot { t.ink } else { t.ink_muted });
         if self.keys && self.at == self.hits.len() { self.cv.ring(shut, rad, t.focus, 2.0); }
-        self.hits.push((shut, A::Shut, "Close".into()));
-        if more > 0 { let r = q.top(self.cv.px(20.0)); self.cv.text(CAPTION, r, t.ink_muted, &format!("and {more} more")); }
+        self.hits.push((shut, A::Shut, tr("Close").into()));
+        if more > 0 { let r = q.top(self.cv.px(20.0)); self.cv.text(CAPTION, r, t.ink_muted, &count!("and {n} more", more)); }
     }
     fn describe(&self) -> Tree {
-        let mut t = Tree::new("Zakki reminder", self.cv.full());
+        let mut t = Tree::new(tr("Zakki reminder"), self.cv.full());
         for s in &self.told { t.text(0, Role::Text, s.clone(), R::default()); }
         for (i, (r, _, name)) in self.hits.iter().enumerate() { let n = t.add(0, Node { press: true, ..Node::new(access::id(("ring", i)), Role::Button, name.clone(), *r) }); if self.keys && self.at == i { t.focus = n; } }
         t.news = self.told.join(". ");
@@ -165,7 +166,7 @@ pub fn run() {
         let icon = |w, h| LoadImageW(me, 1 as *const u16, IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), LR_SHARED);
         let wc = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(proc), hInstance: me, hIcon: icon(SM_CXICON, SM_CYICON), hIconSm: icon(SM_CXSMICON, SM_CYSMICON), hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: CLASS, ..std::mem::zeroed() };
         RegisterClassExW(&wc);
-        let h = CreateWindowExW(WS_EX_APPWINDOW | if quiet { 0 } else { WS_EX_TOPMOST }, CLASS, w!("Zakki reminder"), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), me, null());
+        let h = CreateWindowExW(WS_EX_APPWINDOW | if quiet { 0 } else { WS_EX_TOPMOST }, CLASS, os::wide(tr("Zakki reminder")).as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), me, null());
         if h.is_null() { return; }
         CARD.with(|c| *c.borrow_mut() = Some(Card::new(GetDpiForSystem() as f32 / 96.0, Set::load().theme, list)));
         put(h);

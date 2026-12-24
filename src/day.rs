@@ -1,5 +1,6 @@
 //! Days and times, as the clock on the wall shows them, and the reminders that are written in notes: "@tomorrow 9:00".
 //! A time is a number of minutes since 1970, without any time zone.
+use crate::words::tr;
 use crate::{notes::Scan, os};
 use std::{fs, path::{Path, PathBuf}};
 use windows_sys::Win32::{Foundation::SYSTEMTIME, Globalization::*, System::SystemInformation::GetLocalTime};
@@ -31,12 +32,15 @@ pub fn now() -> i64 { let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() }; uns
 /// Now, to the nearest minute, so that "in 5 minutes" is never only four.
 pub fn near() -> i64 { let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() }; unsafe { GetLocalTime(&mut t); } now() + (t.wSecond >= 30) as i64 }
 pub fn today() -> i64 { now().div_euclid(DAY) }
-/// A day in the person's own language, by one of Windows' patterns.
-pub fn words(n: i64, pattern: &str) -> String {
+/// A day in the language that Zakki speaks, by one of Windows' patterns.
+pub fn said(n: i64, pattern: &str) -> String { written(n, pattern, crate::words::locale()) }
+/// A day as it is written in notes, in the language of the person's dates. It never changes with Zakki's own.
+pub fn words(n: i64, pattern: &str) -> String { written(n, pattern, None) }
+fn written(n: i64, pattern: &str, place: Option<Vec<u16>>) -> String {
     let (y, m, d) = date(n);
     let t = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, wDayOfWeek: 0, wHour: 0, wMinute: 0, wSecond: 0, wMilliseconds: 0 };
     let (mut b, f, no) = ([0u16; 80], os::wide(pattern), std::ptr::null());
-    unsafe { GetDateFormatEx(no, 0, &t, f.as_ptr(), b.as_mut_ptr(), 80, no); }
+    unsafe { GetDateFormatEx(place.as_ref().map_or(no, |p| p.as_ptr()), 0, &t, f.as_ptr(), b.as_mut_ptr(), 80, no); }
     os::text(&b)
 }
 /// What the note of a day is called.
@@ -47,7 +51,7 @@ pub fn clock(t: i64) -> String { let m = t.rem_euclid(DAY); format!("{}:{:02}", 
 /// A time as people say it, seen from `now`.
 pub fn say(t: i64, now: i64) -> String {
     let (d, n) = (t.div_euclid(DAY), now.div_euclid(DAY));
-    let day = match d - n { 0 => "Today".into(), 1 => "Tomorrow".into(), -1 => "Yesterday".into(), 2..=6 => words(d, "dddd"), _ => words(d, if date(d).0 == date(n).0 { "d MMM" } else { "d MMM yyyy" }) };
+    let day = match d - n { 0 => tr("Today").into(), 1 => tr("Tomorrow").into(), -1 => tr("Yesterday").into(), 2..=6 => said(d, "dddd"), _ => said(d, if date(d).0 == date(n).0 { tr("d MMM||a date as Windows writes it: day and short month") } else { tr("d MMM yyyy||a date as Windows writes it: day, short month, year") }) };
     format!("{day} {}", clock(t))
 }
 

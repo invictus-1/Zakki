@@ -1,4 +1,5 @@
 //! Printing, through Windows' own box and printer drivers. Black on white, with the name and page number on top.
+use crate::words::tr;
 use crate::{os, with};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, Storage::Xps::*, UI::Controls::Dialogs::*};
@@ -11,7 +12,7 @@ pub fn print(h: HWND, text: &str, name: &str, tab: usize, code: bool) {
         for m in [p.hDevMode, p.hDevNames] { if !m.is_null() { GlobalFree(m); } }
         let ok = pages(p.hDC, text, name, tab, code);
         DeleteDC(p.hDC);
-        with(h, |a| a.say(if ok { "Sent to the printer" } else { "The printer did not take it" }));
+        with(h, |a| a.say(if ok { tr("Sent to the printer") } else { tr("The printer did not take it") }));
     }
 }
 unsafe fn pages(dc: HDC, text: &str, name: &str, tab: usize, code: bool) -> bool {

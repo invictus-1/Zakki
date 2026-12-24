@@ -1,5 +1,6 @@
 //! Earlier versions of files, and notes that were deleted. Before Zakki writes over a file, a copy of it goes into
 //! <home>/past: a folder for each file, a copy for each time. Also the warning before a password lands in a note.
+use crate::words::tr;
 use crate::{app::*, day, doc::{Doc, Then, Why}, enc, md, os, problem_list::Problem, store, trouble};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::{Duration, SystemTime}};
 
@@ -97,24 +98,24 @@ impl App {
     pub fn timeline(&mut self) {
         self.keep(false);
         let d = self.doc();
-        let Some(p) = d.path.clone().filter(|_| !d.brief) else { return self.say("This tab has no file yet, so it has no earlier versions. Undo goes back.") };
-        if d.shut || d.key.is_some() { return self.say("Locked notes keep no earlier versions"); }
-        if d.hex || d.part || d.buf.is_paged() { return self.say("Only text files have earlier versions here"); }
+        let Some(p) = d.path.clone().filter(|_| !d.brief) else { return self.say(tr("This tab has no file yet, so it has no earlier versions. Undo goes back.")) };
+        if d.shut || d.key.is_some() { return self.say(tr("Locked notes keep no earlier versions")); }
+        if d.hex || d.part || d.buf.is_paged() { return self.say(tr("Only text files have earlier versions here")); }
         let mine = d.buf.all();
         let n = mine.lines().count() as i64;
         self.past = copies(&dir_in(&root(), &p)).into_iter().filter_map(|(at, f)| {
             let t = words(&fs::read(&f).ok()?);
             if t == mine { return None; }
             let by = t.lines().count() as i64 - n;
-            let s = match by { 0 => "The same number of lines".into(), _ => format!("{} {} line{}", by.abs(), if by > 0 { "more" } else { "fewer" }, if by.abs() == 1 { "" } else { "s" }) };
+            let s = match by { 0 => tr("The same number of lines").into(), _ => if by > 0 { count!("{n} more lines", by as usize) } else { count!("{n} fewer lines", by.unsigned_abs() as usize) } };
             Some((f, when(at), s))
         }).collect();
-        if self.past.is_empty() { return self.say(if ON.load(Relaxed) { "No earlier versions yet. One is kept each time this file changes, five minutes apart." } else { "Earlier versions are turned off in Settings" }); }
+        if self.past.is_empty() { return self.say(if ON.load(Relaxed) { tr("No earlier versions yet. One is kept each time this file changes, five minutes apart.") } else { tr("Earlier versions are turned off in Settings") }); }
         self.pal(Pal::Past, "");
     }
     /// Shows one beside the text of now.
     pub fn show_past(&mut self, f: &Path) {
-        let Ok(o) = store::again(f, Some(self.doc().enc), false) else { return self.say("That version could not be read") };
+        let Ok(o) = store::again(f, Some(self.doc().enc), false) else { return self.say(tr("That version could not be read")) };
         let t = self.past.iter().find(|x| x.0 == f).map_or(String::new(), |x| x.1.clone());
         self.compare_off();
         let (mut x, id) = (Doc::new(""), self.doc().id);
@@ -123,30 +124,30 @@ impl App {
         self.compare_text(x, n);
         if self.compare.is_none() { return; }
         self.old = Some((id, f.into()));
-        self.tell("past", 0, false, format!("Beside your text: how it was. {t}."), &[("Go back to this version", "past-take"), ("Other versions", "timeline")]);
+        self.tell("past", 0, false, fill!("Beside your text: how it was. {t}.", t = t), &[(tr("Go back to this version"), "past-take"), (tr("Other versions"), "timeline")]);
     }
     pub fn take_past(&mut self) {
         let Some((id, f)) = self.old.take() else { return };
-        let (Some(_), Ok(b)) = (self.find(id), fs::read(&f)) else { return self.say("That version could not be read") };
+        let (Some(_), Ok(b)) = (self.find(id), fs::read(&f)) else { return self.say(tr("That version could not be read")) };
         self.compare_off();
         if let Some(k) = self.find(id) { self.show(k); }
         let d = self.d();
-        if d.ro || d.locked { return self.say(RO); }
+        if d.ro || d.locked { return self.say(tr(RO)); }
         // What is here now is kept too, so going back can be taken back.
         if let Some(p) = d.path.clone() { text(&p, d, true); }
         // The copy may be from before the file got another encoding.
         let mut o = enc::read(&b, Some(d.enc).filter(|e| !enc::outgrew(*e, &b)));
         if o.lossy { o = enc::read(&b, None); }
-        if o.hex { return self.say("That version could not be read"); }
+        if o.hex { return self.say(tr("That version could not be read")); }
         let (t, n) = (enc::with_eol(&o.buf.all().replace("\r\n", "\n"), d.eol), d.buf.len());
         d.apply(vec![(0..n, t)], Then::Stay, Why::Other);
         self.hush("past", 0);
         self.after.push(After::Keep);
-        self.say("This is the earlier version. Undo brings yours back.");
+        self.say(tr("This is the earlier version. Undo brings yours back."));
     }
     pub fn recovered_drafts(&mut self) {
         let drafts = store::drafts();
-        if drafts.is_empty() { return self.say("No recovered drafts were found"); }
+        if drafts.is_empty() { return self.say(tr("No recovered drafts were found")); }
         self.past = drafts.into_iter().map(|(at, p, title)| (p, title, when(millis(at)))).collect();
         self.pal(Pal::Drafts, "");
     }
@@ -154,7 +155,7 @@ impl App {
     /// Open a new, unsaved text. Its ID and all subsequent edits belong to
     /// the new tab, so neither editing nor closing it can change the archive.
     pub fn open_draft(&mut self, p: &Path) {
-        let Some(text) = store::draft_text(p) else { return self.say("This draft could not be read. The saved copy is still in Recovered drafts.") };
+        let Some(text) = store::draft_text(p) else { return self.say(tr("This draft could not be read. The saved copy is still in Recovered drafts.")) };
         let mut d = Doc::new(&text);
         d.lang = crate::lang::TEXT;
         d.auto = false;
@@ -163,8 +164,8 @@ impl App {
         let id = d.id;
         self.add(d);
         self.drafts.insert(id, p.into());
-        self.say("Opened a copy");
-        self.tell("draft", id, false, "This is a copy. The original stays in Recovered drafts, where any program can read it.", &[("Move into a locked note", "draft-lock")]);
+        self.say(tr("Opened a copy"));
+        self.tell("draft", id, false, tr("This is a copy. The original stays in Recovered drafts, where any program can read it."), &[(tr("Move into a locked note"), "draft-lock")]);
     }
 
     /// Notes whose file is not there any more.
@@ -174,10 +175,10 @@ impl App {
             if !store::in_notes(&p) || p.exists() { return None; }
             let (_, f) = copies(&d.path()).into_iter().next()?;
             let at = taken(&f)?;
-            let (title, line) = if store::secret(&p) { (p.file_stem()?.to_string_lossy().into_owned(), "Locked with a password".into()) } else { store::about(&words(&fs::read(&f).ok()?), &p) };
+            let (title, line) = if store::secret(&p) { (p.file_stem()?.to_string_lossy().into_owned(), tr("Locked with a password").into()) } else { store::about(&words(&fs::read(&f).ok()?), &p) };
             Some((at, (f, title, [when(millis(at)), line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))))
         }).collect();
-        if v.is_empty() { return self.say("No notes were deleted in the last 90 days"); }
+        if v.is_empty() { return self.say(tr("No notes were deleted in the last 90 days")); }
         v.sort_by_key(|x| std::cmp::Reverse(x.0));
         self.past = v.into_iter().map(|x| x.1).collect();
         self.pal(Pal::Lost, "");
@@ -185,14 +186,14 @@ impl App {
     /// Makes a deleted note again.
     pub fn bring_back(&mut self, f: &Path) {
         let Some(dir) = f.parent() else { return };
-        let (Ok(p), Ok(b)) = (fs::read_to_string(dir.join("path.txt")).map(PathBuf::from), fs::read(f)) else { return self.say("That note could not be read") };
+        let (Ok(p), Ok(b)) = (fs::read_to_string(dir.join("path.txt")).map(PathBuf::from), fs::read(f)) else { return self.say(tr("That note could not be read")) };
         let to = if !p.exists() { p } else if store::secret(&p) { (2..).map(|n| p.with_file_name(format!("{} {n}.zlock", p.file_stem().unwrap_or_default().to_string_lossy()))).find(|p| !p.exists()).unwrap() } else { store::note_path(&md::title(&words(&b)), None) };
         if let Some(d) = to.parent() { let _ = fs::create_dir_all(d); }
-        if let Err(e) = os::write(&to, true, |w| w.write_all(&b)) { trouble::note(Problem::Save, &e); return self.say("That note could not be written"); }
+        if let Err(e) = os::write(&to, true, |w| w.write_all(&b)) { trouble::note(Problem::Save, &e); return self.say(tr("That note could not be written")); }
         // A tab that still has it looks at its file again.
         match self.has(&to) { Some(i) => { self.show(i); self.tabs[i].d.gone = false; if !self.tabs[i].d.dirty() { self.load(i, None); } } None => { self.open(&to); } }
         self.read_notes();
-        self.say("The note is back");
+        self.say(tr("The note is back"));
     }
     /// Holds a paste back once if it looks like a password. Notes are plain files that any program can read.
     pub fn risky(&mut self, s: &str) -> bool {
@@ -204,8 +205,8 @@ impl App {
         if !os::clip_private() && !secretive(s) { return false; }
         let id = me.0;
         self.held = Some(me);
-        if self.quick { self.say("Not pasted yet: this looks like a password, and notes are plain files. Paste again to put it in."); }
-        else { self.tell("held", id, true, "Not pasted yet: this looks like a password or a key, and notes are plain files. Paste again to put it in.", &[("Paste it", "paste"), ("Never warn me", "warn-off")]); }
+        if self.quick { self.say(tr("Not pasted yet: this looks like a password, and notes are plain files. Paste again to put it in.")); }
+        else { self.tell("held", id, true, tr("Not pasted yet: this looks like a password or a key, and notes are plain files. Paste again to put it in."), &[(tr("Paste it"), "paste"), (tr("Never warn me"), "warn-off")]); }
         true
     }
 }

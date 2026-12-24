@@ -1,5 +1,6 @@
 //! A backup of every note in one zip file, when the person asks or once a week. Any program can open it.
 //! Nothing is packed smaller: notes are tiny, and pictures are packed already. Locked notes stay locked in it.
+use crate::words::tr;
 use crate::{app::*, day, find, os, problem_list::Problem, trouble};
 use std::{fs, io, path::{Path, PathBuf}};
 
@@ -74,9 +75,9 @@ impl App {
         if self.backing { return; }
         self.keep(false);
         let (dir, root) = (self.backups(), os::notes().to_path_buf());
-        if crate::place::within(&dir, &root) { return self.say("Choose a folder for backups that is not inside your notes"); }
+        if crate::place::within(&dir, &root) { return self.say(tr("Choose a folder for backups that is not inside your notes")); }
         self.backing = true;
-        if !own { self.say("Backing up your notes"); }
+        if !own { self.say(tr("Backing up your notes")); }
         let (s, w) = (self.send.clone(), wake(self.window));
         std::thread::spawn(move || {
             let now = day::now();
@@ -89,22 +90,22 @@ impl App {
     }
     pub fn backed(&mut self, p: PathBuf, own: bool, r: io::Result<(usize, usize)>) {
         self.backing = false;
-        if self.said.as_ref().is_some_and(|s| s.0 == "Backing up your notes") { self.said = None; }
+        if self.said.as_ref().is_some_and(|s| crate::words::is(&s.0, "Backing up your notes")) { self.said = None; }
         match r {
             Ok((n, bad)) => {
                 self.set.backed = day::today();
                 self.save_set();
                 self.hush("backup", 0);
-                let lost = if bad == 0 { String::new() } else { format!(" {bad} could not be read and {} not in it.", if bad == 1 { "is" } else { "are" }) };
+                let lost = if bad == 0 { String::new() } else { count!("{n} files could not be read and are not in it.", bad) };
                 if own && bad == 0 { return; }
-                let text = format!("{n} file{} from your notes {} in “{}”.{lost}", if n == 1 { "" } else { "s" }, if n == 1 { "is" } else { "are" }, p.file_name().unwrap_or_default().to_string_lossy());
-                if self.set.backup { self.tell("backup", 0, bad > 0, text, &[("Show it", "backup-show")]); } else { self.tell("backup", 0, bad > 0, text, &[("Show it", "backup-show"), ("Do this every week", "backup-weekly")]); }
+                let text = crate::words::sentences(&[&count!("{n} files from your notes are in “{name}”.", n, name = p.file_name().unwrap_or_default().to_string_lossy()), &lost]);
+                if self.set.backup { self.tell("backup", 0, bad > 0, text, &[(tr("Show it"), "backup-show")]); } else { self.tell("backup", 0, bad > 0, text, &[(tr("Show it"), "backup-show"), (tr("Do this every week"), "backup-weekly")]); }
             }
             // A chosen folder that isn't there is on a drive that is away, not empty.
-            Err(e) if e.kind() == io::ErrorKind::NotFound && !os::notes().is_dir() && os::notes() != os::first_notes() => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, format!("Your notes were not backed up: their folder can't be reached. Check that the drive with {} is connected.", os::notes().display()), &[("Choose another folder", "notes-place")]) }
-            Err(e) if e.kind() == io::ErrorKind::NotFound && !files(os::notes()).iter().any(|_| true) => if !own { self.say("There are no notes to back up yet"); },
-            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => self.tell("backup", 0, true, "Your notes are too big for one zip file. Copy their folder instead.", &[("Show the folder", "notes-folder")]),
-            Err(e) => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, format!("Your notes were not backed up: {}.", why(&e)), &[("Choose another folder", "backup-place")]) }
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !os::notes().is_dir() && os::notes() != os::first_notes() => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, fill!("Your notes were not backed up: their folder can't be reached. Check that the drive with {path} is connected.", path = os::notes().display()), &[(tr("Choose another folder"), "notes-place")]) }
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !files(os::notes()).iter().any(|_| true) => if !own { self.say(tr("There are no notes to back up yet")); },
+            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => self.tell("backup", 0, true, tr("Your notes are too big for one zip file. Copy their folder instead."), &[(tr("Show the folder"), "notes-folder")]),
+            Err(e) => { trouble::note(Problem::Backup, &e); self.tell("backup", 0, true, fill!("Your notes were not backed up: {why}.", why = why(&e)), &[(tr("Choose another folder"), "backup-place")]) }
         }
     }
 }

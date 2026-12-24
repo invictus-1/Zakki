@@ -1,4 +1,5 @@
 //! Beside the lines of a note: a handle to move a line with the mouse, and an arrow that folds what is under a heading.
+use crate::words::tr;
 use crate::{access::Role, app::*, doc::{Doc, Sel, Then, Why}, gfx::*, md, path};
 
 /// Numbers of one list count up again after its lines changed places.
@@ -84,11 +85,11 @@ impl App {
                 let first = self.view.first_of(l).unwrap_or(r);
                 let y = first.y + (first.h - n) / 2;
                 let mut x = self.view.area.x - self.cv.px(22.0);
-                if head && (folded || self.tabs[i].d.fold_end(l).is_some()) { self.icon_btn(R::new(x, y, n, n), if folded { path::RIGHT } else { path::DOWN }, 14.0, if folded { "Show what is under this heading" } else { "Fold what is under this heading" }, Act::Fold(l), folded, false); x -= n; }
+                if head && (folded || self.tabs[i].d.fold_end(l).is_some()) { self.icon_btn(R::new(x, y, n, n), if folded { path::RIGHT } else { path::DOWN }, 14.0, if folded { tr("Show what is under this heading") } else { tr("Fold what is under this heading") }, Act::Fold(l), folded, false); x -= n; }
                 if here != Some(l) || !can || x < all.x || kind != md::Line::Picture && self.doc().buf.line(l).trim().is_empty() || l == 0 && head { continue; }
                 let b = R::new(x, y, n, n);
                 let hot = self.put(b, Act::Grip(l), Role::Text, "");
-                if hot { self.tips.push((b, "Drag to move".into())); }
+                if hot { self.tips.push((b, tr("Drag to move").into())); }
                 let (d, g) = (self.cv.px(2.0).max(2), self.cv.px(5.0));
                 for k in 0..6 { self.cv.fill(R::new(b.x + (n - g - d) / 2 + k % 2 * g, b.y + (n - 2 * g - d) / 2 + k / 2 * g, d, d), if hot { t.ink } else { t.ink_muted }); }
             }
@@ -106,7 +107,7 @@ impl App {
     pub fn drop_line(&mut self, c: (usize, usize), to: Option<usize>) {
         let from = self.pulled;
         let Some(to) = to else { return };
-        if c.1.max(to) - c.0.min(to) > 20_000 { return self.say("That is too far for one move"); }
+        if c.1.max(to) - c.0.min(to) > 20_000 { return self.say(tr("That is too far for one move")); }
         let d = self.d();
         // Another note may have come to the front, or this one may have changed meanwhile.
         if (d.id, d.rev) != from || d.locked || d.ro || d.shut || c.1 >= d.buf.lines() || to > d.buf.lines() { return; }

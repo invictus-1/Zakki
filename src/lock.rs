@@ -1,5 +1,6 @@
 //! Notes locked with a password. The file holds AES-256-GCM, with a key that PBKDF2 (SHA-256, 600,000 rounds) makes from the password.
 //! Their text is never written anywhere else: not with the tabs, and not with the undo steps.
+use crate::words::{key, sentences, tr};
 use crate::{app::*, doc::{Doc, Then, Why}, find, os, store, tools};
 use std::{path::Path, ptr::{null, null_mut}, sync::Arc, time::Duration};
 use windows_sys::Win32::Security::Cryptography::*;
@@ -65,12 +66,12 @@ pub fn apart() -> std::path::PathBuf { os::home().join("locked") }
 /// A name for a locked note that nothing has yet.
 fn free(dir: &Path, stem: &str, from: u32) -> std::path::PathBuf { (from..).map(|n| dir.join(if n == 1 { format!("{stem}.zlock") } else { format!("{stem} {n}.zlock") })).find(|p| !p.exists()).unwrap() }
 /// Said in the bar, and where the next try is typed.
-pub const WRONG: &str = "That is not the password. Try again.";
-const DRAFT_UNREAD: &str = "This draft can't be read right now. It is still in Recovered drafts.";
-const DRAFT_CHANGED: &str = "You changed this copy. Undo the changes first, or lock it as a note.";
+pub const WRONG: &str = key("That is not the password. Try again.");
+const DRAFT_UNREAD: &str = key("This draft can't be read right now. It is still in Recovered drafts.");
+const DRAFT_CHANGED: &str = key("You changed this copy. Undo the changes first, or lock it as a note.");
 /// Said before the password is typed.
-pub const MOVING: [&str; 2] = ["First Zakki makes the locked note and checks that it opens.", "Then it deletes the readable draft for good, not into the Recycle Bin."];
-const DAMAGED: &str = "This file is damaged, so no password opens it. A backup or a copy on another device may still have the note.";
+pub const MOVING: [&str; 2] = [key("First Zakki makes the locked note and checks that it opens."), key("Then it deletes the readable draft for good, not into the Recycle Bin.")];
+const DAMAGED: &str = key("This file is damaged, so no password opens it. A backup or a copy on another device may still have the note.");
 impl App {
     /// A locked note is about to go, and what was written in it can't go into its own file: that has something else now, or
     /// can't be written. It becomes a second locked note with the same password, beside the first one or, where that can't
@@ -92,7 +93,7 @@ impl App {
             for k in ["changed", "gone", "save"] { self.hush(k, id); }
             self.rename(i);
             let n = self.tabs[i].d.name.clone();
-            self.say(format!("What you wrote could not go into “{stem}”. It is in “{n}” now, locked with the same password."));
+            self.say(fill!("What you wrote could not go into “{stem}”. It is in “{n}” now, locked with the same password.", stem = stem, n = n));
             self.read_notes();
             self.after.push(After::Keep);
             return true;
@@ -136,16 +137,16 @@ impl App {
         if self.tabs[i].d.path != was {
             self.said = None;
             let n = self.tabs[i].d.name.clone();
-            let what = if gone { "The file of this note was moved or deleted. What you wrote here" } else if same { "The file of this note can't be written right now. What you wrote here" } else { "This note was changed elsewhere too. What you wrote here" };
-            self.tell("second", id, true, format!("{what} is in “{n}” now, locked with the same password."), &[]);
+            let text = if gone { fill!("The file of this note was moved or deleted. What you wrote here is in “{n}” now, locked with the same password.", n = n) } else if same { fill!("The file of this note can't be written right now. What you wrote here is in “{n}” now, locked with the same password.", n = n) } else { fill!("This note was changed elsewhere too. What you wrote here is in “{n}” now, locked with the same password.", n = n) };
+            self.tell("second", id, true, text, &[]);
         }
         true
     }
     /// The person wants a recovered draft in a locked note. What will happen is said beside the field for the password.
     pub fn move_draft(&mut self, id: u64) {
-        let (Some(p), Some(i)) = (self.drafts.get(&id).cloned(), self.find(id)) else { return self.say("Open the draft from Recovered drafts first") };
-        let Some(t) = store::draft_text(&p) else { return self.say(DRAFT_UNREAD) };
-        if self.tabs[i].d.buf.all() != t { return self.say(DRAFT_CHANGED); }
+        let (Some(p), Some(i)) = (self.drafts.get(&id).cloned(), self.find(id)) else { return self.say(tr("Open the draft from Recovered drafts first")) };
+        let Some(t) = store::draft_text(&p) else { return self.say(tr(DRAFT_UNREAD)) };
+        if self.tabs[i].d.buf.all() != t { return self.say(tr(DRAFT_CHANGED)); }
         self.show(i);
         self.hiding = Some(id);
         self.pal(Pal::Lock(false), "");
@@ -153,14 +154,14 @@ impl App {
     /// Makes the locked note, reads it back from the disk, and only then deletes the readable draft. `wrote` is for tests.
     fn lock_draft(&mut self, id: u64, pass: &str, dir: &Path, wrote: impl FnOnce(&Path)) {
         let (Some(p), Some(i)) = (self.drafts.get(&id).cloned(), self.find(id)) else { return };
-        let Some(text) = store::draft_text(&p) else { return self.say(DRAFT_UNREAD) };
-        if self.tabs[i].d.buf.all() != text { return self.say(DRAFT_CHANGED); }
+        let Some(text) = store::draft_text(&p) else { return self.say(tr(DRAFT_UNREAD)) };
+        if self.tabs[i].d.buf.all() != text { return self.say(tr(DRAFT_CHANGED)); }
         let _ = std::fs::create_dir_all(dir);
         let to = free(dir, &store::draft_file(&text), 1);
         let made = new(pass).and_then(|k| seal(&k, &text)).is_some_and(|b| os::write(&to, true, |w| w.write_all(&b)).is_ok());
         if made { wrote(&to); }
         let k = std::fs::read(&to).ok().and_then(|b| open(pass, &b)).filter(|t| made && t.1 == text).map(|t| t.0);
-        let Some(k) = k else { if made { let _ = std::fs::remove_file(&to); } return self.say("The locked note could not be made. Your draft is as it was.") };
+        let Some(k) = k else { if made { let _ = std::fs::remove_file(&to); } return self.say(tr("The locked note could not be made. Your draft is as it was.")) };
         // From here on the text is safe. Every readable copy that is only this text goes: the draft, the text it was made from, and the copies in tabs.
         let gone = std::fs::remove_file(&p).is_ok() || !p.exists();
         let same = |id: u64| store::kept_text(id).is_ok_and(|t| t == text);
@@ -174,13 +175,13 @@ impl App {
         let left = ids.iter().any(|n| store::has_text(*n));
         let mine = store::draft_id_of(&p);
         let more = store::drafts().into_iter().filter(|d| d.1 != p && (store::draft_id_of(&d.1) == mine || store::draft_text(&d.1).is_some_and(|t| t == text))).count();
-        let more = match more { 0 => String::new(), 1 => " Another version of it is still in Recovered drafts, and can be read.".into(), n => format!(" {n} other versions of it are still in Recovered drafts, and can be read.") };
+        let more = match more { 0 => String::new(), n => count!("{n} other versions of it are still in Recovered drafts, and can be read.", n) };
         let id = self.doc().id;
         self.read_notes();
         self.after.push(After::Keep);
-        if !gone { self.tell("draft", id, true, format!("The locked note is made, but the readable draft could not be deleted: {}{more}", p.display()), &[]); }
-        else if left { self.tell("draft", id, true, format!("The locked note is made, but a readable copy could not be deleted. It is in {}{more}", os::home().join("tabs").display()), &[]); }
-        else { self.tell("draft", id, !more.is_empty(), format!("Moved. The readable draft is deleted. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name can still be seen.{more}"), &[]); }
+        if !gone { self.tell("draft", id, true, sentences(&[&fill!("The locked note is made, but the readable draft could not be deleted: {path}", path = p.display()), &more]), &[]); }
+        else if left { self.tell("draft", id, true, sentences(&[&fill!("The locked note is made, but a readable copy could not be deleted. It is in {path}", path = os::home().join("tabs").display()), &more]), &[]); }
+        else { self.tell("draft", id, !more.is_empty(), sentences(&[tr("Moved. The readable draft is deleted. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name can still be seen."), &more]), &[]); }
     }
     /// The first time, the second time, or for a note that is locked already.
     pub fn password(&mut self, kind: Pal) {
@@ -190,7 +191,7 @@ impl App {
         if kind != Pal::Unlock && self.hiding.take_if(|id| self.tabs[self.cur].d.id != *id).is_some() { self.pass.clear(); return; }
         match kind {
             Pal::Lock(false) => { self.pass = p; self.pal(Pal::Lock(true), ""); }
-            Pal::Lock(true) => { let first = std::mem::take(&mut self.pass); if first == p { if let Some(id) = self.hiding.take() { self.lock_draft(id, &p, os::notes(), |_| {}); } else { self.lock(&p); } } else { self.pal(Pal::Lock(false), ""); self.say("The two passwords are not the same. Try again."); } }
+            Pal::Lock(true) => { let first = std::mem::take(&mut self.pass); if first == p { if let Some(id) = self.hiding.take() { self.lock_draft(id, &p, os::notes(), |_| {}); } else { self.lock(&p); } } else { self.pal(Pal::Lock(false), ""); self.say(tr("The two passwords are not the same. Try again.")); } }
             _ => self.unlock(&p),
         }
     }
@@ -198,32 +199,32 @@ impl App {
         let i = self.cur;
         // A new note has no desktop copy. Give it a name before checking.
         if self.doc().path.is_none() { self.keep_tab(i, true); }
-        let Some(old) = self.doc().path.clone().filter(|p| store::in_notes(p) && self.doc().key.is_none() && !self.doc().shut) else { return self.say("Only notes can be locked") };
+        let Some(old) = self.doc().path.clone().filter(|p| store::in_notes(p) && self.doc().key.is_none() && !self.doc().shut) else { return self.say(tr("Only notes can be locked")) };
         let dirty = self.doc().dirty();
         if self.told("changed", self.doc().id) || self.doc().gone || self.doc().disk.is_none() || (dirty && self.doc().disk != store::disk(&old)) {
-            return self.say("The note changed elsewhere. Resolve the changes before locking.");
+            return self.say(tr("The note changed elsewhere. Resolve the changes before locking."));
         }
         let Some(_guard) = crate::stick::finish_before_lock(&old, dirty) else {
-            return self.say("Not locked. Check the sticky note for unsaved changes and try again.");
+            return self.say(tr("Not locked. Check the sticky note for unsaved changes and try again."));
         };
         if dirty {
             if self.doc().disk != store::disk(&old) || !self.write(i, &old) {
-                return self.say("Not locked. The changes could not be saved safely.");
+                return self.say(tr("Not locked. The changes could not be saved safely."));
             }
         } else {
             self.load(i, None);
         }
         let d = &mut self.tabs[i].d;
         if d.locked || d.hex || d.shut || d.gone || d.dirty() || !store::open(&old, None).is_ok_and(|on_disk| !on_disk.hex && !on_disk.shut && on_disk.buf.all() == d.buf.all()) {
-            return self.say("Not locked. Check the latest version of the note first.");
+            return self.say(tr("Not locked. Check the latest version of the note first."));
         }
         let stem = old.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let Some(to) = (1..999).map(|n| old.with_file_name(if n == 1 { format!("{stem}.zlock") } else { format!("{stem} {n}.zlock") })).find(|p| !p.exists()) else { return };
-        let Some(k) = new(pass) else { return self.say("Windows could not make a key. The note is not locked.") };
+        let Some(k) = new(pass) else { return self.say(tr("Windows could not make a key. The note is not locked.")) };
         d.key = Some(Arc::new(k));
         // The old file only goes once the new one can be read again.
         let fine = store::save(d, &to).is_ok() && std::fs::read(&to).ok().and_then(|b| open(pass, &b)).is_some_and(|t| t.1 == d.buf.all());
-        if !fine { d.key = None; let _ = std::fs::remove_file(&to); return self.say("The note could not be locked"); }
+        if !fine { d.key = None; let _ = std::fs::remove_file(&to); return self.say(tr("The note could not be locked")); }
         (d.path, d.own_name, d.kept, d.was) = (Some(to), false, d.rev, None);
         d.paints.clear();
         let id = d.id;
@@ -245,7 +246,7 @@ impl App {
         self.read_notes();
         self.after.push(After::Keep);
         let zips = std::fs::read_dir(self.backups()).is_ok_and(|mut d| d.next().is_some());
-        if gone { self.tell("shut", id, false, format!("Locked. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name and its pictures can still be seen.{}", if zips { " Backups made before now still have it without a password." } else { "" }), &[("Close it now", "lock-now")]); } else { self.tell("shut", id, true, format!("A locked copy was made, but the old file could not be deleted: {}", old.display()), &[]); }
+        if gone { self.tell("shut", id, false, sentences(&[tr("Locked. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name and its pictures can still be seen."), if zips { tr("Backups made before now still have it without a password.") } else { "" }]), &[(tr("Close it now"), "lock-now")]); } else { self.tell("shut", id, true, fill!("A locked copy was made, but the old file could not be deleted: {path}", path = old.display()), &[]); }
     }
     fn unlock(&mut self, pass: &str) {
         let i = self.cur;
@@ -253,9 +254,9 @@ impl App {
         if !d.shut { return; }
         let id = d.id;
         let disk = d.path.as_deref().and_then(store::disk);
-        let Some(b) = d.path.as_ref().and_then(|p| std::fs::read(p).inspect_err(store::unread).ok()) else { return self.say("The file could not be read") };
-        if parts(&b).is_none() { return self.say(DAMAGED); }
-        let Some((k, t)) = open(pass, &b) else { self.say(WRONG); return self.pal(Pal::Unlock, "") };
+        let Some(b) = d.path.as_ref().and_then(|p| std::fs::read(p).inspect_err(store::unread).ok()) else { return self.say(tr("The file could not be read")) };
+        if parts(&b).is_none() { return self.say(tr(DAMAGED)); }
+        let Some((k, t)) = open(pass, &b) else { self.say(tr(WRONG)); return self.pal(Pal::Unlock, "") };
         self.said = None;
         self.fill_secret(i, Arc::new(k), &t);
         // As it was before it was read, so that a change in between is seen.
@@ -289,7 +290,7 @@ impl App {
             self.keep_tab(i, false);
             self.second(i);
             let d = &self.tabs[i].d;
-            let Some(p) = d.path.clone().filter(|_| !d.dirty()) else { self.say("A locked note could not be saved, so it stays open"); continue };
+            let Some(p) = d.path.clone().filter(|_| !d.dirty()) else { self.say(tr("A locked note could not be saved, so it stays open")); continue };
             let Ok(mut n) = store::open(&p, None) else { continue };
             (n.id, n.pinned, n.color, n.rev) = (d.id, d.pinned, d.color, d.rev + 1);
             n.kept = n.rev;
@@ -305,7 +306,7 @@ impl App {
         self.every.hits.clear();
         self.forget();
     }
-    pub fn told_shut(&mut self, id: u64) { self.tell("shut", id, false, "This note is locked.", &[("Type the password", "unlock")]); }
+    pub fn told_shut(&mut self, id: u64) { self.tell("shut", id, false, tr("This note is locked."), &[(tr("Type the password"), "unlock")]); }
     /// Takes the password off for good. The note is an ordinary file again.
     pub fn lock_off(&mut self) {
         let i = self.cur;
@@ -313,8 +314,8 @@ impl App {
         let (Some(old), Some(k)) = (d.path.clone(), d.key.clone()) else { return };
         // The locked file goes at the end. So what is in it now has to be what this tab knows.
         let was = d.disk;
-        if d.gone || was.is_none() || store::disk(&old) != was { self.check(i); return self.say("The note changed elsewhere, so the password stays on. Look at the change first."); }
-        if now(&old, &k).is_err() { return self.say("The locked file can't be read right now, so the password stays on. Try again."); }
+        if d.gone || was.is_none() || store::disk(&old) != was { self.check(i); return self.say(tr("The note changed elsewhere, so the password stays on. Look at the change first.")); }
+        if now(&old, &k).is_err() { return self.say(tr("The locked file can't be read right now, so the password stays on. Try again.")); }
         let dirty = d.dirty();
         d.key = None;
         let to = store::note_path(&old.file_stem().unwrap_or_default().to_string_lossy(), None);
@@ -324,7 +325,7 @@ impl App {
             if made { let _ = std::fs::remove_file(&to); }
             (d.key, d.disk) = (Some(k), was);
             if dirty { d.set_dirty(); }
-            return self.say("The lock could not be taken off");
+            return self.say(tr("The lock could not be taken off"));
         }
         (d.path, d.kept) = (Some(to), d.rev);
         let id = d.id;
@@ -334,7 +335,7 @@ impl App {
         self.rename(i);
         self.read_notes();
         self.after.push(After::Keep);
-        if gone { self.say("The password is off. This is an ordinary note again."); } else { self.tell("shut", id, true, format!("The password is off, but the locked file could not be deleted: {}", old.display()), &[]); }
+        if gone { self.say(tr("The password is off. This is an ordinary note again.")); } else { self.tell("shut", id, true, fill!("The password is off, but the locked file could not be deleted: {path}", path = old.display()), &[]); }
     }
     /// A locked note that another program changed, such as one that syncs. True if that is what this tab is.
     pub fn load_secret(&mut self, i: usize) -> bool {
@@ -343,10 +344,10 @@ impl App {
         // An open note only takes the new date over with the new text. Until then the file counts as changed, and is left alone.
         let disk = store::disk(&p);
         let Some(k) = d.key.clone() else { d.disk = disk; return true };
-        let Ok(b) = std::fs::read(&p).inspect_err(store::unread) else { self.say("This note can't be read right now. Your text here is as it was."); return true };
+        let Ok(b) = std::fs::read(&p).inspect_err(store::unread) else { self.say(tr("This note can't be read right now. Your text here is as it was.")); return true };
         match open_with(&k, &b) {
             Some(t) => { let n = d.buf.len(); if t != d.buf.all() { d.apply(vec![(0..n, t)], Then::Stay, Why::Other); } (d.disk, d.gone) = (disk, false); d.set_saved(); d.kept = d.rev; let id = d.id; self.hush("changed", id); }
-            None => self.say("This note has another password now. Close it and open it again."),
+            None => self.say(tr("This note has another password now. Close it and open it again.")),
         }
         true
     }

@@ -1,4 +1,5 @@
 //! What ties the notes together: open tasks, tags, links that follow a new name, templates, days, and tables.
+use crate::words::{key, tr};
 use crate::{app::*, day, doc::{Doc, Sel, Then, Why}, enc, find, lang, md, os, problem_list::Problem, store, trouble};
 use std::{collections::BTreeMap, ops::Range, path::{Path, PathBuf}};
 use windows_sys::Win32::Foundation::HWND;
@@ -33,9 +34,9 @@ fn archive_fits(text: &str) -> bool {
     text.len() <= 16 << 20 && text.as_bytes().iter().filter(|&&c| c == b'\n').take(500_001).count() <= 500_000
 }
 pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(String, usize, Option<usize>), &'static str> {
-    let damaged = "The task archive was edited. Its contents are still in this note.";
+    let damaged = tr("The task archive was edited. Its contents are still in this note.");
     if !archive_fits(text) {
-        return Err("This note is too large to archive tasks safely.");
+        return Err(tr("This note is too large to archive tasks safely."));
     }
     let lines: Vec<_> = text.split_inclusive('\n').collect();
     let clean = |i: usize| lines[i].trim_end_matches(['\r', '\n']);
@@ -55,7 +56,7 @@ pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(Str
         state = md::next(s, state);
     }
     if restore {
-        let start = archive.ok_or("No archived tasks in this note.")?;
+        let start = archive.ok_or(tr("No archived tasks in this note."))?;
         let end = (start + 1..lines.len()).find(|&i| clean(i) == "~~~").ok_or(damaged)?;
         let meta = lines.get(start + 1).ok_or(damaged)?.trim_end();
         let (stamp, gap) = meta.split_once(' ').ok_or(damaged)?;
@@ -94,8 +95,8 @@ pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(Str
         }
         return Ok((out, rows.len(), None));
     }
-    if state != 0 { return Err("Close the code block first. Nothing was moved."); }
-    if done.is_empty() { return Err("No finished tasks to move. Recurring tasks and parents with indented lines stay."); }
+    if state != 0 { return Err(tr("Close the code block first. Nothing was moved.")); }
+    if done.is_empty() { return Err(tr("No finished tasks to move. Recurring tasks and parents with indented lines stay.")); }
     let mut out = String::new();
     let mut it = done.iter().peekable();
     for (i, line) in lines.iter().enumerate() {
@@ -108,13 +109,13 @@ pub(crate) fn finished_tasks(text: &str, nl: &str, restore: bool) -> Result<(Str
     out += &format!("## Finished tasks{nl}{FINISHED}{nl}{stamp:x} {}{nl}", gap.len());
     for &(slot, raw) in &done {
         let s = raw.trim_end_matches(['\r', '\n']);
-        if !matches!(&raw[s.len()..], "" | "\n" | "\r\n") { return Err("Check the line endings before moving tasks."); }
+        if !matches!(&raw[s.len()..], "" | "\n" | "\r\n") { return Err(tr("Check the line endings before moving tasks.")); }
         out += &format!("{slot} {} {s}{nl}", raw.len() - s.len());
     }
     out += "~~~";
     out += nl;
     // Leave enough space for Restore to read the complete batch.
-    if !archive_fits(&out) { return Err("The task archive would make this note too large. Nothing was moved."); }
+    if !archive_fits(&out) { return Err(tr("The task archive would make this note too large. Nothing was moved.")); }
     Ok((out, done.len(), Some(fold)))
 }
 
@@ -160,20 +161,20 @@ fn relinked(text: &str, old: &str, new: &str) -> Vec<(Range<usize>, String)> {
 
 pub fn templates_dir() -> PathBuf { os::notes().join("Templates") }
 const BUILT: [(&str, &str); 3] = [
-    ("Meeting", "# Meeting, {date}\n\nWith: {here}\n\n## Notes\n\n- \n\n## To do\n\n- [ ] \n"),
-    ("Shopping", "# Shopping\n\n- [ ] {here}\n"),
-    ("Journal", "# {date}\n\n## How it went\n\n{here}\n\n## Good things\n\n- \n\n## Tomorrow\n\n- [ ] \n"),
+    (key("Meeting||name of a template"), key("# Meeting, {date}\n\nWith: {here}\n\n## Notes\n\n- \n\n## To do\n\n- [ ] \n")),
+    (key("Shopping||name of a template"), key("# Shopping\n\n- [ ] {here}\n")),
+    (key("Journal||name of a template"), key("# {date}\n\n## How it went\n\n{here}\n\n## Good things\n\n- \n\n## Tomorrow\n\n- [ ] \n")),
 ];
 /// The person's own come first, and stand in for built-in ones with the same name.
 pub fn templates() -> Vec<(String, bool)> {
     let mut v: Vec<(String, bool)> = std::fs::read_dir(templates_dir()).into_iter().flatten().flatten().filter_map(|f| { let p = f.path(); p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")).then(|| (p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), true)) }).collect();
     v.sort();
-    for (n, _) in BUILT { if !v.iter().any(|x| x.0.eq_ignore_ascii_case(n)) { v.push((n.into(), false)); } }
+    for n in BUILT.map(|b| tr(b.0)) { if !v.iter().any(|x| x.0.eq_ignore_ascii_case(n)) { v.push((n.into(), false)); } }
     v
 }
 fn template(name: &str) -> Option<String> {
     let own = store::open(&templates_dir().join(format!("{}.md", store::file_name(name))), None).ok().map(|d| d.buf.all().replace("\r\n", "\n"));
-    own.or_else(|| BUILT.iter().find(|b| b.0 == name).map(|b| b.1.into()))
+    own.or_else(|| BUILT.iter().find(|b| tr(b.0) == name).map(|b| tr(b.1).into()))
 }
 /// Fills in a template. Gives the text and where the caret goes.
 /// How the note of a day starts: the person's own template called Daily, or only its title.
@@ -287,7 +288,7 @@ impl App {
             for (i, s) in t.split_inclusive('\n').enumerate() { if i == line { return match s.find("[ ]").filter(|_| s.trim() == text) { Some(k) => vec![(at + k + 1..at + k + 2, "x".into())], None => vec![] }; } at += s.len(); }
             vec![]
         });
-        match done { Some((1, _)) => { for n in &mut self.notes { if find::same(&n.path, p) { std::sync::Arc::make_mut(&mut n.scan).tasks.retain(|x| x.0 != line); } } self.say("Done"); } _ => self.say("That task is not there any more") }
+        match done { Some((1, _)) => { for n in &mut self.notes { if find::same(&n.path, p) { std::sync::Arc::make_mut(&mut n.scan).tasks.retain(|x| x.0 != line); } } self.say(tr("Done")); } _ => self.say(tr("That task is not there any more")) }
         self.read_notes();
     }
     /// Takes the time out of a line, so it no longer reminds. The words stay.
@@ -298,13 +299,13 @@ impl App {
             for s in t.split_inclusive('\n') { let l = s.trim_end_matches(['\r', '\n']); let code = md::in_code(st).is_some(); st = md::next(l, st); if !code && day::plain_line(s) == text { return day::cut(s).map(|r| (at + r.start..at + r.end, String::new())).into_iter().collect(); } at += s.len(); }
             vec![]
         });
-        if matches!(done, Some((1, _))) { self.due.retain(|d| d.path != p || d.line != text); self.say("Reminder removed. Its line is still in the note."); } else { self.say("That reminder could not be removed. Open its note to change it."); }
+        if matches!(done, Some((1, _))) { self.due.retain(|d| d.path != p || d.line != text); self.say(tr("Reminder removed. Its line is still in the note.")); } else { self.say(tr("That reminder could not be removed. Open its note to change it.")); }
         self.read_notes();
     }
     /// A task that comes again stays open for the next time. True if this is one.
     pub fn comes_again(&mut self, s: &str) -> bool {
         let Some(a) = day::again(s) else { return false };
-        self.say(format!("Done. This comes again {}. To end it, take out the @every part.", day::say(a.next(day::now()), day::now())));
+        self.say(fill!("Done. This comes again {say}. To end it, take out the @every part.", say = day::say(a.next(day::now()), day::now())));
         true
     }
     /// Opens a note at one of its lines.
@@ -323,7 +324,7 @@ impl App {
         if let (Some(p), [n]) = (one, &v[..]) { if n.1.due.is_empty() && !self.due.iter().any(|d| d.path == p) { return; } }
         let new = day::put(&v, one.is_none());
         self.due = day::load();
-        if let Some(d) = new.first().filter(|_| one.is_some()) { let s = day::say(d.at, day::now()); self.say(if crate::setup::is_installed().is_some() { format!("Reminder: {s}") } else { format!("Reminder: {s}. It needs Zakki to be installed.") }); }
+        if let Some(d) = new.first().filter(|_| one.is_some()) { let s = day::say(d.at, day::now()); self.say(if crate::setup::is_installed().is_some() { fill!("Reminder: {s}", s = s) } else { crate::words::sentences(&[&fill!("Reminder: {s}.", s = s), tr("It needs Zakki to be installed.||a reminder")]) }); }
     }
     pub fn tags(&self) -> Vec<(String, usize)> {
         let mut m: BTreeMap<String, (String, usize)> = BTreeMap::new();
@@ -359,7 +360,7 @@ impl App {
         for p in v { if let Some((k, b)) = self.change(&p, |t| relinked(t, &l, new)) { if k > 0 { n += 1; undo.extend(b.map(|b| (p, b))); } } }
         if n == 0 { return; }
         self.every.undo = undo.into_iter().map(|(p, b)| undoable(p, b)).collect();
-        self.tell("files", 0, false, format!("Links to “{old}” now say “{new}”, in {n} note{}.", if n == 1 { "" } else { "s" }), &[("Undo", "undo-files")]);
+        self.tell("files", 0, false, count!("Links to “{old}” now say “{new}”, in {n} notes.", n, old = old, new = new), &[(tr("Undo"), "undo-files")]);
         self.read_notes();
     }
     /// A new name for a note or a file.
@@ -368,7 +369,7 @@ impl App {
         if q.is_empty() { return; }
         let d = self.d();
         if d.is_note() && !d.shut && d.key.is_none() && d.path.as_ref().is_none_or(|p| store::in_notes(p)) {
-            if d.ro { return self.say(RO); }
+            if d.ro { return self.say(tr(RO)); }
             let l = (0..d.buf.lines().min(50)).find(|l| !d.buf.line(*l).trim().is_empty());
             let was = d.name.clone();
             match l { Some(l) => { let s = d.buf.line(l); let a = d.buf.line_start(l); let n = md::kind(&s, d.state(l)).1.min(s.len()); d.apply(vec![(a + n..a + s.len(), q)], Then::Stay, Why::Other); } None => d.insert(&format!("# {q}"), Why::Other) }
@@ -385,11 +386,11 @@ impl App {
         let Some(p) = d.path.clone().filter(|_| !d.gone) else { return self.run("save-as") };
         let secret = store::secret(&p);
         let name = if secret { format!("{}.zlock", store::file_name(&q)) } else { q };
-        if !secret && (name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) || name.ends_with(['.', ' '])) { return self.say("Windows does not allow that name"); }
+        if !secret && (name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) || name.ends_with(['.', ' '])) { return self.say(tr("Windows does not allow that name")); }
         let to = p.with_file_name(&name);
-        if to.exists() && !find::same(&to, &p) { return self.say("There is a file by that name already"); }
+        if to.exists() && !find::same(&to, &p) { return self.say(tr("There is a file by that name already")); }
         // A name that Windows doesn't take, or too long a one, is no problem of Zakki's.
-        if let Err(e) = std::fs::rename(&p, &to) { if !matches!(e.raw_os_error(), Some(123 | 206)) { trouble::note(Problem::Save, &e); } return self.say(format!("Not renamed: {}", why(&e))); }
+        if let Err(e) = std::fs::rename(&p, &to) { if !matches!(e.raw_os_error(), Some(123 | 206)) { trouble::note(Problem::Save, &e); } return self.say(fill!("Not renamed: {why}", why = why(&e))); }
         crate::past::moved(&p, &to);
         crate::stick::moved(&p, &to);
         let d = self.d();
@@ -399,7 +400,7 @@ impl App {
         self.recent(to);
         self.rename(i);
         self.read_notes();
-        self.say("Renamed");
+        self.say(tr("Renamed"));
         self.after.push(After::Keep);
     }
 
@@ -429,19 +430,19 @@ impl App {
         let p = templates_dir().join(format!("{}.md", store::file_name(q)));
         let t = self.doc().buf.all();
         let ok = std::fs::create_dir_all(templates_dir()).and_then(|_| os::write(&p, true, |w| w.write_all(t.as_bytes()))).map_err(|e| trouble::note(Problem::Save, &e)).is_ok();
-        self.say(if ok { "Kept as a template. {date} and {time} in it are filled in." } else { "The template could not be kept" });
+        self.say(if ok { tr("Kept as a template. {date} and {time} in it are filled in.") } else { tr("The template could not be kept") });
     }
     /// A new table, or the one at the caret with its source lined up.
     pub fn make_table(&mut self) {
         let d = self.d();
-        if !d.is_note() || d.locked { return self.say("Tables are for notes"); }
+        if !d.is_note() || d.locked { return self.say(tr("Tables are for notes")); }
         let l = d.buf.line_of(d.main().h);
         let eol = d.eol.str();
         if let Some(t) = d.table(l) {
             let rows: Vec<String> = t.clone().map(|l| d.buf.line(l)).collect();
             let e: Vec<_> = t.zip(rows.iter().zip(lined(&rows))).filter(|(_, (a, b))| *a != b).map(|(l, (_, b))| (d.buf.line_start(l)..d.buf.line_end(l), b)).collect();
             d.apply(e, Then::Stay, Why::Other);
-            return self.say("The table is lined up");
+            return self.say(tr("The table is lined up"));
         }
         let at = d.buf.line_end(l);
         let lead = if d.buf.line(l).trim().is_empty() { String::new() } else { format!("{eol}{eol}") };

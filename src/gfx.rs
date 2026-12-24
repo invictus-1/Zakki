@@ -1,6 +1,7 @@
 //! Drawing without a graphics device: a bitmap in memory, our own shapes, and letters that DirectWrite shapes and
 //! rasterises one by one. They are kept and copied from then on, so a full window costs a few milliseconds.
 //! Direct2D would do the same work at 30 ms a frame and 40 MB (measured), because without a device it emulates one.
+use crate::words::key;
 use crate::{path, theme, Theme};
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, hash::{Hash, Hasher}, ops::Range, ptr::null_mut, rc::Rc};
 use windows::{
@@ -76,14 +77,14 @@ pub fn blend(a: u32, b: u32, t: u32) -> u32 { // t 0..=255, share of a
 pub struct Char { pub r: f32, pub rm: f32, pub rl: f32, pub edge: f32, pub head: &'static str, pub sans: &'static str, pub glow: Option<u32>, pub caps: bool, /** Down, blur, colour and strength (0 to 255). */ pub shadow: (f32, f32, u32, u32), pub scrim: (u32, u32), pub kanji: &'static str, pub line: &'static str }
 const fn ch(r: [f32; 3], head: &'static str, shadow: (f32, f32, u32, u32), scrim: (u32, u32), kanji: &'static str, line: &'static str) -> Char { Char { r: r[0], rm: r[1], rl: r[2], edge: 1.0, head, sans: "Zakki Sans", glow: None, caps: false, shadow, scrim, kanji, line } }
 pub static CHARS: &[Char] = &[
-    ch([5.0, 8.0, 12.0], "Zakki Pencil", (14.0, 36.0, 0, 128), (0x06080c, 173), "墨", "Blue-black ink"),
-    ch([5.0, 8.0, 12.0], "Zakki Pencil", (10.0, 28.0, 0x18211c, 46), (0x18211c, 107), "原", "Manuscript paper"),
-    ch([5.0, 8.0, 12.0], "Zakki Sans", (12.0, 32.0, 0, 128), (0x050608, 178), "鉛", "Quiet, like Windows"),
-    Char { edge: 2.0, ..ch([5.0, 8.0, 12.0], "Zakki Sans", (0.0, 2.0, 0xffffff, 230), (0, 217), "明", "Easiest to read") },
-    ch([5.0, 8.0, 12.0], "Zakki Pencil", (12.0, 32.0, 0, 128), (0x050804, 184), "茶", "Dark tea green"),
-    ch([8.0, 12.0, 18.0], "Zakki Pencil", (8.0, 24.0, 0x782846, 41), (0x33161f, 107), "桜", "Blossom in daylight"),
-    Char { glow: Some(0x2de2e6), caps: true, ..ch([0.0; 3], "Zakki Tech", (0.0, 20.0, 0x2de2e6, 60), (0x02060a, 199), "電", "Neon after midnight") },
-    Char { glow: Some(0x4dff7a), sans: "", ..ch([0.0; 3], "Zakki Term", (0.0, 18.0, 0x4dff7a, 56), (0x000401, 204), "緑", "A green terminal") },
+    ch([5.0, 8.0, 12.0], "Zakki Pencil", (14.0, 36.0, 0, 128), (0x06080c, 173), "墨", key("Blue-black ink")),
+    ch([5.0, 8.0, 12.0], "Zakki Pencil", (10.0, 28.0, 0x18211c, 46), (0x18211c, 107), "原", key("Manuscript paper")),
+    ch([5.0, 8.0, 12.0], "Zakki Sans", (12.0, 32.0, 0, 128), (0x050608, 178), "鉛", key("Quiet, like Windows")),
+    Char { edge: 2.0, ..ch([5.0, 8.0, 12.0], "Zakki Sans", (0.0, 2.0, 0xffffff, 230), (0, 217), "明", key("Easiest to read")) },
+    ch([5.0, 8.0, 12.0], "Zakki Pencil", (12.0, 32.0, 0, 128), (0x050804, 184), "茶", key("Dark tea green")),
+    ch([8.0, 12.0, 18.0], "Zakki Pencil", (8.0, 24.0, 0x782846, 41), (0x33161f, 107), "桜", key("Blossom in daylight")),
+    Char { glow: Some(0x2de2e6), caps: true, ..ch([0.0; 3], "Zakki Tech", (0.0, 20.0, 0x2de2e6, 60), (0x02060a, 199), "電", key("Neon after midnight")) },
+    Char { glow: Some(0x4dff7a), sans: "", ..ch([0.0; 3], "Zakki Term", (0.0, 18.0, 0x4dff7a, 56), (0x000401, 204), "緑", key("A green terminal")) },
 ];
 
 // ---- letters ----
@@ -167,6 +168,8 @@ impl Canvas {
     }
     pub fn set_scale(&mut self, s: f32) { if s != self.scale { self.scale = s; self.forget(); } }
     pub fn set_theme(&mut self, t: usize) { let (th, ch) = theme::of(t); if !std::ptr::eq(th, self.th) || t != self.theme { (self.theme, self.th, self.ch) = (t, th, ch); self.forget(); } }
+    /// The words are others now.
+    pub fn reword(&mut self) { self.said.clear(); }
     fn forget(&mut self) { self.icons.clear(); self.said.clear(); self.shapes.clear(); self.curves.clear(); self.weight = 0; }
     pub fn th(&self) -> &'static Theme { self.th }
     pub fn ch(&self) -> &'static Char { self.ch }
@@ -272,11 +275,14 @@ impl Canvas {
     /// The pencil and neon faces come in one weight, which counts as their bold.
     fn weight_of(&self, f: &Font) -> DWRITE_FONT_WEIGHT { DWRITE_FONT_WEIGHT(match f.fam { Fam::Display => 600, Fam::Head if self.ch().head == "Zakki Term" => 400, Fam::Head => 600, _ => if f.bold { 600 } else { 400 } }) }
     /// Places text. `width` is where it wraps, if it does; `line` how high each row is; `tab` how wide a tab is. Sizes in points.
-    pub fn place(&mut self, s: &[u16], font: Font, looks: &[Look], width: Option<f32>, line: f32, tab: f32) -> Text {
+    pub fn place(&mut self, s: &[u16], font: Font, looks: &[Look], width: Option<f32>, line: f32, tab: f32) -> Text { self.place_in("en-us", s, font, looks, width, line, tab) }
+    /// The place says which letters Chinese and Japanese signs get, as they share their numbers.
+    #[allow(clippy::too_many_arguments)]
+    fn place_in(&mut self, tongue: &str, s: &[u16], font: Font, looks: &[Look], width: Option<f32>, line: f32, tab: f32) -> Text {
         unsafe {
             let k = self.scale;
             let (own, name) = self.family(font.fam);
-            let fmt = self.dw.CreateTextFormat(&name, if own { Some(&self.own) } else { None }, self.weight_of(&font), if font.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL }, DWRITE_FONT_STRETCH_NORMAL, font.px * k, windows::core::w!("en-us")).expect("text format");
+            let fmt = self.dw.CreateTextFormat(&name, if own { Some(&self.own) } else { None }, self.weight_of(&font), if font.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL }, DWRITE_FONT_STRETCH_NORMAL, font.px * k, &HSTRING::from(tongue)).expect("text format");
             let _ = fmt.SetWordWrapping(if width.is_some() { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK } else { DWRITE_WORD_WRAPPING_NO_WRAP });
             // Every row is as high as the design says, with the letters' foot at the same place in it.
             let h = (line * k).round();
@@ -400,7 +406,7 @@ impl Canvas {
         if let Some(t) = self.said.get(&key) { return t.clone(); }
         if self.said.len() > 600 { self.said.clear(); }
         let u: Vec<u16> = s.encode_utf16().take(4000).collect();
-        let t = Rc::new(self.place(&u, font, &[], width, line, 0.0));
+        let t = Rc::new(self.place_in(crate::words::lang().locale(), &u, font, &[], width, line, 0.0));
         self.said.insert(key, t.clone());
         t
     }

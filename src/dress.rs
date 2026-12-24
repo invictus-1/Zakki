@@ -1,4 +1,5 @@
 //! Bold, italic and the like in notes, on and off. Only marks are ever put in or taken out, never a word.
+use crate::words::tr;
 use crate::{app::*, doc::{Sel, Then, Why}, md::{self, Span, Style}, notes, os};
 use std::ops::Range;
 
@@ -70,16 +71,16 @@ impl App {
         match k { md::Line::Code | md::Line::Fence(_) | md::Line::Picture => None, md::Line::Rule => Some((at, s.to_string(), 0, k)), _ => Some((at, s.to_string(), n, k)) }
     }
     pub fn dress(&mut self, w: Style) {
-        if !self.doc().dresses() { return self.say("Bold, italic and the like are for notes and text files"); }
+        if !self.doc().dresses() { return self.say(tr("Bold, italic and the like are for notes and text files")); }
         let txt = !self.doc().is_note();
-        if txt && w == Style::Code { return self.say("This is for notes"); }
+        if txt && w == Style::Code { return self.say(tr("This is for notes")); }
         self.style_txt(true);
         let sels = self.doc().sels.clone();
         let (mut parts, mut to) = (vec![], vec![None; sels.len()]);
         for (i, x) in sels.iter().enumerate() {
             let r = x.range();
             let (a, b) = { let d = self.doc(); (d.buf.line_of(r.start), d.buf.line_of(r.end)) };
-            if b - a > 20_000 { return self.say("That is too much at once"); }
+            if b - a > 20_000 { return self.say(tr("That is too much at once")); }
             for l in a..=b {
                 let Some((at, s, from, k)) = self.wordy(l) else { continue };
                 if x.empty() {
@@ -100,7 +101,7 @@ impl App {
         e.sort_by_key(|e| (e.0.start, e.0.end));
         e.dedup();
         // Two carets in one word want the same thing twice.
-        if e.windows(2).any(|w| w[0].0.end > w[1].0.start) { return self.say("These places are too close together"); }
+        if e.windows(2).any(|w| w[0].0.end > w[1].0.start) { return self.say(tr("These places are too close together")); }
         let new = sels.iter().zip(to).map(|(x, to)| match to {
             Some((p, more)) => Sel::at(moved(&e, p, false) + more),
             None if x.empty() => Sel::at(moved(&e, x.h, false)),
@@ -132,17 +133,17 @@ impl App {
     /// The colours to choose from.
     pub fn mark_menu(&mut self) {
         let k = self.keys_of("highlight");
-        let rows = ["Yellow", "Green", "Blue", "Pink", "Purple"].iter().enumerate().map(|(i, n)| Item { title: n.to_string(), key: if i as u8 == self.set.hue { k.clone() } else { String::new() }, act: Act::Mark(i as u8), on: false, dead: false, line: false }).collect();
+        let rows = [tr("Yellow"), tr("Green"), tr("Blue"), tr("Pink"), tr("Purple")].iter().enumerate().map(|(i, n)| Item { title: n.to_string(), key: if i as u8 == self.set.hue { k.clone() } else { String::new() }, act: Act::Mark(i as u8), on: false, dead: false, line: false }).collect();
         let (x, y) = self.hits.iter().find(|h| h.1 == Act::Do("mark-menu")).map_or((self.cv.w / 2, self.cv.px(60.0)), |h| (h.0.x, h.0.bottom() + 2));
         self.over = Over::Menu { x, y, rows, sel: None, name: "marks" };
     }
     /// The selected words become a link. An address that was copied goes in at once.
     pub fn link_words(&mut self) {
-        if !self.doc().is_note() { return self.say("Links like this are for notes"); }
+        if !self.doc().is_note() { return self.say(tr("Links like this are for notes")); }
         let m = self.doc().main();
         let l = self.doc().buf.line_of(m.range().start);
         let Some((at, s, from, _)) = self.wordy(l) else { return };
-        if m.range().end > at + s.len() { return self.say("Select words in one line"); }
+        if m.range().end > at + s.len() { return self.say(tr("Select words in one line")); }
         let mut r = m.range().start - at..m.range().end - at;
         if r.is_empty() { let g = self.doc().word(m.h); let g = g.start.max(at) - at..g.end.clamp(at, at + s.len()) - at; if s[g.clone()].contains(char::is_alphanumeric) { r = g; } }
         r.start = r.start.max(from.min(r.end));

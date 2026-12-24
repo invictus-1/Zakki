@@ -236,6 +236,11 @@ pub fn by_id(id: &str) -> usize { LANGS.iter().position(|l| l.id == id).unwrap_o
 /// What stands between the cells of a table file.
 pub fn sep(i: usize) -> u8 { match LANGS[i].id { "csv2" => b';', "tsv" => b'\t', "psv" => b'|', _ => b',' } }
 fn by_sep(c: u8) -> usize { by_id(match c { b';' => "csv2", b'\t' => "tsv", b'|' => "psv", _ => "csv" }) }
+/// What a language is called. Only those that are no names of their own are translated.
+pub fn name(i: usize) -> &'static str {
+    use crate::words::tr;
+    match LANGS[i].name { "Note" => tr("Note||kind of text"), "Plain text" => tr("Plain text"), "Log" => tr("Log||kind of file"), "CSV with semicolons" => tr("CSV with semicolons"), "TSV (tabs)" => tr("TSV (tabs)"), "CSV with bars" => tr("CSV with bars"), n => n }
+}
 pub const NOTE: usize = 0;
 pub const TEXT: usize = 1;
 /// From a fence in a note: an id, a name or a file ending.

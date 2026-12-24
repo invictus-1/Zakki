@@ -1,10 +1,11 @@
 //! Smaller tools: what a function expects, filling columns, special characters, words that keep a colour, and sets of tabs.
+use crate::words::{key, tr};
 use crate::{app::*, doc::{Doc, Why}, enc, lang::{self, Kind, LANGS}, npp, os, rich, store};
 use std::{fs, ops::Range, path::PathBuf};
 use windows_sys::Win32::Foundation::HWND;
 
 /// Colours for tabs and for words. They can be seen on every theme, and each also has a name and a line of its own.
-pub const HUES: [(&str, u32); 5] = [("Red", 0xd9534f), ("Orange", 0xc9711a), ("Green", 0x3c9a45), ("Blue", 0x4a90d9), ("Purple", 0x9b6dd6)];
+pub const HUES: [(&str, u32); 5] = [(key("Red"), 0xd9534f), (key("Orange"), 0xc9711a), (key("Green"), 0x3c9a45), (key("Blue"), 0x4a90d9), (key("Purple"), 0x9b6dd6)];
 
 fn whole(w: &str) -> bool { w.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') }
 /// Where a line has a word that keeps its colour. "id" is not in "width".
@@ -104,15 +105,15 @@ fn parts(s: &str) -> Vec<Range<usize>> {
 
 // ---- characters ----
 
-const CHARS: &str = "→ Right arrow|← Left arrow|↑ Up arrow|↓ Down arrow|↔ Arrow both ways|⇒ Double arrow, follows|⇔ Double arrow both ways|↵ Enter|✓ Check mark|✗ Cross mark|★ Star|☆ White star|♥ Heart|● Black circle|○ White circle|■ Black square|□ White square|▲ Triangle up|▼ Triangle down|◆ Diamond|• Bullet|… Ellipsis, three dots|– En dash|— Em dash|‑ Dash that does not break|“ Opening quote|” Closing quote|„ Low quote|‘ Opening single quote|’ Apostrophe, closing single quote|« Opening French quote|» Closing French quote|\u{a0} Space that does not break|\u{2009} Thin space|\u{200b} Space without width|€ Euro|£ Pound|¥ Yen, yuan|¢ Cent|₩ Won|₹ Rupee|₽ Ruble|₿ Bitcoin|© Copyright|® Registered|™ Trademark|§ Section|¶ Paragraph|† Dagger|‡ Double dagger|° Degree|′ Prime, feet, minutes|″ Double prime, inches, seconds|± Plus or minus|× Times|÷ Divided by|− Minus|≠ Not equal|≈ About the same|≤ Less or equal|≥ Greater or equal|∞ Infinity|√ Square root|∑ Sum|∏ Product|∫ Integral|∂ Partial|∆ Delta, difference|π Pi|µ Micro|Ω Ohm, omega|∈ Is in|∉ Is not in|⊂ Subset|∪ Union|∩ Intersection|∅ Empty set|∀ For all|∃ There is|¬ Not|∧ And|∨ Or|∴ Therefore|½ One half|⅓ One third|¼ One quarter|¾ Three quarters|‰ Per thousand|¹ Superscript one|² Squared|³ Cubed|ⁿ Superscript n|₁ Subscript one|₂ Subscript two|α Alpha|β Beta|γ Gamma|δ Delta, small|ε Epsilon|θ Theta|λ Lambda|σ Sigma|τ Tau|φ Phi|ω Omega, small|ä a umlaut|ö o umlaut|ü u umlaut|ß Sharp s|é e acute|è e grave|ê e circumflex|à a grave|ç c cedilla|ñ n tilde|å a ring|ø o slash|æ ae|œ oe|¿ Question mark upside down|¡ Exclamation mark upside down|─ Box line across|│ Box line down|┌ Box corner top left|┐ Box corner top right|└ Box corner bottom left|┘ Box corner bottom right|├ Box branch right|┤ Box branch left|┬ Box branch down|┴ Box branch up|┼ Box cross|█ Full block|░ Light shade|▒ Shade|⌘ Command key|⌥ Option key|⇧ Shift key|⌫ Backspace key|☀ Sun|☁ Cloud|☂ Umbrella|☎ Telephone|✉ Envelope|✂ Scissors|⚠ Warning|〒 Japanese post|「 Opening Japanese quote|」 Closing Japanese quote|・ Japanese dot|〜 Wave dash";
+pub const CHARS: &str = "→ Right arrow|← Left arrow|↑ Up arrow|↓ Down arrow|↔ Arrow both ways|⇒ Double arrow, follows|⇔ Double arrow both ways|↵ Enter|✓ Check mark|✗ Cross mark|★ Star|☆ White star|♥ Heart|● Black circle|○ White circle|■ Black square|□ White square|▲ Triangle up|▼ Triangle down|◆ Diamond|• Bullet|… Ellipsis, three dots|– En dash|— Em dash|‑ Dash that does not break|“ Opening quote|” Closing quote|„ Low quote|‘ Opening single quote|’ Apostrophe, closing single quote|« Opening French quote|» Closing French quote|\u{a0} Space that does not break|\u{2009} Thin space|\u{200b} Space without width|€ Euro|£ Pound|¥ Yen, yuan|¢ Cent|₩ Won|₹ Rupee|₽ Ruble|₿ Bitcoin|© Copyright|® Registered|™ Trademark|§ Section|¶ Paragraph|† Dagger|‡ Double dagger|° Degree|′ Prime, feet, minutes|″ Double prime, inches, seconds|± Plus or minus|× Times|÷ Divided by|− Minus|≠ Not equal|≈ About the same|≤ Less or equal|≥ Greater or equal|∞ Infinity|√ Square root|∑ Sum|∏ Product|∫ Integral|∂ Partial|∆ Delta, difference|π Pi|µ Micro|Ω Ohm, omega|∈ Is in|∉ Is not in|⊂ Subset|∪ Union|∩ Intersection|∅ Empty set|∀ For all|∃ There is|¬ Not|∧ And|∨ Or|∴ Therefore|½ One half|⅓ One third|¼ One quarter|¾ Three quarters|‰ Per thousand|¹ Superscript one|² Squared|³ Cubed|ⁿ Superscript n|₁ Subscript one|₂ Subscript two|α Alpha|β Beta|γ Gamma|δ Delta, small|ε Epsilon|θ Theta|λ Lambda|σ Sigma|τ Tau|φ Phi|ω Omega, small|ä a umlaut|ö o umlaut|ü u umlaut|ß Sharp s|é e acute|è e grave|ê e circumflex|à a grave|ç c cedilla|ñ n tilde|å a ring|ø o slash|æ ae|œ oe|¿ Question mark upside down|¡ Exclamation mark upside down|─ Box line across|│ Box line down|┌ Box corner top left|┐ Box corner top right|└ Box corner bottom left|┘ Box corner bottom right|├ Box branch right|┤ Box branch left|┬ Box branch down|┴ Box branch up|┼ Box cross|█ Full block|░ Light shade|▒ Shade|⌘ Command key|⌥ Option key|⇧ Shift key|⌫ Backspace key|☀ Sun|☁ Cloud|☂ Umbrella|☎ Telephone|✉ Envelope|✂ Scissors|⚠ Warning|〒 Japanese post|「 Opening Japanese quote|」 Closing Japanese quote|・ Japanese dot|〜 Wave dash";
 /// Letters and signs with their names. A code such as U+2192, 0x41 or 65 finds its letter too.
 pub fn chars(q: &str) -> Vec<(char, String)> {
     let q = q.trim();
     let mut v: Vec<(char, String)> = vec![];
     let code = q.strip_prefix("U+").or(q.strip_prefix("u+")).or(q.strip_prefix("0x")).map(|h| u32::from_str_radix(h, 16)).unwrap_or_else(|| q.parse());
-    if let Some(c) = code.ok().and_then(char::from_u32).filter(|c| *c != '\0') { v.push((c, format!("Code {}", c as u32))); }
-    if q.chars().count() == 1 { let c = q.chars().next().unwrap(); if !c.is_ascii_digit() { v.push((c, "This one".into())); } }
-    v.extend(CHARS.split('|').filter_map(|s| { let c = s.chars().next()?; Some((c, s[c.len_utf8() + 1..].to_string())) }));
+    if let Some(c) = code.ok().and_then(char::from_u32).filter(|c| *c != '\0') { v.push((c, fill!("Code {n}||the number of a character", n = c as u32))); }
+    if q.chars().count() == 1 { let c = q.chars().next().unwrap(); if !c.is_ascii_digit() { v.push((c, tr("This one||the character that was typed").into())); } }
+    v.extend(CHARS.split('|').filter_map(|s| { let c = s.chars().next()?; Some((c, tr(&s[c.len_utf8() + 1..]).to_string())) }));
     v
 }
 
@@ -128,7 +129,7 @@ impl App {
         if m.h - d.buf.line_start(l) > 4000 { return; }
         let lines: Vec<(String, Vec<(u32, u8)>)> = (l.saturating_sub(20)..=l).map(|k| { let a = d.buf.line_start(k); let s = d.buf.slice(a..if k == l { m.h } else { d.buf.line_end(k).min(d.buf.floor(a + 4000)) }); let st = d.state(k); let mut r = vec![]; lang::paint(d.lang, &s, st, &mut r); r.push((s.len() as u32, 0)); (s, r) }).collect();
         let (id, rev, lang) = (d.id, d.rev, d.lang);
-        let Some((name, k, part)) = call(&lines) else { if asked { self.say("The caret is in no function call"); } return };
+        let Some((name, k, part)) = call(&lines) else { if asked { self.say(tr("The caret is in no function call")); } return };
         // The line that makes a function needs no help.
         if lines.last().is_some_and(|l| l.0.rfind(&format!("{name}(")).is_some_and(|i| makes(&l.0[..i]))) { return; }
         let text = match old { Some(o) if o.name == name && o.id == id => Some(o.text), _ => {
@@ -139,7 +140,7 @@ impl App {
                 match p.first() { Some(r) if part && matches!(s[r.clone()].split(':').next().unwrap_or("").trim(), "self" | "&self" | "&mut self" | "mut self" | "cls" | "this") => { let to = p.get(1).map_or(r.end, |n| n.start); format!("{}{}", &s[..r.start], &s[to..]) } _ => s }
             })
         } };
-        let Some(text) = text else { if asked { self.say(format!("Nothing is known about {name}")); } return };
+        let Some(text) = text else { if asked { self.say(fill!("Nothing is known about {name}", name = name)); } return };
         let p = parts(&text);
         let now = p.get(k).or(p.last().filter(|r| text[(*r).clone()].contains("..") || text[(*r).clone()].starts_with('*'))).cloned().unwrap_or(0..0);
         self.hint = Some(Hint { id, rev, caret: m.h, name, text, now });
@@ -147,12 +148,12 @@ impl App {
     pub fn hint_on(&self) -> bool { let d = self.doc(); self.hint.as_ref().is_some_and(|h| h.id == d.id && h.rev == d.rev && h.caret == d.main().h) && self.focus == Focus::Page && matches!(self.over, Over::None) && !self.every.on }
     /// Puts text or numbers in a column.
     pub fn fill_column(&mut self, q: &str, numbers: bool) {
-        if self.doc().huge() { return self.say("This file is too big for that"); }
+        if self.doc().huge() { return self.say(tr("This file is too big for that")); }
         let (rev, id) = (self.doc().rev, self.doc().id);
         let s = Series::read(q).filter(|_| numbers);
         let n = self.d().fill_column(|i| s.as_ref().map_or(q.into(), |s| s.at(i)));
         self.touched(rev, id);
-        self.say(format!("{n} line{} filled", if n == 1 { "" } else { "s" }));
+        self.say(count!("{n} lines filled", n));
     }
     /// Gives a word a colour that stays, or takes the same colour off again.
     pub fn paint(&mut self, k: u8) {
@@ -162,7 +163,7 @@ impl App {
         // Part of a word means the word.
         if !m.empty() && r.len() < 200 && whole(&d.buf.slice(r.clone())) { r = d.word(r.start).start.min(r.start)..d.word(d.prev(r.end)).end.max(r.end); }
         let w = d.buf.slice(r);
-        if w.trim().is_empty() || w.contains(['\n', '\r', '\t', '\u{1f}']) || w.len() > 200 { return self.say("Select a word on one line first"); }
+        if w.trim().is_empty() || w.contains(['\n', '\r', '\t', '\u{1f}']) || w.len() > 200 { return self.say(tr("Select a word on one line first")); }
         let had = d.paints.iter().any(|p| p.0 == w && p.1 == k);
         d.paints.retain(|p| p.0 != w);
         if !had { d.paints.push((w, k)); if d.paints.len() > 50 { d.paints.remove(0); } }
@@ -171,15 +172,15 @@ impl App {
     /// Copies with colours, so that Word or a mail shows them.
     pub fn copy_rich(&mut self) {
         let d = self.d();
-        if d.huge() || d.hex { return self.say("That is for text that is not too big"); }
+        if d.huge() || d.hex { return self.say(tr("That is for text that is not too big")); }
         let m = d.main().range();
         let r = if m.is_empty() { 0..d.buf.len() } else { m };
-        if r.len() > 4 << 20 { return self.say("That is too much to copy with colours"); }
+        if r.len() > 4 << 20 { return self.say(tr("That is too much to copy with colours")); }
         let text = d.buf.slice(r.clone());
         let t = rich::light();
         let (html, rtf) = if d.is_note() { (rich::note_html(&text), None) } else { (rich::code_html(d, r.clone(), t, false), Some(rich::code_rtf(d, r, t))) };
         let ok = os::clip_rich(self.window as HWND, &enc::with_eol(&text, enc::Eol::Crlf), &rich::clip(&html), rtf.as_deref(), self.doc().key.is_some());
-        self.say(if ok { "Copied with its colours" } else { "Another program is holding the clipboard. Try again." });
+        self.say(if ok { tr("Copied with its colours") } else { tr("Another program is holding the clipboard. Try again.") });
     }
     /// Writes a copy with colours to a file: a web page, or RTF if its name ends that way.
     pub fn export(&mut self, p: &std::path::Path) {
@@ -187,7 +188,7 @@ impl App {
         let d = self.d();
         let s = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("rtf")) && !d.is_note() { rich::code_rtf(d, 0..n, rich::light()) } else { rich::page(d, t) };
         let ok = os::write(p, true, |w| w.write_all(s.as_bytes()));
-        match ok { Ok(()) => self.say("The copy is saved"), Err(e) => self.say(format!("Not saved: {}", why(&e))) }
+        match ok { Ok(()) => self.say(tr("The copy is saved")), Err(e) => self.say(fill!("Not saved: {why}", why = why(&e))) }
     }
 
     // ---- sets of tabs ----
@@ -198,21 +199,21 @@ impl App {
         self.keep(false);
         let v: Vec<String> = self.tabs.iter().filter(|t| !t.d.brief).filter_map(|t| Some(format!("{}\t{}\t{}\n", t.d.path.as_ref()?.display(), t.d.top, t.d.color))).collect();
         let left = self.tabs.iter().filter(|t| !t.d.brief && t.d.path.is_none() && t.d.buf.len() > 0).count();
-        if v.is_empty() { return self.say("No tab has a file yet, so there is nothing to keep"); }
+        if v.is_empty() { return self.say(tr("No tab has a file yet, so there is nothing to keep")); }
         let n = store::file_name(n);
         let _ = fs::create_dir_all(App::sets_dir());
         let ok = os::write(&App::sets_dir().join(format!("{n}.txt")), false, |w| w.write_all(v.concat().as_bytes())).is_ok();
-        self.say(if !ok { "It could not be kept".into() } else { format!("“{n}” is kept, with {} tab{}{}", v.len(), if v.len() == 1 { "" } else { "s" }, if left > 0 { format!(". {left} without a file left out") } else { String::new() }) });
+        self.say(if !ok { tr("It could not be kept").into() } else { crate::words::sentences(&[&count!("“{name}” is kept, with {n} tabs.", v.len(), name = n), &if left > 0 { count!("{n} tabs without a file were left out.", left) } else { String::new() }]) });
     }
     /// Opens a set of tabs beside the others, or in their place. Closed tabs can come back, so nothing is lost.
     pub fn use_set(&mut self, n: &str, what: u8) {
         let p = App::sets_dir().join(format!("{n}.txt"));
-        if what == 2 { let ok = fs::remove_file(&p).is_ok(); return self.say(if ok { format!("“{n}” is gone. Its files are still there.") } else { "It could not be deleted".into() }); }
-        let Ok(t) = fs::read_to_string(&p) else { return self.say("That set could not be read") };
+        if what == 2 { let ok = fs::remove_file(&p).is_ok(); return self.say(if ok { fill!("“{n}” is gone. Its files are still there.", n = n) } else { tr("It could not be deleted").into() }); }
+        let Ok(t) = fs::read_to_string(&p) else { return self.say(tr("That set could not be read")) };
         let files: Vec<(PathBuf, usize, u8)> = t.lines().filter_map(|l| { let mut f = l.split('\t'); let p = f.next()?; Some((p.into(), f.next()?.parse().unwrap_or(0), f.next().and_then(|c| c.parse().ok()).unwrap_or(0))) }).collect();
         let there: Vec<_> = files.iter().filter(|f| f.0.is_file()).collect();
         let gone = files.len() - there.len();
-        if there.is_empty() { return self.say("None of its files are there any more"); }
+        if there.is_empty() { return self.say(tr("None of its files are there any more")); }
         if what == 1 { let v: Vec<u64> = self.tabs.iter().filter(|t| !t.d.pinned && !there.iter().any(|f| t.d.path.as_ref().is_some_and(|p| crate::find::same(p, &f.0)))).map(|t| t.d.id).collect(); for d in v { self.close_now(d); } }
         for (p, top, color) in &there {
             if self.has(p).is_some() { continue; }
@@ -226,7 +227,7 @@ impl App {
         // An empty note that was only there to have a tab.
         if what == 1 { if let Some(i) = self.tabs.iter().position(|t| t.asleep.is_none() && t.d.path.is_none() && t.d.buf.len() == 0 && !t.d.pinned) { if self.tabs.len() > 1 { self.drop_tab(i); } } }
         self.after.push(After::Keep);
-        if gone > 0 { self.say(format!("{gone} file{} not there any more", if gone == 1 { " is" } else { "s are" })); }
+        if gone > 0 { self.say(count!("{n} files are not there any more", gone)); }
     }
 
     // ---- folders ----

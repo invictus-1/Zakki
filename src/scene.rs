@@ -1,5 +1,6 @@
 //! The setup window. A two-ended pencil writes 雑記 on manuscript paper while Zakki goes in, and a seal lands at the end.
 //! Removing writes it backwards, until the paper is blank.
+use crate::words::{key, tr};
 use crate::{access::{self, Node, Role, Tree}, gfx::*, glyphs, os, path::{self, Line}, setup::{self, Mode, Place}, store::Set, update::VERSION, Theme};
 use std::{cell::RefCell, path::PathBuf, ptr::{null, null_mut}, sync::Mutex, time::Instant};
 use windows_sys::{w, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::LibraryLoader::GetModuleHandleW, UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
@@ -50,7 +51,12 @@ impl Setup {
     fn sized(&mut self, scale: f32) { self.cv.set_scale(scale); self.cv.resize((W * scale).round() as i32, (H * scale).round() as i32); }
     fn th(&self) -> &'static Theme { self.cv.th() }
     fn go(&mut self, s: Screen) { (self.screen, self.from, self.keys, self.at) = (s, self.now, false, usize::MAX); }
-    fn steps(&self) -> &'static [&'static str] { match self.mode { Mode::Install => &["Copying Zakki", "Adding it to the Start menu", "Setting up file types", "Putting the seal on it"], Mode::Update => &["Keeping every tab", "Copying the new version", "Opening it again"], Mode::Remove => &["Giving back file types", "Removing shortcuts", "Removing Zakki"] } }
+    fn steps(&self) -> &'static [&'static str] {
+        const INSTALL: &[&str] = &[key("Copying Zakki"), key("Adding it to the Start menu"), key("Setting up file types"), key("Putting the seal on it")];
+        const UPDATE: &[&str] = &[key("Keeping every tab"), key("Copying the new version"), key("Opening it again")];
+        const REMOVE: &[&str] = &[key("Giving back file types"), key("Removing shortcuts"), key("Removing Zakki")];
+        match self.mode { Mode::Install => INSTALL, Mode::Update => UPDATE, Mode::Remove => REMOVE }
+    }
     /// Moves time on. The pencil follows the real work, but never jumps.
     fn tick(&mut self, dt: f32) {
         self.now += dt;
@@ -160,7 +166,7 @@ impl Setup {
         self.told.clear();
         self.names.clear();
         let p = |cv: &Canvas, v: f32| cv.px(v);
-        for (i, (a, icon, name)) in [(A::Close, path::CLOSE, "Close"), (A::Min, path::MIN, "Minimize")].into_iter().enumerate() {
+        for (i, (a, icon, name)) in [(A::Close, path::CLOSE, tr("Close")), (A::Min, path::MIN, tr("Minimize"))].into_iter().enumerate() {
             if a == A::Close && self.screen == Screen::Work { continue; }
             let b = R::new(all.w - p(&self.cv, 42.0) * (i as i32 + 1), 0, p(&self.cv, 42.0), p(&self.cv, 34.0));
             let hot = self.hit(b, a, name, None);
@@ -171,30 +177,30 @@ impl Setup {
         }
         let gone = self.mode == Mode::Remove;
         let title = match (self.screen, self.mode) {
-            (Screen::Hello, Mode::Remove) => "Remove Zakki?", (Screen::Hello, _) => "雑記 Zakki",
-            (Screen::Work, Mode::Install) => "Installing", (Screen::Work, Mode::Update) => "Updating", (Screen::Work, _) => "Removing",
-            (Screen::Done, Mode::Install) => "Ready to write", (Screen::Done, Mode::Update) => "Zakki is up to date", (Screen::Done, _) => "Zakki is removed",
-            (Screen::Failed, _) => if gone { "Not removed" } else { "Not finished" },
+            (Screen::Hello, Mode::Remove) => tr("Remove Zakki?"), (Screen::Hello, _) => "雑記 Zakki",
+            (Screen::Work, Mode::Install) => tr("Installing"), (Screen::Work, Mode::Update) => tr("Updating"), (Screen::Work, _) => tr("Removing"),
+            (Screen::Done, Mode::Install) => tr("Ready to write"), (Screen::Done, Mode::Update) => tr("Zakki is up to date"), (Screen::Done, _) => tr("Zakki is removed"),
+            (Screen::Failed, _) => if gone { tr("Not removed") } else { tr("Not finished") },
         };
         self.line(0, 40.0, 40.0, |s, r| { s.told.push(title.into()); s.cv.text(Font { fam: Fam::Display, px: 28.0, bold: true, italic: false }, r, t.ink, title); });
         let say: String = match (self.screen, self.mode) {
-            (Screen::Hello, Mode::Remove) => "Your notes in Documents\\Zakki stay where they are. So does text that was never saved.".into(),
-            (Screen::Hello, _) => if self.had { format!("Version {VERSION}. Every open tab is kept.") } else { "One light editor for notes, text and code.".into() },
-            (Screen::Done, Mode::Install) => if self.said.is_empty() { format!("Open it once. Then {} takes a note in any app.", crate::quick::keys()) } else { self.said.into() },
-            (Screen::Done, Mode::Update) => "Every tab is back where it was.".into(),
-            (Screen::Done, _) => format!("Your notes are still in Documents\\Zakki. {}", self.said).trim_end().into(),
-            (Screen::Failed, _) => self.said.into(),
+            (Screen::Hello, Mode::Remove) => tr("Your notes in Documents\\Zakki stay where they are. So does text that was never saved.").into(),
+            (Screen::Hello, _) => if self.had { fill!("Version {version}. Every open tab is kept.", version = VERSION) } else { tr("One light editor for notes, text and code.").into() },
+            (Screen::Done, Mode::Install) => if self.said.is_empty() { fill!("Open it once. Then {keys} takes a note in any app.", keys = crate::words::keys(crate::quick::keys())) } else { tr(self.said).into() },
+            (Screen::Done, Mode::Update) => tr("Every tab is back where it was.").into(),
+            (Screen::Done, _) => crate::words::sentences(&[tr("Your notes are still in Documents\\Zakki."), self.said]),
+            (Screen::Failed, _) => tr(self.said).into(),
             _ => String::new(),
         };
         if !say.is_empty() { self.line(1, 88.0, 66.0, |s, r| { s.told.push(say.clone()); s.cv.words(BODY, r, t.ink_muted, 19.0, &say); }); }
         match self.screen {
             Screen::Hello if !gone => {
                 let (desk, types) = (self.desk, self.types);
-                self.line(2, 146.0, 44.0, |s, r| s.choice(r, A::Desk, desk, "Desktop shortcut", "", t));
-                self.line(3, 190.0, 60.0, |s, r| s.choice(r, A::Types, types, "Open text files with Zakki", "Windows lets only you choose that. Its page opens when you are done here.", t));
-                self.buttons(&[(A::Go, if self.had { "Update" } else { "Install" }, 0), (A::Close, "Cancel", 1)]);
+                self.line(2, 146.0, 44.0, |s, r| s.choice(r, A::Desk, desk, tr("Desktop shortcut"), "", t));
+                self.line(3, 190.0, 60.0, |s, r| s.choice(r, A::Types, types, tr("Open text files with Zakki"), tr("Windows lets only you choose that. Its page opens when you are done here."), t));
+                self.buttons(&[(A::Go, if self.had { tr("Update") } else { tr("Install") }, 0), (A::Close, tr("Cancel"), 1)]);
             }
-            Screen::Hello => self.buttons(&[(A::Go, "Remove", 2), (A::Close, "Keep it", 1)]),
+            Screen::Hello => self.buttons(&[(A::Go, tr("Remove"), 2), (A::Close, tr("Keep it"), 1)]),
             Screen::Work => {
                 let (v, n) = (self.shown, self.steps().len());
                 let now = ((v * n as f32) as usize).min(n - 1);
@@ -205,15 +211,15 @@ impl Setup {
                         me.cv.boxed(b, 2.0, if i < now { t.accent } else { t.bg }, if i <= now { t.accent } else { t.line_strong }, if i == now { 2.0 } else { 1.0 });
                         if i < now { let m = me.cv.px(12.0); let q = b.mid(m, m); me.cv.icon(path::CHECK, q.x, q.y, m, t.on_accent); }
                         if i == now { me.told.push(s.to_string()); }
-                        me.cv.text(if i == now { STRONG } else { BODY }, R::new(r.x + me.cv.px(28.0), r.y, r.w, r.h), if i == now { t.ink } else if i < now { t.ink_muted } else { t.ink_faint }, s);
+                        me.cv.text(if i == now { STRONG } else { BODY }, R::new(r.x + me.cv.px(28.0), r.y, r.w, r.h), if i == now { t.ink } else if i < now { t.ink_muted } else { t.ink_faint }, tr(s));
                     });
                 }
                 // Progress as squares of manuscript paper.
                 let (g, c) = (self.cv.px(3.0), self.cv.px(11.0));
                 for i in 0..24 { let b = R::new(self.cv.px(SIDE) + i * (c + g), self.cv.px(H - 24.0) - c, c, c); let on = v * 24.0 > i as f32 + 0.001; let a = clamp(v * 24.0 - i as f32); self.cv.boxed(b, 1.0, if on { blend(t.accent, t.bg, (a * 255.0) as u32) } else { t.bg }, if on { t.accent } else { t.line_strong }, 1.0); }
             }
-            Screen::Done => match self.mode { Mode::Install => self.buttons(&[(A::Open, "Open Zakki", 0), (A::Close, "Close", 1)]), Mode::Update => {} Mode::Remove => self.buttons(&[(A::Close, "Close", 0)]) },
-            Screen::Failed => self.buttons(&[(A::Go, "Try again", 0), (A::Close, "Close", 1)]),
+            Screen::Done => match self.mode { Mode::Install => self.buttons(&[(A::Open, tr("Open Zakki"), 0), (A::Close, tr("Close"), 1)]), Mode::Update => {} Mode::Remove => self.buttons(&[(A::Close, tr("Close"), 0)]) },
+            Screen::Failed => self.buttons(&[(A::Go, tr("Try again"), 0), (A::Close, tr("Close"), 1)]),
         }
     }
     /// One line of a screen. Each slides in just after the one above.
@@ -258,7 +264,7 @@ impl Setup {
         }
     }
     fn describe(&self) -> Tree {
-        let mut t = Tree::new("Zakki Setup", self.cv.full());
+        let mut t = Tree::new(tr("Zakki Setup"), self.cv.full());
         for s in &self.told { t.text(0, Role::Text, s.clone(), R::default()); }
         for (i, ((r, _), (_, name, on))) in self.hits.iter().zip(&self.names).enumerate() { let n = t.add(0, Node { on: *on, press: true, ..Node::new(access::id(("setup", i)), if on.is_some() { Role::Switch } else { Role::Button }, name.clone(), *r) }); if self.keys && self.at == i { t.focus = n; } }
         t.news = self.told.join(". ");
@@ -364,7 +370,7 @@ pub fn run(mode: Mode) {
         let mut work: RECT = std::mem::zeroed();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work as *mut _ as *mut _, 0);
         let (x, y) = ((work.left + work.right - cw) / 2, (work.top + work.bottom - ch) / 2);
-        let h = CreateWindowExW(0, w!("ZakkiSetup"), w!("Zakki Setup"), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, x, y, cw, ch, null_mut(), null_mut(), me, null());
+        let h = CreateWindowExW(0, w!("ZakkiSetup"), crate::os::wide(tr("Zakki Setup")).as_ptr(), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, x, y, cw, ch, null_mut(), null_mut(), me, null());
         if h.is_null() { return; }
         if mode == Mode::Update { begin(h, &mut s); }
         SETUP.with(|c| *c.borrow_mut() = Some(s));

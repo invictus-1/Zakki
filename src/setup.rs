@@ -1,6 +1,7 @@
 //! Installing, updating and removing Zakki. Setup is Zakki itself: named "Zakki-Setup.exe"
 //! it opens the setup window, and installing copies that same file. Nothing is packed inside it, and no administrator
 //! is needed.
+use crate::words::{key, tr};
 use crate::{lang::LANGS, os, quick, scene, trouble, update::VERSION};
 use std::{path::{Path, PathBuf}, ptr::{null, null_mut}, time::{Duration, Instant}};
 use windows_sys::{w, Win32::{Foundation::{CloseHandle, HANDLE, HWND}, System::{Registry::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
@@ -83,7 +84,7 @@ fn aside() -> PathBuf { let t = std::time::SystemTime::now().duration_since(std:
 pub fn tidy() { if let Some(e) = is_installed() { let _ = std::fs::remove_file(e.with_extension("old")); } }
 /// Puts the new file in place and proves that it runs. If it does not, the old one comes back.
 fn copy(me: &Path, to: &Path, works: impl Fn(&Path) -> bool) -> Result<(), &'static str> {
-    const NO: &str = "Zakki could not be copied. An antivirus may be holding it. Try again.";
+    const NO: &str = key("Zakki could not be copied. An antivirus may be holding it. Try again.");
     let (new, old) = (to.with_extension("new"), to.with_extension("old"));
     std::fs::create_dir_all(to.parent().ok_or(NO)?).map_err(|_| NO)?;
     if crate::find::same(me, to) { return Ok(()); }
@@ -98,8 +99,8 @@ fn copy(me: &Path, to: &Path, works: impl Fn(&Path) -> bool) -> Result<(), &'sta
     if patient(&new, to) && works(to) { let _ = std::fs::remove_file(&old); return Ok(()); }
     let _ = std::fs::remove_file(to);
     let _ = std::fs::remove_file(&new);
-    if had { patient(&old, to); return Err("The new version did not start, so the old one is back."); }
-    Err("Zakki did not start on this PC. An antivirus may have stopped it.")
+    if had { patient(&old, to); return Err(tr("The new version did not start, so the old one is back.")); }
+    Err(tr("Zakki did not start on this PC. An antivirus may have stopped it."))
 }
 fn types() -> impl Iterator<Item = &'static str> { LANGS.iter().flat_map(|l| l.ext.split(' ')).filter(|e| !e.is_empty() && !e.starts_with('/')) }
 /// Types that run, play or open something of their own on a double-click. An editor that offers itself for them gets in the way:
@@ -110,10 +111,10 @@ fn offer(p: &Place) -> bool {
     let (exe, u) = (p.exe().display().to_string(), HKEY_CURRENT_USER);
     let open = format!("\"{exe}\" \"%1\"");
     let (file, app, caps, all) = (p.k("Classes\\Zakki.File"), p.k("Classes\\Applications\\zakki.exe"), p.k("Zakki\\Capabilities"), p.k("Classes\\*\\shell\\Zakki"));
-    let ok = os::reg_put(u, &file, "", "Text file") && os::reg_put(u, &format!("{file}\\DefaultIcon"), "", &format!("\"{exe}\",0")) && os::reg_put(u, &format!("{file}\\shell\\open\\command"), "", &open)
+    let ok = os::reg_put(u, &file, "", tr("Text file")) && os::reg_put(u, &format!("{file}\\DefaultIcon"), "", &format!("\"{exe}\",0")) && os::reg_put(u, &format!("{file}\\shell\\open\\command"), "", &open)
         && os::reg_put(u, &app, "FriendlyAppName", "Zakki") && os::reg_put(u, &format!("{app}\\shell\\open\\command"), "", &open)
-        && os::reg_put(u, &all, "", "Edit with Zakki") && os::reg_put(u, &all, "Icon", &format!("\"{exe}\"")) && os::reg_put(u, &format!("{all}\\command"), "", &open)
-        && os::reg_put(u, &caps, "ApplicationName", "Zakki") && os::reg_put(u, &caps, "ApplicationDescription", "One light editor for notes, text and code") && os::reg_put(u, &p.k("RegisteredApplications"), "Zakki", "Software\\Zakki\\Capabilities");
+        && os::reg_put(u, &all, "", tr("Edit with Zakki")) && os::reg_put(u, &all, "Icon", &format!("\"{exe}\"")) && os::reg_put(u, &format!("{all}\\command"), "", &open)
+        && os::reg_put(u, &caps, "ApplicationName", "Zakki") && os::reg_put(u, &caps, "ApplicationDescription", tr("One light editor for notes, text and code")) && os::reg_put(u, &p.k("RegisteredApplications"), "Zakki", "Software\\Zakki\\Capabilities");
     for e in types() {
         let (dot, own, apps, files) = (format!(".{e}"), p.k(&format!("Classes\\.{e}")), format!("{app}\\SupportedTypes"), format!("{caps}\\FileAssociations"));
         let with = format!("{own}\\OpenWithProgids");
@@ -142,16 +143,16 @@ fn refresh() { unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, 
 pub fn install(p: &Place, me: &Path, desktop: Option<bool>, works: impl Fn(&Path) -> bool, step: impl Fn(usize)) -> Result<(), &'static str> {
     step(0);
     let turn = p.live.then(Turn::take);
-    if let Some(None) = turn { return Err("Another Zakki setup is still working. Try again in a minute."); }
-    if p.live && close_open(true).is_none() { return Err("Zakki is still open. Close it and try again."); }
+    if let Some(None) = turn { return Err(tr("Another Zakki setup is still working. Try again in a minute.")); }
+    if p.live && close_open(true).is_none() { return Err(tr("Zakki is still open. Close it and try again.")); }
     copy(me, &p.exe(), works)?;
     step(1);
-    if let Some(l) = &p.links[0] { os::link(l, &p.exe(), "Notes, text and code"); }
-    if let (Some(l), Some(on)) = (&p.links[1], desktop) { if on { os::link(l, &p.exe(), "Notes, text and code"); } else { let _ = std::fs::remove_file(l); } }
+    if let Some(l) = &p.links[0] { os::link(l, &p.exe(), tr("Notes, text and code")); }
+    if let (Some(l), Some(on)) = (&p.links[1], desktop) { if on { os::link(l, &p.exe(), tr("Notes, text and code")); } else { let _ = std::fs::remove_file(l); } }
     step(2);
-    if !offer(p) { return Err("Zakki was copied, but Windows did not take its file types. Try again."); }
+    if !offer(p) { return Err(tr("Zakki was copied, but Windows did not take its file types. Try again.")); }
     step(3);
-    if !entry(p) { return Err("Zakki was copied, but Windows did not add it to Installed apps. Try again."); }
+    if !entry(p) { return Err(tr("Zakki was copied, but Windows did not add it to Installed apps. Try again.")); }
     if p.live { refresh(); }
     step(4);
     Ok(())
@@ -240,11 +241,11 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, 
     // further down, and without a data folder of its own (an administrator's, set by a variable) the log just stays.
     let data = p.home.clone().or_else(|| own_home(admin));
     if !removal_root(&p.dir) || data.as_ref().is_some_and(|d| !removal_root(d)) {
-        return Err("The program or data folder is linked or unreadable. Nothing was removed.");
+        return Err(tr("The program or data folder is linked or unreadable. Nothing was removed."));
     }
     step(0);
-    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back."); } } }
-    let asked = if p.live { Some(close_open(false).ok_or("Zakki is still open. Close it and try again.")?) } else { None };
+    if p.live { if p.key.is_empty() && notepad_on() { notepad_back(h); if notepad_on() { return Err(tr("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back.")); } } }
+    let asked = if p.live { Some(close_open(false).ok_or(tr("Zakki is still open. Close it and try again."))?) } else { None };
     unoffer(p);
     step(1);
     for l in p.links.iter().flatten() { let _ = std::fs::remove_file(l); }
@@ -254,7 +255,7 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, 
         let f = p.exe().with_extension(e);
         if !f.exists() || std::fs::remove_file(&f).is_ok() { continue; }
         // This very file is running. It can't be deleted, but it can be moved.
-        if std::fs::rename(&f, aside()).is_err() { return Err("Zakki's file is in use. Try again in a moment."); }
+        if std::fs::rename(&f, aside()).is_err() { return Err(tr("Zakki's file is in use. Try again in a moment.")); }
     }
     let _ = std::fs::remove_dir(&p.dir);
     os::reg_drop(HKEY_CURRENT_USER, &p.entry());
@@ -263,7 +264,7 @@ pub fn remove(p: &Place, h: HWND, step: impl Fn(usize)) -> Result<&'static str, 
     let mut said = "";
     if let Some(h) = data {
         forget_updates(&h, admin);
-        if !forget_problems(&h, admin) { said = "Zakki's list of problems couldn't be deleted, as another program has it open. It is in the Problems folder in %LOCALAPPDATA%\\Zakki, and you can delete it yourself."; }
+        if !forget_problems(&h, admin) { said = tr("Zakki's list of problems couldn't be deleted, as another program has it open. It is in the Problems folder in %LOCALAPPDATA%\\Zakki, and you can delete it yourself."); }
     }
     step(3);
     Ok(said)
@@ -285,7 +286,7 @@ pub fn notepad_on() -> bool { safe().is_some_and(|e| os::reg_get(HKEY_LOCAL_MACH
 fn value(e: &Path) -> String { format!("\"{}\" --notepad", e.display()) }
 /// Asks for an administrator to give Notepad its place back, and gives what to tell the person.
 pub fn notepad_back(h: HWND) -> &'static str {
-    match std::env::current_exe().ok().and_then(|e| os::run_wait(h, "runas", &e, "--notepad-off")) { Some(0) => "Notepad is back", None => "Nothing changed: Windows did not get an administrator's OK", _ => "Windows or an antivirus did not allow it" }
+    match std::env::current_exe().ok().and_then(|e| os::run_wait(h, "runas", &e, "--notepad-off")) { Some(0) => tr("Notepad is back"), None => tr("Nothing changed: Windows did not get an administrator's OK"), _ => tr("Windows or an antivirus did not allow it") }
 }
 fn give_back() -> Option<()> {
     let (l, exe) = (HKEY_LOCAL_MACHINE, safe()?);

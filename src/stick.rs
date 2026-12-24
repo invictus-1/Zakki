@@ -1,5 +1,6 @@
 //! Sticky notes: a note in a small window of its own that stays on top. Each is a start of Zakki by itself.
 //! What is on the desktop is in <home>/sticks, one file each, so every one comes back after a restart.
+use crate::words::tr;
 use crate::{app::*, find, os, problem_list::Problem, store, trouble};
 use std::{fs, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, System::Threading::*, UI::WindowsAndMessaging::*}};
@@ -154,6 +155,9 @@ impl App {
     /// Another window changed something: a note's text, its place, or what is on the desktop.
     pub fn look_again(&mut self, sticks: bool) {
         if sticks { os::notes_again(); }
+        let was = crate::words::lang();
+        if self.stick.is_some() { crate::words::speak(store::Set::spoken()); }
+        if was != crate::words::lang() { self.cv.reword(); }
         if let (Some(s), true) = (&self.stick, sticks) {
             match Stick::load(&s.file) {
                 Some(n) => { self.stick.as_mut().unwrap().path = n.path.clone(); let d = self.d(); d.path = Some(n.path); }
@@ -184,7 +188,7 @@ impl App {
         if self.told("changed", id) {
             let d = self.d();
             let to = store::note_path(&crate::md::title(&d.buf.slice(0..d.buf.floor(2000.min(d.buf.len())))), None);
-            if store::save(d, &to).is_ok() { self.hush("changed", id); self.load(0, None); self.say("This note was changed elsewhere too. What you wrote here is a note of its own now."); }
+            if store::save(d, &to).is_ok() { self.hush("changed", id); self.load(0, None); self.say(tr("This note was changed elsewhere too. What you wrote here is a note of its own now.")); }
         }
         // Only while the note can't be written is its text kept with the tabs. A copy left there would come back as a tab.
         let d = self.doc();

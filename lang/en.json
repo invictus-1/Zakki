@@ -1,0 +1,270 @@
+{
+ "Last backup: {n} days ago": [
+  "Last backup: {n} day ago",
+  "Last backup: {n} days ago"
+ ],
+ "Last checked {n} days ago": [
+  "Last checked {n} day ago",
+  "Last checked {n} days ago"
+ ],
+ "Last checked {n} hours ago": [
+  "Last checked {n} hour ago",
+  "Last checked {n} hours ago"
+ ],
+ "Last checked {n} minutes ago": [
+  "Last checked {n} minute ago",
+  "Last checked {n} minutes ago"
+ ],
+ "Links to “{old}” now say “{new}”, in {n} notes.": [
+  "Links to “{old}” now say “{new}”, in {n} note.",
+  "Links to “{old}” now say “{new}”, in {n} notes."
+ ],
+ "Remind me in {n} hours": [
+  "Remind me in {n} hour",
+  "Remind me in {n} hours"
+ ],
+ "Remind me in {n} minutes": [
+  "Remind me in {n} minute",
+  "Remind me in {n} minutes"
+ ],
+ "Replace {total} in {n} files": [
+  "Replace {total} in {n} file",
+  "Replace {total} in {n} files"
+ ],
+ "Save {n} files?": [
+  "Save {n} file?",
+  "Save {n} files?"
+ ],
+ "Saved. {n} snippets of your own.": [
+  "Saved. {n} snippet of your own.",
+  "Saved. {n} snippets of your own."
+ ],
+ "What you pasted has {n} invisible characters, shown as small marks.": [
+  "What you pasted has {n} invisible character, shown as a small mark.",
+  "What you pasted has {n} invisible characters, shown as small marks."
+ ],
+ "and {n} more": [
+  "and {n} more",
+  "and {n} more"
+ ],
+ "{chars} selected, {n} carets": [
+  "{chars} selected, {n} caret",
+  "{chars} selected, {n} carets"
+ ],
+ "{name}, {n} matches": [
+  "{name}, {n} match",
+  "{name}, {n} matches"
+ ],
+ "{n} broken characters removed from what you pasted.": [
+  "{n} broken character removed from what you pasted.",
+  "{n} broken characters removed from what you pasted."
+ ],
+ "{n} carets": [
+  "{n} caret",
+  "{n} carets"
+ ],
+ "{n} days||how long ago, very short": [
+  "{n} day",
+  "{n} days"
+ ],
+ "{n} differences": [
+  "{n} difference",
+  "{n} differences"
+ ],
+ "{n} fewer lines": [
+  "{n} fewer line",
+  "{n} fewer lines"
+ ],
+ "{n} files are not there any more": [
+  "{n} file is not there any more",
+  "{n} files are not there any more"
+ ],
+ "{n} files changed since then, so they stay as they are.": [
+  "{n} file changed since then, so it stays as it is.",
+  "{n} files changed since then, so they stay as they are."
+ ],
+ "{n} files could not be changed.": [
+  "{n} file could not be changed.",
+  "{n} files could not be changed."
+ ],
+ "{n} files could not be read and are not in it.": [
+  "{n} file could not be read and is not in it.",
+  "{n} files could not be read and are not in it."
+ ],
+ "{n} files from your notes are in “{name}”.": [
+  "{n} file from your notes is in “{name}”.",
+  "{n} files from your notes are in “{name}”."
+ ],
+ "{n} files put back.": [
+  "{n} file put back.",
+  "{n} files put back."
+ ],
+ "{n} files saved": [
+  "{n} file saved",
+  "{n} files saved"
+ ],
+ "{n} files the same, {other} different, {first} only in the first, {second} only in the second.": [
+  "{n} file the same, {other} different, {first} only in the first, {second} only in the second.",
+  "{n} files the same, {other} different, {first} only in the first, {second} only in the second."
+ ],
+ "{n} folders": [
+  "{n} folder",
+  "{n} folders"
+ ],
+ "{n} invisible characters are left, shown as small marks.": [
+  "{n} invisible character is left, shown as a small mark.",
+  "{n} invisible characters are left, shown as small marks."
+ ],
+ "{n} invisible characters removed": [
+  "{n} invisible character removed",
+  "{n} invisible characters removed"
+ ],
+ "{n} items": [
+  "{n} item",
+  "{n} items"
+ ],
+ "{n} language files added": [
+  "{n} language file added",
+  "{n} language files added"
+ ],
+ "{n} language files came over too.": [
+  "{n} language file came over too.",
+  "{n} language files came over too."
+ ],
+ "{n} letters": [
+  "{n} letter",
+  "{n} letters"
+ ],
+ "{n} lines": [
+  "{n} line",
+  "{n} lines"
+ ],
+ "{n} lines bookmarked": [
+  "{n} line bookmarked",
+  "{n} lines bookmarked"
+ ],
+ "{n} lines copied": [
+  "{n} line copied",
+  "{n} lines copied"
+ ],
+ "{n} lines filled": [
+  "{n} line filled",
+  "{n} lines filled"
+ ],
+ "{n} lines removed": [
+  "{n} line removed",
+  "{n} lines removed"
+ ],
+ "{n} macros came over too.": [
+  "{n} macro came over too.",
+  "{n} macros came over too."
+ ],
+ "{n} macros came over.": [
+  "{n} macro came over.",
+  "{n} macros came over."
+ ],
+ "{n} matches in the first part of this text": [
+  "{n} match in the first part of this text",
+  "{n} matches in the first part of this text"
+ ],
+ "{n} matches in this text": [
+  "{n} match in this text",
+  "{n} matches in this text"
+ ],
+ "{n} more lines": [
+  "{n} more line",
+  "{n} more lines"
+ ],
+ "{n} names": [
+  "{n} name",
+  "{n} names"
+ ],
+ "{n} notes": [
+  "{n} note",
+  "{n} notes"
+ ],
+ "{n} of them have unsaved text.": [
+  "{n} of them has unsaved text.",
+  "{n} of them have unsaved text."
+ ],
+ "{n} of them use something that Zakki does not have.": [
+  "{n} of them uses something that Zakki does not have.",
+  "{n} of them use something that Zakki does not have."
+ ],
+ "{n} other versions of it are still in Recovered drafts, and can be read.": [
+  "Another version of it is still in Recovered drafts, and can be read.",
+  "{n} other versions of it are still in Recovered drafts, and can be read."
+ ],
+ "{n} reminders": [
+  "{n} reminder",
+  "{n} reminders"
+ ],
+ "{n} replaced": [
+  "{n} replaced",
+  "{n} replaced"
+ ],
+ "{n} spaces": [
+  "{n} space",
+  "{n} spaces"
+ ],
+ "{n} steps recorded. “Keep the macro” gives it a name.": [
+  "{n} step recorded. “Keep the macro” gives it a name.",
+  "{n} steps recorded. “Keep the macro” gives it a name."
+ ],
+ "{n} steps||of a macro": [
+  "{n} step",
+  "{n} steps"
+ ],
+ "{n} tabs came over from Notepad++.": [
+  "{n} tab came over from Notepad++.",
+  "{n} tabs came over from Notepad++."
+ ],
+ "{n} tabs without a file were left out.": [
+  "{n} tab without a file was left out.",
+  "{n} tabs without a file were left out."
+ ],
+ "{n} tasks archived in this note. Ctrl+Z to undo.": [
+  "{n} task archived in this note. Ctrl+Z to undo.",
+  "{n} tasks archived in this note. Ctrl+Z to undo."
+ ],
+ "{n} tasks brought back in this note. Ctrl+Z to undo.": [
+  "{n} task brought back in this note. Ctrl+Z to undo.",
+  "{n} tasks brought back in this note. Ctrl+Z to undo."
+ ],
+ "{n} times": [
+  "{n} time",
+  "{n} times"
+ ],
+ "{n} times or more": [
+  "{n} time or more",
+  "{n} times or more"
+ ],
+ "{n} words": [
+  "{n} word",
+  "{n} words"
+ ],
+ "{total} in {files} of {n} files.": [
+  "{total} in {files} of {n} file.",
+  "{total} in {files} of {n} files."
+ ],
+ "{total} or more in {files} of {n} files.": [
+  "{total} or more in {files} of {n} file.",
+  "{total} or more in {files} of {n} files."
+ ],
+ "{total} replaced in {n} files.": [
+  "{total} replaced in {n} file.",
+  "{total} replaced in {n} files."
+ ],
+ "{when}, {n} times": [
+  "{when}, {n} time",
+  "{when}, {n} times"
+ ],
+ "“{asked}” was not found ({place}). {n} files read.": [
+  "“{asked}” was not found ({place}). {n} file read.",
+  "“{asked}” was not found ({place}). {n} files read."
+ ],
+ "“{name}” is kept, with {n} tabs.": [
+  "“{name}” is kept, with {n} tab.",
+  "“{name}” is kept, with {n} tabs."
+ ]
+}

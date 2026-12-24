@@ -1,5 +1,6 @@
 //! The quick note: a small window over any app, opened by Ctrl+Alt+N. What is written goes to Inbox.md.
 //! A tiny helper waits for the keys, tells of reminders, and puts the sticky notes back when Windows starts.
+use crate::words::tr;
 use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, problem_list::Problem, problems::Detail, ring, setup, stick, store, trouble};
 use std::{fs, io::ErrorKind, path::PathBuf, ptr::{null, null_mut}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, OnceLock}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Shell::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
@@ -59,7 +60,7 @@ pub fn finish(a: &mut App) -> bool {
     if done.is_ok() { if !HELD.load(Relaxed) { let _ = fs::remove_file(draft()); } store::forget(id); return true; }
     if let Err(e) = done { trouble::note(Problem::Save, e); }
     keep_all(a, false);
-    a.say("The inbox could not be written. Try again.");
+    a.say(tr("The inbox could not be written. Try again."));
     false
 }
 /// The main window's part.
@@ -157,6 +158,8 @@ fn hide(h: HWND) -> Option<String> { let s = SHOWN.lock().unwrap().take(); if s.
 /// Tells what has come due, waits for what comes next, and leaves if there is nothing to wait for.
 fn look(h: HWND) {
     os::notes_again();
+    // Another language may have been chosen since the last look.
+    crate::words::speak(store::Set::spoken());
     let v = day::due();
     ring::add(&v);
     if !v.is_empty() { stick::tell(ring::WM_DUE, 0); }
@@ -167,7 +170,7 @@ fn look(h: HWND) {
         let text = v.iter().map(|d| day::without(&d.line)).collect::<Vec<_>>().join("\n");
         hide(h);
         *SHOWN.lock().unwrap() = Some(if v.len() == 1 { day::place(d) } else { "--tasks".into() });
-        tray(h, NIM_ADD, &if v.len() == 1 { "Reminder".to_string() } else { format!("{} reminders", v.len()) }, &text);
+        tray(h, NIM_ADD, &if v.len() == 1 { tr("Reminder").to_string() } else { count!("{n} reminders", v.len()) }, &text);
     }
     unsafe {
         let on = store::Set::load().quick;

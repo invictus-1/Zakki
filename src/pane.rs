@@ -1,5 +1,6 @@
 //! The window in two halves, and what differs between them.
 //! One half has the keyboard: `view` and `cur` are always its. The other half waits in `split` until it is its turn.
+use crate::words::tr;
 use crate::{app::*, buf::Buf, diff::{self, Hunk}, doc::{Doc, Sel, Then, Why}, enc, gfx::R, store, view::{Opts, Side, View}};
 use std::{ops::Range, path::PathBuf, rc::Rc};
 
@@ -169,14 +170,14 @@ impl App {
         self.compare_off();
         let Some(i) = self.find(a) else { return };
         self.rouse(i);
-        if [&self.tabs[i].d, self.doc()].iter().any(|d| d.buf.len() > 32 << 20 || d.buf.is_paged()) { return self.say("These files are too big to compare"); }
+        if [&self.tabs[i].d, self.doc()].iter().any(|d| d.buf.len() > 32 << 20 || d.buf.is_paged()) { return self.say(tr("These files are too big to compare")); }
         let made = self.split.is_none();
         if self.split.as_ref().is_none_or(|s| s.id != a) { self.beside(i, false); }
         for id in [a, b] { if let Some(k) = self.find(id) { self.tabs[k].d.fold_all(false); } }
         // The left or upper text is always the first of the two.
         let (a, b) = if self.split.as_ref().is_some_and(|s| s.first) { (a, b) } else { (b, a) };
         self.compare = Some(Compare { a, b, revs: (0, 0), hunks: Rc::default(), spaces: true, made, now: None, due: true });
-        self.tell("compare", 0, false, "Comparing", &[]);
+        self.tell("compare", 0, false, tr("Comparing"), &[]);
         self.forget();
         self.compared();
         if self.compare.as_ref().is_some_and(|c| !c.hunks.is_empty()) { self.difference(true); }
@@ -225,17 +226,17 @@ impl App {
         if let Some(s) = &mut self.split { (s.view.side, s.view.plain, s.at.0) = (Some(y), true, usize::MAX); }
         if let Some(c) = &mut self.compare { (c.revs, c.hunks, c.due, c.now) = (revs, v, false, None); }
         if let Some(t) = self.notices.iter_mut().find(|t| t.key == "compare") {
-            t.text = match (n, spaces) { (0, true) => "No differences".into(), (0, _) => "No differences but spaces".into(), (1, _) => "1 difference".into(), _ => format!("{n} differences") };
-            let go = [("Next", "diff-next"), ("Previous", "diff-prev"), ("Copy to the other half", "diff-take")];
-            t.buttons = go.into_iter().filter(|_| n > 0).chain([(if spaces { "Ignore spaces" } else { "Count spaces" }, "diff-spaces"), ("Stop", "compare-off")]).collect();
+            t.text = match (n, spaces) { (0, true) => tr("No differences").into(), (0, _) => tr("No differences but spaces").into(), _ => count!("{n} differences", n) };
+            let go = [(tr("Next"), "diff-next"), (tr("Previous"), "diff-prev"), (tr("Copy to the other half"), "diff-take")];
+            t.buttons = go.into_iter().filter(|_| n > 0).chain([(if spaces { tr("Ignore spaces") } else { tr("Count spaces") }, "diff-spaces"), (tr("Stop"), "compare-off")]).collect();
         }
     }
     /// Goes to the next difference after the caret, or the one before it.
     pub fn difference(&mut self, on: bool) {
         self.compared();
-        let Some(c) = &self.compare else { return self.say("Nothing is being compared") };
+        let Some(c) = &self.compare else { return self.say(tr("Nothing is being compared")) };
         let (v, back, n) = (c.hunks.clone(), c.b == self.doc().id, c.hunks.len());
-        if n == 0 { return self.say("No differences"); }
+        if n == 0 { return self.say(tr("No differences")); }
         let d = self.doc();
         let first = |k: usize| if back { v[k].b.start } else { v[k].a.start }.min(d.buf.lines() - 1);
         let l = d.buf.line_of(d.main().h);
@@ -249,20 +250,20 @@ impl App {
         if let Some(c) = &mut self.compare { c.now = Some(k); }
         self.focus = Focus::Page;
         self.reveal(true);
-        self.say(format!("Difference {} of {n}", k + 1));
+        self.say(fill!("Difference {k} of {n}", k = k + 1, n = n));
     }
     /// The lines here take the place of those in the other half.
     pub fn take_over(&mut self) {
         self.compared();
-        let Some(c) = &self.compare else { return self.say("Nothing is being compared") };
+        let Some(c) = &self.compare else { return self.say(tr("Nothing is being compared")) };
         let (back, i) = (c.b == self.doc().id, self.cur);
         let Some(o) = self.find(if back { c.a } else { c.b }) else { return };
         let d = self.doc();
         let (l, last) = (d.buf.line_of(d.main().h), d.buf.lines() - 1);
         let of = |h: &Hunk| if back { (h.b.clone(), h.a.clone()) } else { (h.a.clone(), h.b.clone()) };
         let here = |h: &&Hunk| of(h).0.contains(&l) || of(h).0.start.min(last) == l;
-        let Some((x, y)) = c.now.and_then(|k| c.hunks.get(k)).filter(here).or_else(|| c.hunks.iter().find(here)).map(of) else { return self.say("The caret is not at a difference") };
-        if self.tabs[o].d.locked { return self.say("The other half cannot be changed here"); }
+        let Some((x, y)) = c.now.and_then(|k| c.hunks.get(k)).filter(here).or_else(|| c.hunks.iter().find(here)).map(of) else { return self.say(tr("The caret is not at a difference")) };
+        if self.tabs[o].d.locked { return self.say(tr("The other half cannot be changed here")); }
         let (from, to) = (&self.tabs[i].d.buf, &self.tabs[o].d.buf);
         // At the end of a text, the line before gets or loses its line ending too.
         let end = x.end >= from.lines() || y.end >= to.lines();
@@ -276,15 +277,15 @@ impl App {
         d.apply(vec![(r, s)], Then::Stay, Why::Other);
         self.after.push(After::Keep);
         self.rename(o);
-        self.say("Copied to the other half. Undo there takes it back.");
+        self.say(tr("Copied to the other half. Undo there takes it back."));
     }
     pub fn compare_saved(&mut self) {
         let d = self.doc();
-        let Some(p) = d.path.clone().filter(|_| !d.gone) else { return self.say("This tab has no file yet") };
-        if d.buf.is_paged() { return self.say("These files are too big to compare"); }
+        let Some(p) = d.path.clone().filter(|_| !d.gone) else { return self.say(tr("This tab has no file yet")) };
+        if d.buf.is_paged() { return self.say(tr("These files are too big to compare")); }
         match store::again(&p, Some(d.enc), d.hex) {
-            Ok(o) => { let mut x = Doc::new(""); (x.buf, x.enc, x.eol) = (o.buf, o.enc, o.eol); let n = format!("{} (saved)", self.doc().name); self.compare_text(x, n); }
-            Err(e) => self.say(format!("The file could not be read: {}", why(&e))),
+            Ok(o) => { let mut x = Doc::new(""); (x.buf, x.enc, x.eol) = (o.buf, o.enc, o.eol); let n = fill!("{name} (saved)", name = self.doc().name); self.compare_text(x, n); }
+            Err(e) => self.say(fill!("The file could not be read: {why}", why = why(&e))),
         }
     }
 }

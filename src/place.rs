@@ -1,6 +1,7 @@
 //! Where the notes are kept: in Documents, or in a folder that OneDrive or Syncthing brings to other devices.
 //! Moving them copies every file, writes over nothing, and deletes nothing.
 //! Also what other programs can ask: `zakki.exe --find-notes "some words"`.
+use crate::words::tr;
 use crate::{app::*, find, os, problem_list::Problem, store::{self, Note}, trouble};
 use std::{collections::HashMap, fs, io, path::{Path, PathBuf}, time::SystemTime};
 
@@ -54,20 +55,20 @@ impl App {
     pub fn ask_place(&mut self) {
         self.call(|h| {
             let start = std::env::var_os("OneDrive").map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(os::documents);
-            let Some(p) = os::ask(h, os::Ask::Named("Where Zakki should keep your notes"), Some(&start)).into_iter().next() else { return };
+            let Some(p) = os::ask(h, os::Ask::Named(tr("Where Zakki should keep your notes")), Some(&start)).into_iter().next() else { return };
             crate::with(h, |a| a.move_notes(p));
         });
     }
     /// Copies the notes in the background. What changes meanwhile comes along at the end.
     pub fn move_notes(&mut self, p: PathBuf) {
         let (from, to) = (os::notes().to_path_buf(), inside(&p));
-        if self.alone { return self.say("Do this in the other window of Zakki"); }
-        if self.moving { return self.say("Your notes are being copied already"); }
-        if find::same(&from, &to) || find::same(&from, &p) { return self.say("Your notes are there already"); }
-        if within(&to, &from) || within(&from, &to) { return self.say("Choose a folder that is not inside your notes, and does not hold them"); }
+        if self.alone { return self.say(tr("Do this in the other window of Zakki")); }
+        if self.moving { return self.say(tr("Your notes are being copied already")); }
+        if find::same(&from, &to) || find::same(&from, &p) { return self.say(tr("Your notes are there already")); }
+        if within(&to, &from) || within(&from, &to) { return self.say(tr("Choose a folder that is not inside your notes, and does not hold them")); }
         self.keep(false);
         self.moving = true;
-        self.say("Copying your notes");
+        self.say(tr("Copying your notes"));
         let (s, w) = (self.send.clone(), wake(self.window));
         std::thread::spawn(move || { let mut m = Map::new(); let r = bring(&from, &to, &mut m); let _ = s.send(Msg::Moved(to, m, r.err())); w(); });
     }
@@ -76,7 +77,7 @@ impl App {
         let from = os::notes().to_path_buf();
         self.keep(true);
         let e = e.or_else(|| bring(&from, &to, &mut m).err()).or_else(|| os::set_notes(&to).err());
-        if let Some(e) = e { trouble::note(Problem::Move, &e); return self.tell("moved", 0, true, format!("Your notes are still where they were: {}.", why(&e)), &[]); }
+        if let Some(e) = e { trouble::note(Problem::Move, &e); return self.tell("moved", 0, true, fill!("Your notes are still where they were: {why}.", why = why(&e)), &[]); }
         let new: HashMap<String, &PathBuf> = m.iter().map(|(a, b)| (a.to_string_lossy().to_lowercase(), &b.0)).collect();
         let get = |p: &Path| new.get(&p.to_string_lossy().to_lowercase()).map(|p| p.to_path_buf());
         for t in &mut self.tabs { if let Some(n) = t.d.path.as_deref().and_then(get) { t.d.disk = t.d.disk.and_then(|_| store::disk(&n)); t.d.path = Some(n); } }
@@ -87,9 +88,9 @@ impl App {
         self.save_set();
         // The folder that Zakki made gets another name, so that nothing goes on writing there. A folder of the person's own keeps its name.
         let old = (1..).map(|k| from.with_file_name(if k == 1 { "Zakki (old copy)".into() } else { format!("Zakki (old copy {k})") })).find(|p| !p.exists()).unwrap();
-        let left = if !from.exists() { String::new() } else if find::same(&from, &os::first_notes()) && fs::rename(&from, &old).is_ok() { format!(" The old folder is now called “{}”. Delete it whenever you like.", old.file_name().unwrap().to_string_lossy()) } else { format!(" The old files are still in {}. Zakki no longer uses them.", from.display()) };
-        self.tell("moved", 0, false, format!("Your notes are in {} now.{left}", to.display()), &[("Show the folder", "notes-folder")]);
-        self.say("Your notes are moved");
+        let left = if !from.exists() { String::new() } else if find::same(&from, &os::first_notes()) && fs::rename(&from, &old).is_ok() { fill!("The old folder is now called “{name}”. Delete it whenever you like.", name = old.file_name().unwrap().to_string_lossy()) } else { fill!("The old files are still in {path}. Zakki no longer uses them.", path = from.display()) };
+        self.tell("moved", 0, false, crate::words::sentences(&[&fill!("Your notes are in {path} now.", path = to.display()), &left]), &[(tr("Show the folder"), "notes-folder")]);
+        self.say(tr("Your notes are moved"));
         self.notes.clear();
         self.read_notes();
         self.after.push(After::Keep);
@@ -101,7 +102,7 @@ impl App {
         if self.compare.is_some() || !store::in_notes(&p) { return; }
         let Some(o) = self.notes.iter().map(|n| &n.path).find(|o| twin(o).is_some_and(|b| find::same(&b, &p)) && !self.twins.contains(*o)).cloned() else { return };
         self.twins.insert(o);
-        self.tell("twin", id, false, "Another device changed this note at the same time. Its version is kept beside this one.", &[("Compare them", "twin"), ("Delete the other", "twin-drop")]);
+        self.tell("twin", id, false, tr("Another device changed this note at the same time. Its version is kept beside this one."), &[(tr("Compare them"), "twin"), (tr("Delete the other"), "twin-drop")]);
     }
     pub fn twin_of_this(&self) -> Option<PathBuf> { let p = self.doc().path.as_ref()?; self.notes.iter().map(|n| &n.path).find(|o| twin(o).is_some_and(|b| find::same(&b, p)) && o.exists()).cloned() }
     /// Shows the notes with these words.

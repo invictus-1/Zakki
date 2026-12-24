@@ -4,6 +4,7 @@
 //! - Nothing is fetched, opened, run or written. Pictures and links inside are not followed.
 //! - A locked note shows nothing, also while it is open.
 //! - Only so much is read, and signs that cannot be seen or that turn words around are left out.
+use crate::words::tr;
 use crate::{app::*, enc, gfx::*, md, store, view::On};
 use std::io::Read;
 
@@ -34,7 +35,7 @@ pub fn glance(text: &str) -> Vec<String> {
         v.push(match k { md::Line::Task(true) => format!("✓ {w}"), md::Line::Task(_) => format!("□ {w}"), md::Line::Item => format!("• {w}"), _ => w });
         if v.len() == LINES { break; }
     }
-    if v.is_empty() { v.push("This note is empty".into()); }
+    if v.is_empty() { v.push(tr("This note is empty").into()); }
     v
 }
 /// The computer that an address goes to, found the way browsers do it: what stands before an @ is only a name.
@@ -50,16 +51,16 @@ pub fn host(url: &str) -> Option<String> {
 /// What to say about an address, and whether to look closely.
 pub fn address(words: &str, url: &str) -> (Vec<String>, bool) {
     let l = url.trim().to_lowercase();
-    if let Some(m) = l.strip_prefix("mailto:") { return (vec![format!("Writes a mail to {}", clean(m.split('?').next().unwrap_or(""), 80))], false); }
-    let Some(h) = host(url) else { return (vec!["Zakki does not open addresses like this".into(), clean(url, 100)], false) };
-    let mut v = vec![format!("Opens {h}"), clean(url, 100)];
+    if let Some(m) = l.strip_prefix("mailto:") { return (vec![fill!("Writes a mail to {clean}", clean = clean(m.split('?').next().unwrap_or(""), 80))], false); }
+    let Some(h) = host(url) else { return (vec![tr("Zakki does not open addresses like this").into(), clean(url, 100)], false) };
+    let mut v = vec![fill!("Opens {h}", h = h), clean(url, 100)];
     let bare = |h: &str| h.strip_prefix("www.").unwrap_or(h).to_string();
     // The words of the link name another place than it goes to.
     let w = words.trim();
     let said = if w.contains(char::is_whitespace) { None } else { host(w).or_else(|| { let h = host(&format!("http://{w}"))?; let end = h.rsplit('.').next()?; (h.contains('.') && end.len() >= 2 && end.chars().all(char::is_alphabetic)).then_some(h) }) };
     let mut odd = false;
-    if let Some(s) = said.filter(|s| bare(s) != bare(&h)) { v.push(format!("Careful: it says {s}, but goes somewhere else")); odd = true; }
-    if !h.is_ascii() || h.split('.').any(|p| p.starts_with("xn--")) { v.push("Look closely: the name has letters beyond a to z".into()); odd = true; }
+    if let Some(s) = said.filter(|s| bare(s) != bare(&h)) { v.push(fill!("Careful: it says {s}, but goes somewhere else", s = s)); odd = true; }
+    if !h.is_ascii() || h.split('.').any(|p| p.starts_with("xn--")) { v.push(tr("Look closely: the name has letters beyond a to z").into()); odd = true; }
     (v, odd)
 }
 
@@ -94,19 +95,19 @@ impl App {
     fn look_in(&mut self, t: &str) -> Option<Vec<String>> {
         let name = t.split(['|', '#']).next().unwrap_or(t).trim();
         let l = name.to_lowercase();
-        let locked = || Some(vec!["This note is locked".to_string()]);
+        let locked = || Some(vec![tr("This note is locked").to_string()]);
         if let Some(x) = self.tabs.iter().find(|x| x.asleep.is_none() && x.d.is_note() && x.d.name.to_lowercase() == l) {
             if x.d.shut || x.d.key.is_some() { return locked(); }
             return Some(glance(&x.d.buf.slice(0..x.d.buf.floor((MOST as usize).min(x.d.buf.len())))));
         }
-        let Some(p) = self.notes.iter().find(|n| n.title.to_lowercase() == l || n.path.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == l)).map(|n| n.path.clone()) else { return Some(vec![format!("No note is called “{}” yet. A click starts it.", clean(name, 60))]) };
+        let Some(p) = self.notes.iter().find(|n| n.title.to_lowercase() == l || n.path.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == l)).map(|n| n.path.clone()) else { return Some(vec![fill!("No note is called “{clean}” yet. A click starts it.", clean = clean(name, 60))]) };
         if store::secret(&p) { return locked(); }
         // A drive may be slow, so this never waits for it.
         let (s, w, t) = (self.send.clone(), wake(self.window), t.to_string());
         std::thread::spawn(move || {
             let mut b = vec![];
             let fine = std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) && enc::share(&p).and_then(|f| f.take(MOST).read_to_end(&mut b)).is_ok();
-            let v = if fine { glance(&enc::read(&b, None).buf.all()) } else { vec!["This note cannot be read now".into()] };
+            let v = if fine { glance(&enc::read(&b, None).buf.all()) } else { vec![tr("This note cannot be read now").into()] };
             let _ = s.send(Msg::Peek(t, v));
             w();
         });

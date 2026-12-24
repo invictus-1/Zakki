@@ -1,4 +1,5 @@
 //! What Zakki remembers: settings, every tab with its unsaved text, and the folder of notes.
+use crate::words::{tr, Lang};
 use crate::{doc::{Doc, Sel}, enc::{self, Enc, Eol}, find, lang::{self, LANGS}, md, os, problem_list::Problem, problems::Detail, theme, trouble, view::Paper};
 use std::{collections::{BTreeSet, HashMap}, fs, io::{self, Read}, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::SystemTime};
 /// The settings file was there at the last load, but couldn't be read.
@@ -7,7 +8,7 @@ static UNREAD: AtomicBool = AtomicBool::new(false);
 #[derive(Clone)]
 pub struct Set {
     /** Goes along with light and dark in Windows, with a theme for each. */ pub follow: bool, pub day: usize, pub night: usize, /** The answer to a sum is offered. */ pub sums: bool, /** The line being written stays in the middle. */ pub middle: bool, /** Bold and italic words in notes have colours. */ pub tint: bool, /** How wide the side panel is. */ pub side_w: f32, /** The small bar over notes and text. */ pub bar: bool, /** Asks before something unsaved is closed. */ pub ask: bool, /** Text files that show their bold words. */ pub styled: Vec<PathBuf>, /** What a link leads to shows under the mouse. */ pub peek: bool, /** The colour of highlights. */ pub hue: u8, /** A backup once a week, where to, and the day of the last one. */ pub backup: bool, pub backup_to: Option<PathBuf>, pub backed: i64,
-    pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
+    /** None: the one that Windows speaks. */ pub lang: Option<Lang>, pub theme: usize, pub paper: Paper, pub size: f32, pub note_size: f32, pub wrap: bool, pub numbers: bool, pub map: bool, pub marks: bool, pub side: bool, pub panel: u8,
     pub insert: bool, pub tidy: bool, pub detect: bool, pub quick: bool, pub back: bool, pub words: bool, pub pairs: bool, pub hints: bool, pub spell: bool, /** Tabs in a list at the side, not on top. */ pub tabs_side: bool, /** Earlier versions of files are kept. */ pub past: bool, /** Before a password is pasted into a note. */ pub warn: bool, /** Marks for what changed since the last commit. */ pub git: bool, /** Table files with their columns lined up. */ pub sheet: bool, /** Colours beside their codes. */ pub swatch: bool, /** Text files look like notes. */ pub soft: bool, /** Text files for which that was chosen by hand. */ pub as_note: Vec<(PathBuf, bool)>,
     pub look: bool, pub by_itself: bool, pub looked: u64, pub spaces: bool, pub tab: usize,
     pub npp: bool, pub keys: Vec<(String, String)>, pub recent: Vec<PathBuf>, pub pins: Vec<PathBuf>, pub folder: Option<PathBuf>, /** Folders beside the first one. */ pub more: Vec<PathBuf>,
@@ -17,7 +18,7 @@ pub struct Set {
 pub const SIDE_W: f32 = 232.0;
 pub const SIDE_LEAST: f32 = 176.0;
 pub const SIDE_MOST: f32 = 640.0;
-impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, bar: true, ask: true, styled: vec![], peek: true, hue: 0, backup: false, backup_to: None, backed: 0, theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, soft: true, as_note: vec![], look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
+impl Default for Set { fn default() -> Set { Set { follow: false, day: 1, night: 0, sums: true, middle: false, tint: true, side_w: SIDE_W, bar: true, ask: true, styled: vec![], peek: true, hue: 0, backup: false, backup_to: None, backed: 0, lang: None, theme: 0, paper: Paper::Ruled, size: 14.0, note_size: 16.0, wrap: false, numbers: true, map: true, marks: false, side: true, panel: 0, insert: false, tidy: true, detect: true, quick: true, back: true, words: true, pairs: true, hints: true, spell: true, tabs_side: false, past: true, warn: true, git: true, sheet: true, swatch: true, soft: true, as_note: vec![], look: true, by_itself: true, looked: 0, spaces: true, tab: 4, npp: false, keys: vec![], recent: vec![], pins: vec![], folder: None, more: vec![], runs: vec![], offered: false, rect: None, max: false, top: false, sign: Default::default() } } }
 /// Each failed load gets its own recovery file, including when the first
 /// backup is busy. Only return success once all its bytes are on disk. One that couldn't be written whole goes again,
 /// so a full disk doesn't leave a new half file at every save.
@@ -63,6 +64,8 @@ impl Set {
             Err(e) => { let lost = e.kind() != io::ErrorKind::NotFound; UNREAD.store(lost, Relaxed); if lost { trouble::note(Problem::SettingsRead, &e); } Set { theme: theme::by_id(os::looks()).unwrap_or(0), ..Set::default() } }
         }
     }
+    /// Only the language that was chosen, for the parts of Zakki that need no other setting.
+    pub fn spoken() -> Option<Lang> { fs::read_to_string(Set::file()).ok()?.lines().filter_map(|l| l.strip_prefix("lang=")).next_back().and_then(Lang::from_tag) }
     /// The settings file was there but couldn't be read at the last load.
     pub fn unread() -> bool { UNREAD.load(Relaxed) }
     pub fn read(text: &str) -> Set {
@@ -70,7 +73,7 @@ impl Set {
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
             let on = v == "1";
             match k {
-                "theme" => s.theme = theme::by_id(v).unwrap_or(0), "follow" => s.follow = on, "day" => s.day = theme::by_id(v).unwrap_or(1), "night" => s.night = theme::by_id(v).unwrap_or(0), "sums" => s.sums = on, "middle" => s.middle = on, "tint" => s.tint = on, "bar" => s.bar = on, "ask" => s.ask = on, "styled" => s.styled.push(v.into()), "peek" => s.peek = on, "hue" => s.hue = v.parse().unwrap_or(0).min(4), "backup" => s.backup = on, "backup_to" => s.backup_to = Some(PathBuf::from(v)).filter(|p| p.is_absolute()), "backed" => s.backed = v.parse().unwrap_or(0), "side_w" => s.side_w = v.parse().ok().filter(|w: &f32| w.is_finite()).unwrap_or(SIDE_W).clamp(SIDE_LEAST, SIDE_MOST),
+                "lang" => s.lang = Lang::from_tag(v), "theme" => s.theme = theme::by_id(v).unwrap_or(0), "follow" => s.follow = on, "day" => s.day = theme::by_id(v).unwrap_or(1), "night" => s.night = theme::by_id(v).unwrap_or(0), "sums" => s.sums = on, "middle" => s.middle = on, "tint" => s.tint = on, "bar" => s.bar = on, "ask" => s.ask = on, "styled" => s.styled.push(v.into()), "peek" => s.peek = on, "hue" => s.hue = v.parse().unwrap_or(0).min(4), "backup" => s.backup = on, "backup_to" => s.backup_to = Some(PathBuf::from(v)).filter(|p| p.is_absolute()), "backed" => s.backed = v.parse().unwrap_or(0), "side_w" => s.side_w = v.parse().ok().filter(|w: &f32| w.is_finite()).unwrap_or(SIDE_W).clamp(SIDE_LEAST, SIDE_MOST),
                 "paper" => s.paper = match v { "plain" => Paper::Plain, "grid" => Paper::Grid, _ => Paper::Ruled },
                 "size" => s.size = v.parse().unwrap_or(14.0f32).clamp(8.0, 40.0), "note_size" => s.note_size = v.parse().unwrap_or(16.0f32).clamp(8.0, 40.0),
                 "wrap" => s.wrap = on, "numbers" => s.numbers = on, "map" => s.map = on, "marks" => s.marks = on, "side" => s.side = on, "panel" => s.panel = v.parse().unwrap_or(0).min(5),
@@ -90,6 +93,7 @@ impl Set {
         let mut o = format!("theme={}\npaper={}\nsize={}\nnote_size={}\nwrap={}\nnumbers={}\nmap={}\nmarks={}\nside={}\npanel={}\ninsert={}\ntidy={}\ndetect={}\nquick={}\nback={}\nwords={}\nlook={}\nby_itself={}\nlooked={}\nspaces={}\ntab={}\nnpp={}\nmax={}\ntop={}\n",
             theme::of(self.theme).0.id, match self.paper { Paper::Plain => "plain", Paper::Ruled => "ruled", Paper::Grid => "grid" }, self.size, self.note_size, b(self.wrap), b(self.numbers), b(self.map), b(self.marks), b(self.side), self.panel, b(self.insert), b(self.tidy), b(self.detect), b(self.quick), b(self.back), b(self.words), b(self.look), b(self.by_itself), self.looked, b(self.spaces), self.tab, b(self.npp), b(self.max), b(self.top));
         if let Some(r) = self.rect { o += &format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]); }
+        if let Some(l) = self.lang { o += &format!("lang={}\n", l.tag()); }
         if let Some(f) = &self.folder { o += &format!("folder={}\n", f.display()); }
         for (k, v) in &self.keys { o += &format!("key.{k}={v}\n"); }
         o += &format!("follow={}\nday={}\nnight={}\nsums={}\nmiddle={}\ntint={}\nside_w={}\nbar={}\nask={}\n", b(self.follow), theme::of(self.day).0.id, theme::of(self.night).0.id, b(self.sums), b(self.middle), b(self.tint), self.side_w.round(), b(self.bar), b(self.ask));
@@ -452,7 +456,7 @@ pub fn drafts() -> Vec<(SystemTime, PathBuf, String)> {
         let mut b = vec![];
         fs::File::open(&p).ok()?.take(400).read_to_end(&mut b).ok()?;
         let label = draft_title(&b);
-        let title = label.strip_prefix("Found again: ").unwrap_or("Untitled draft").to_string();
+        let title = found(&label).unwrap_or(tr("Untitled draft")).to_string();
         Some((f.metadata().ok()?.modified().ok()?, p, title))
     }).collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.0));
@@ -497,11 +501,13 @@ fn found_name(id: u64) -> String {
     draft_title(&b)
 }
 /// The name of a note that is made from a draft.
-pub fn draft_file(t: &str) -> String { let n = draft_title(t.as_bytes()); file_name(n.strip_prefix("Found again: ").unwrap_or("Untitled draft")) }
+/// The words after "Found again: ", if there are any.
+fn found(label: &str) -> Option<&str> { let (a, b) = tr("Found again: {first}").split_once("{first}")?; label.strip_prefix(a)?.strip_suffix(b) }
+pub fn draft_file(t: &str) -> String { let n = draft_title(t.as_bytes()); file_name(found(&n).unwrap_or(tr("Untitled draft"))) }
 fn draft_title(b: &[u8]) -> String {
     let t = String::from_utf8_lossy(b);
     let first: String = t.lines().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).take(40).collect();
-    if first.is_empty() { "Found again".into() } else { format!("Found again: {first}") }
+    if first.is_empty() { tr("Found again").into() } else { fill!("Found again: {first}", first = first) }
 }
 /// One line for each open tab and each closed one that can come back. Texts that belong to neither go.
 /// A second window must not write over the first one's.
@@ -526,7 +532,7 @@ pub fn about(text: &str, path: &Path) -> (String, String) {
     let mut l = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("```"));
     let stem = || path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let title = l.next().map(md::plain).filter(|t| !t.is_empty()).unwrap_or_else(stem);
-    (if in_notes(path) && path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("inbox")) { "Inbox".into() } else if in_notes(path) && crate::place::twin(path).is_some() { format!("{title} (other device)") } else { title }, l.next().map(md::plain).unwrap_or_default())
+    (if in_notes(path) && path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("inbox")) { "Inbox".into() } else if in_notes(path) && crate::place::twin(path).is_some() { fill!("{title} (other device)", title = title) } else { title }, l.next().map(md::plain).unwrap_or_default())
 }
 /// Every note, newest first. Only those that changed are read again.
 pub fn notes(old: &[Note]) -> Vec<Note> {
@@ -538,11 +544,11 @@ pub fn notes(old: &[Note]) -> Vec<Note> {
         if !in_notes(&p) { return; }
         let Some((when, _)) = disk(&p) else { return };
         if let Some(n) = known.get(p.as_path()).filter(|n| n.when == when && !n.scan.unread) { v.push((*n).clone()); return; }
-        if secret(&p) { v.push(Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p, line: "Locked with a password".into(), when, scan: Default::default() }); return; }
+        if secret(&p) { v.push(Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p, line: tr("Locked with a password").into(), when, scan: Default::default() }); return; }
         let mut b = vec![];
         // Only online, or held by another program: what was known stays, and the next look tries again.
         if fs::metadata(&p).is_ok_and(|m| find::away(&m)) || enc::share(&p).and_then(|f| f.take(1 << 20).read_to_end(&mut b)).is_err() {
-            let mut n = known.get(p.as_path()).map_or_else(|| Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p.clone(), line: "Cannot be read right now".into(), when, scan: Default::default() }, |n| (*n).clone());
+            let mut n = known.get(p.as_path()).map_or_else(|| Note { title: p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path: p.clone(), line: tr("Cannot be read right now").into(), when, scan: Default::default() }, |n| (*n).clone());
             n.when = when;
             n.scan = crate::notes::Scan { unread: true, ..(*n.scan).clone() }.into();
             return v.push(n);

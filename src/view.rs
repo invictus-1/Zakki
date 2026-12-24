@@ -1,5 +1,6 @@
 //! The page: where each line of a text goes, drawing it, and which place a click means.
 //! Only lines on screen are ever laid out. A very long line is cut into parts, so a 5 MB line is as quick as a short one.
+use crate::words::tr;
 use crate::{buf::Buf, code, diff::{self, Hunk}, doc::{Doc, Mark, Sel}, enc, find::Finder, gfx::{blend, Canvas, Fam, Font, Look, Text, R}, lang::{self, Kind, LANGS}, md, more::{painted, HUES}, notes, path, pic, spell, Theme};
 use std::{collections::HashMap, hash::{Hash, Hasher}, ops::Range, path::PathBuf, rc::Rc};
 
@@ -466,7 +467,7 @@ impl View {
         let seen = std::mem::take(&mut self.seen);
         for s in &seen { self.draw_row(cv, d, s, o, find, pair, twin.as_deref(), cur, unit); }
         // An empty note says what it is for.
-        if d.buf.len() == 0 && self.comp.is_empty() { if let Some(s) = seen.first() { let f = if note { Font { fam: Fam::Sans, px: o.note_size * o.zoom, bold: false, italic: false } } else { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } }; if hint { cv.text(f, R::new(self.area.x + cv.px(3.0), s.y as i32, self.area.w, unit as i32), t.ink_faint, if d.shut { "This note is locked" } else { "Write something down" }); } } }
+        if d.buf.len() == 0 && self.comp.is_empty() { if let Some(s) = seen.first() { let f = if note { Font { fam: Fam::Sans, px: o.note_size * o.zoom, bold: false, italic: false } } else { Font { fam: Fam::Code, px: o.size * o.zoom, bold: false, italic: false } }; if hint { cv.text(f, R::new(self.area.x + cv.px(3.0), s.y as i32, self.area.w, unit as i32), t.ink_faint, if d.shut { tr("This note is locked") } else { tr("Write something down") }); } } }
         if o.focus {
             for q in &d.sels {
                 let b = block(d, q.h);
@@ -639,7 +640,7 @@ impl View {
             }
             if s.at.0 + 1 < d.buf.lines() { let (x, y, h) = r.text.at(r.map.len() as u32); let f = Font { fam: Fam::Code, px: 10.0 * o.zoom, bold: false, italic: false }; let q = rect(&(x + 4.0 * k, y, 60.0 * k, h)); let e = d.buf.line_end(s.at.0); cv.text(f, q, t.ink_faint, if d.buf.byte(e) == b'\r' { "CR LF" } else { "LF" }); }
         }
-        if let Some(f) = d.fold_at(s.at.0) { let x = x0 + r.text.w + 8.0 * k; let w = format!("{} line{}", f.1 - f.0, if f.1 - f.0 == 1 { "" } else { "s" }); let n = cv.width(crate::gfx::CAPTION, &w) + cv.px(14.0); let h = cv.px(18.0); let b = R::new(x as i32, (s.y + r.pad + (r.h - r.pad - h as f32) / 2.0) as i32, n, h); cv.boxed(b, 4.0, t.surface_raised, t.line_strong, 1.0); cv.text_c(crate::gfx::CAPTION, b, t.ink_muted, &w); }
+        if let Some(f) = d.fold_at(s.at.0) { let x = x0 + r.text.w + 8.0 * k; let w = count!("{n} lines", f.1 - f.0); let n = cv.width(crate::gfx::CAPTION, &w) + cv.px(14.0); let h = cv.px(18.0); let b = R::new(x as i32, (s.y + r.pad + (r.h - r.pad - h as f32) / 2.0) as i32, n, h); cv.boxed(b, 4.0, t.surface_raised, t.line_strong, 1.0); cv.text_c(crate::gfx::CAPTION, b, t.ink_muted, &w); }
     }
     fn draw_gutter(&self, cv: &mut Canvas, d: &Doc, seen: &[Seen], o: &Opts, cur: usize, hover: (i32, i32)) {
         let t = cv.th();

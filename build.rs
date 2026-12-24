@@ -43,6 +43,22 @@ fn main() {
     }
     o.push_str("];\n");
     fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("themes.rs"), o).unwrap();
+    words();
+}
+
+/// Every text of `lang/*.json`: the keys in order, and each language's texts in the same order. An empty one is missing.
+fn words() {
+    println!("cargo:rerun-if-changed=lang");
+    let all: Vec<(&str, serde_json::Map<String, serde_json::Value>)> = ["en", "de", "es", "ru", "zh", "ja", "ko"].iter().map(|l| (*l, serde_json::from_str(&fs::read_to_string(format!("lang/{l}.json")).unwrap()).unwrap_or_else(|e| panic!("lang/{l}.json: {e}")))).collect();
+    let mut keys: Vec<&str> = all.iter().flat_map(|l| l.1.keys().map(|k| k.as_str())).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let out = |name: &str, s: String| fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join(name), s).unwrap();
+    for (l, t) in &all {
+        let text = |k: &&str| match t.get(*k) { Some(serde_json::Value::String(s)) => s.clone(), Some(serde_json::Value::Array(a)) => a.iter().map(|f| f.as_str().unwrap()).collect::<Vec<_>>().join("\u{1}"), _ => String::new() };
+        out(&format!("words.{l}"), keys.iter().map(text).collect::<Vec<_>>().join("\0"));
+    }
+    out("words.keys", keys.join("\0"));
 }
 
 fn pad(b: &mut Vec<u8>) { while b.len() % 4 != 0 { b.push(0); } }

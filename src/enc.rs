@@ -1,4 +1,5 @@
 //! Files to text and back, without losing a byte; and what a paste may bring in.
+use crate::words::{key, tr};
 use crate::buf::{newlines, Buf, Pager};
 use encoding_rs::*;
 use std::{fs::File, io, path::Path};
@@ -16,9 +17,9 @@ pub const UTF8: Enc = Enc { e: UTF_8, bom: false };
 /// Offered in the status bar.
 pub static ENCODINGS: &[(&str, Enc)] = &[
     ("UTF-8", UTF8), ("UTF-8 with BOM", Enc { e: UTF_8, bom: true }), ("UTF-16 LE", Enc { e: UTF_16LE, bom: true }), ("UTF-16 BE", Enc { e: UTF_16BE, bom: true }),
-    ("Western (Windows-1252)", Enc { e: WINDOWS_1252, bom: false }), ("Japanese (Shift JIS)", Enc { e: SHIFT_JIS, bom: false }), ("Japanese (EUC-JP)", Enc { e: EUC_JP, bom: false }), ("Japanese (ISO-2022-JP)", Enc { e: ISO_2022_JP, bom: false }),
-    ("Chinese (GB18030)", Enc { e: GB18030, bom: false }), ("Chinese (Big5)", Enc { e: BIG5, bom: false }), ("Korean (EUC-KR)", Enc { e: EUC_KR, bom: false }), ("Central European (Windows-1250)", Enc { e: WINDOWS_1250, bom: false }), ("Cyrillic (Windows-1251)", Enc { e: WINDOWS_1251, bom: false }), ("Cyrillic (KOI8-R)", Enc { e: KOI8_R, bom: false }),
-    ("Greek (Windows-1253)", Enc { e: WINDOWS_1253, bom: false }), ("Turkish (Windows-1254)", Enc { e: WINDOWS_1254, bom: false }), ("Hebrew (Windows-1255)", Enc { e: WINDOWS_1255, bom: false }), ("Arabic (Windows-1256)", Enc { e: WINDOWS_1256, bom: false }), ("Baltic (Windows-1257)", Enc { e: WINDOWS_1257, bom: false }), ("Vietnamese (Windows-1258)", Enc { e: WINDOWS_1258, bom: false }), ("Thai (Windows-874)", Enc { e: WINDOWS_874, bom: false }),
+    (key("Western (Windows-1252)"), Enc { e: WINDOWS_1252, bom: false }), (key("Japanese (Shift JIS)"), Enc { e: SHIFT_JIS, bom: false }), (key("Japanese (EUC-JP)"), Enc { e: EUC_JP, bom: false }), (key("Japanese (ISO-2022-JP)"), Enc { e: ISO_2022_JP, bom: false }),
+    (key("Chinese (GB18030)"), Enc { e: GB18030, bom: false }), (key("Chinese (Big5)"), Enc { e: BIG5, bom: false }), (key("Korean (EUC-KR)"), Enc { e: EUC_KR, bom: false }), (key("Central European (Windows-1250)"), Enc { e: WINDOWS_1250, bom: false }), (key("Cyrillic (Windows-1251)"), Enc { e: WINDOWS_1251, bom: false }), (key("Cyrillic (KOI8-R)"), Enc { e: KOI8_R, bom: false }),
+    (key("Greek (Windows-1253)"), Enc { e: WINDOWS_1253, bom: false }), (key("Turkish (Windows-1254)"), Enc { e: WINDOWS_1254, bom: false }), (key("Hebrew (Windows-1255)"), Enc { e: WINDOWS_1255, bom: false }), (key("Arabic (Windows-1256)"), Enc { e: WINDOWS_1256, bom: false }), (key("Baltic (Windows-1257)"), Enc { e: WINDOWS_1257, bom: false }), (key("Vietnamese (Windows-1258)"), Enc { e: WINDOWS_1258, bom: false }), (key("Thai (Windows-874)"), Enc { e: WINDOWS_874, bom: false }),
 ];
 impl Enc {
     pub fn name(self) -> &'static str { ENCODINGS.iter().find(|e| e.1 == self).map_or(self.e.name(), |e| e.0.split_once('(').map_or(e.0, |p| p.1.trim_end_matches(')'))) }
@@ -135,7 +136,7 @@ fn hex(b: &[u8], size: u64) -> Opened {
     let part = size > HEX || size > b.len() as u64;
     let mut s = String::with_capacity(b.len() * 5);
     for (i, r) in b.chunks(16).take(if part { 1 << 16 } else { usize::MAX }).enumerate() { s.push_str(&hex_row(i * 16, r)); s.push('\n'); }
-    if part { s.push_str("The rest is not shown.\n"); }
+    if part { s.push_str(tr("The rest is not shown.\n")); }
     Opened { buf: Buf::new(&s), enc: UTF8, eol: Eol::Lf, hex: true, lossy: part }
 }
 /// A huge file: several threads find the lines in it, and its text stays on disk.

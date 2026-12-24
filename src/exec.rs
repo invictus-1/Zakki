@@ -1,5 +1,6 @@
 //! Running programs on a file, with what they say in the lower half. Also macros that are kept, languages people made, and the tabs of Notepad++.
 //! Nothing here starts by itself: a program only runs when the person presses the keys or picks the command.
+use crate::words::{key, tr};
 use crate::{app::*, doc::{Doc, Sel}, enc, lang::{self, LANGS}, npp, os, problem_list::Problem, store, trouble};
 use std::{ffi::OsStr, fs, io::Read, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicUsize, Ordering::Relaxed}, mpsc::Sender, Arc}, thread, time::{Duration, Instant}};
 
@@ -72,6 +73,8 @@ fn hear(mut r: impl Read + Send + 'static, n: u64, s: Sender<Msg>, w: impl Fn() 
     })
 }
 
+/// The tab with what a program says.
+pub const OUTPUT: &str = key("Output");
 impl App {
     // ---- running ----
 
@@ -86,12 +89,12 @@ impl App {
         let (id, l) = (d.id, d.buf.line_of(d.main().h) + 1);
         if d.brief || line.trim().is_empty() { return; }
         if d.is_note() && d.path.is_none() { self.keep_tab(i, true); }
-        if self.doc().path.is_none() { self.say("Save the file first, then run it"); return self.run("save-as"); }
+        if self.doc().path.is_none() { self.say(tr("Save the file first, then run it")); return self.run("save-as"); }
         if (self.doc().dirty() || self.doc().gone) && !self.save(i) { return; }
         let d = self.doc();
         let (Some(p), key) = (d.path.clone(), LANGS[d.lang].id.to_string()) else { return };
         // The command prompt looks in the file's own folder first, so a python.bat beside a script would run in Python's place.
-        if line == usual(&key) { if let Some(f) = imposter(line, p.parent()) { return self.say(format!("This folder has its own “{f}”, which would run instead. Nothing was started.")); } }
+        if line == usual(&key) { if let Some(f) = imposter(line, p.parent()) { return self.say(fill!("This folder has its own “{f}”, which would run instead. Nothing was started.", f = f)); } }
         self.set.runs.retain(|r| r.0 != key);
         if line != usual(&key) { self.set.runs.push((key, line.into())); }
         self.set.save();
@@ -99,9 +102,9 @@ impl App {
         let text = fill_in(line, &p, l);
         let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
         let shell = |k: &str| { let mut c = Command::new(os::windows("System32\\cmd.exe")); c.raw_arg(format!("/S {k} \"{text}\"")).current_dir(&dir); c };
-        if own { if let Err(e) = shell("/K").creation_flags(NEW_WINDOW).spawn() { os::unopened(&e); self.say("It could not be started"); } return; }
+        if own { if let Err(e) = shell("/K").creation_flags(NEW_WINDOW).spawn() { os::unopened(&e); self.say(tr("It could not be started")); } return; }
         self.stop_run();
-        let mut c = match shell("/C").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() { Ok(c) => c, Err(e) => { os::unopened(&e); return self.say("It could not be started"); } };
+        let mut c = match shell("/C").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() { Ok(c) => c, Err(e) => { os::unopened(&e); return self.say(tr("It could not be started")); } };
         let (doc, n, waiting) = (self.output(&dir), crate::doc::fresh_id(), Arc::new(AtomicUsize::new(0)));
         self.ran = Some((line.into(), own, id));
         self.run = Some(Run { n, pid: c.id(), doc, rest: vec![], waiting: waiting.clone(), when: Instant::now() });
@@ -113,12 +116,12 @@ impl App {
     /// The tab for what programs say, in the lower half. It is emptied each time.
     fn output(&mut self, dir: &Path) -> u64 {
         self.compare_off();
-        let i = match self.tabs.iter().position(|t| t.d.brief && t.d.name == "Output") { Some(i) => i, None => { self.tabs.push(Tab { d: Doc::new(""), asleep: None }); self.tabs.len() - 1 } };
+        let i = match self.tabs.iter().position(|t| t.d.brief && crate::words::is(&t.d.name, OUTPUT)) { Some(i) => i, None => { self.tabs.push(Tab { d: Doc::new(""), asleep: None }); self.tabs.len() - 1 } };
         let d = &mut self.tabs[i].d;
         let id = d.id;
         *d = Doc::new("");
         d.base = vec![dir.into()];
-        (d.id, d.name, d.lang, d.auto, d.locked, d.brief, d.eol) = (id, "Output".into(), lang::by_id("log"), false, true, true, enc::Eol::Lf);
+        (d.id, d.name, d.lang, d.auto, d.locked, d.brief, d.eol) = (id, tr(OUTPUT).into(), lang::by_id("log"), false, true, true, enc::Eol::Lf);
         if self.doc().id != id { let new = self.split.is_none(); self.beside(i, true); if let (Some(s), true) = (&mut self.split, new) { (s.first, s.share) = (false, 0.68); } }
         id
     }
@@ -151,7 +154,7 @@ impl App {
         let mut s = plain(&rest);
         let open = self.find(self.run.as_ref().map_or(0, |r| r.doc)).is_some_and(|i| { let b = &self.tabs[i].d.buf; b.len() > 0 && b.byte(b.len() - 1) != b'\n' });
         if if s.is_empty() { open } else { !s.ends_with('\n') } { s.push('\n'); }
-        self.tell_out(&format!("{s}> {}\n", match code { Some(0) => format!("Finished in {t:.1} s"), Some(c) => format!("Ended with code {c} after {t:.1} s"), None => "Stopped".into() }));
+        self.tell_out(&format!("{s}> {}\n", match code { Some(0) => fill!("Finished in {t} s", t = crate::words::tenth(t as f64)), Some(c) => fill!("Ended with code {c} after {t} s", c = c, t = crate::words::tenth(t as f64)), None => tr("Stopped").into() }));
     }
     pub fn running(&self) -> bool { self.run.as_ref().is_some_and(|r| r.pid != 0) }
     /// Stops the program that was started here, and everything it started.
@@ -168,12 +171,12 @@ impl App {
         self.macros.push((n.clone(), self.steps.clone()));
         self.macros.sort_by_key(|m| m.0.to_lowercase());
         self.keep_macros();
-        self.say(format!("Macro “{n}” is kept"));
+        self.say(fill!("Macro “{n}” is kept", n = n));
     }
     /// Plays a kept macro, or lets go of it.
     pub fn use_macro(&mut self, n: &str, drop: bool) {
         let Some(i) = self.macros.iter().position(|m| m.0 == n) else { return };
-        if drop { self.macros.remove(i); self.keep_macros(); let id = format!("macro:{n}"); if self.set.keys.iter().any(|k| k.0 == id) { self.set.keys.retain(|k| k.0 != id); self.save_set(); } return self.say(format!("Macro “{n}” is gone")); }
+        if drop { self.macros.remove(i); self.keep_macros(); let id = format!("macro:{n}"); if self.set.keys.iter().any(|k| k.0 == id) { self.set.keys.retain(|k| k.0 != id); self.save_set(); } return self.say(fill!("Macro “{n}” is gone", n = n)); }
         if self.recording || self.playing { return; }
         self.steps = self.macros[i].1.clone();
         self.run("play");
@@ -191,7 +194,7 @@ impl App {
         let _ = fs::create_dir_all(App::langs_dir());
         if !p.exists() { let ext: String = n.to_lowercase().chars().filter(|c| c.is_alphanumeric()).take(8).collect(); let _ = fs::write(&p, npp::TEMPLATE.replace("NAME2", &ext).replace("NAME", &n).replace('\n', "\r\n")).map_err(|e| trouble::note(Problem::Save, &e)); }
         self.read_langs();
-        if self.open(&p) { let id = self.doc().id; self.tell("own-lang", id, false, format!("{n} is ready to use. Change its words and marks here, and save."), &[]); }
+        if self.open(&p) { let id = self.doc().id; self.tell("own-lang", id, false, fill!("{n} is ready to use. Change its words and marks here, and save.", n = n), &[]); }
     }
     /// Copies in language files made for Notepad++. Says how many could be used.
     pub fn take_langs(&mut self, v: &[PathBuf]) -> usize {
@@ -208,7 +211,7 @@ impl App {
     /// Opens what Notepad++ has open, with the text that was never saved there. Nothing of Notepad++ is changed.
     pub fn from_npp(&mut self) {
         self.hush("npp", 0);
-        let Some(dir) = npp::place() else { return self.say("There are no Notepad++ tabs on this PC") };
+        let Some(dir) = npp::place() else { return self.say(tr("There are no Notepad++ tabs on this PC")) };
         let f = npp::look(&dir);
         let langs = self.take_langs(&f.langs);
         let (mut n, mut own) = (0, 0);
@@ -235,11 +238,9 @@ impl App {
         self.set.save();
         self.after.push(After::Keep);
         let macros = self.npp_macros().0;
-        let s = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
-        let more = if own > 0 { format!(", {own} with unsaved text") } else { String::new() };
-        let also: Vec<String> = [(langs, "language file"), (macros, "macro")].into_iter().filter(|x| x.0 > 0).map(|x| s(x.0, x.1)).collect();
-        let more = if also.is_empty() { more } else { format!("{more}, with {}", also.join(" and ")) };
-        self.tell("npp", 0, false, format!("{} came over from Notepad++{more}. Nothing was changed there.", s(n, "tab")), &[]);
+        let some = |n: usize, s: String| if n > 0 { s } else { String::new() };
+        let text = crate::words::sentences(&[&count!("{n} tabs came over from Notepad++.", n), &some(own, count!("{n} of them have unsaved text.", own)), &some(langs, count!("{n} language files came over too.", langs)), &some(macros, count!("{n} macros came over too.", macros)), tr("Nothing was changed there.||in Notepad++")]);
+        self.tell("npp", 0, false, text, &[]);
     }
 }
 fn macro_file() -> PathBuf { os::home().join("macros.txt") }

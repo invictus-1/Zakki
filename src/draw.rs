@@ -1,4 +1,5 @@
 //! Draws the whole window, and notes where everything is for the mouse, the Tab key and screen readers.
+use crate::words::{self, tr, Lang};
 use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, store, trouble::{self, Keeper}, update, theme, view::Paper};
 use std::path::{Path, PathBuf};
 
@@ -10,9 +11,9 @@ use Look2::*;
 
 fn hue(c: u8) -> u32 { crate::more::HUES[(c as usize).clamp(1, 5) - 1].1 }
 use crate::bar::unsaved;
-fn help(dirty: bool, color: u8) -> String { let c = if color > 0 { crate::more::HUES[(color as usize).clamp(1, 5) - 1].0 } else { "" }; [c, if dirty { "Kept, not saved to its file" } else { "" }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ") }
-fn size(n: u64) -> String { if n >= 1 << 20 { format!("{:.1} MB", n as f64 / 1048576.0) } else { format!("{} KB", n.div_ceil(1024)) } }
-fn words(d: &crate::doc::Doc) -> String { let mut n = 0; let mut inside = false; d.buf.each(0..d.buf.len().min(4 << 20), |s| for c in s.chars() { if c.is_whitespace() { inside = false; } else if matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}') { n += 1; inside = false; } else if !inside { inside = c.is_alphanumeric(); n += inside as usize; } }); format!("{n} word{}", if n == 1 { "" } else { "s" }) }
+fn help(dirty: bool, color: u8) -> String { let c = if color > 0 { tr(crate::more::HUES[(color as usize).clamp(1, 5) - 1].0) } else { "" }; [c, if dirty { tr("Kept, not saved to its file") } else { "" }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ") }
+fn size(n: u64) -> String { if n >= 1 << 20 { fill!("{n} MB", n = crate::words::tenth(n as f64 / 1048576.0)) } else { fill!("{n} KB", n = n.div_ceil(1024)) } }
+fn counted(d: &crate::doc::Doc) -> String { let mut n = 0; let mut inside = false; d.buf.each(0..d.buf.len().min(4 << 20), |s| for c in s.chars() { if c.is_whitespace() { inside = false; } else if matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}') { n += 1; inside = false; } else if !inside { inside = c.is_alphanumeric(); n += inside as usize; } }); count!("{n} words", n) }
 
 impl App {
     // ---- small parts ----
@@ -177,7 +178,7 @@ impl App {
                 self.together();
                 let mut name = String::new();
                 self.with_other(|a, s, i| { s.view.draw(&mut a.cv, &mut a.tabs[i].d, r, &o, f.as_ref(), false, (-1, -1)); name = a.tabs[i].d.name.clone(); });
-                self.put(r, Act::Half, Role::Button, &format!("The other half: {name}"));
+                self.put(r, Act::Half, Role::Button, &fill!("The other half: {name}", name = name));
                 let hot = self.put(bar, Act::Divide, Role::Text, "") || matches!(self.drag, Drag::Split(_));
                 self.cv.fill(bar, if hot { t.line_strong } else { t.line });
             }
@@ -193,7 +194,7 @@ impl App {
             let (name, note) = (d.name.clone(), d.is_note());
             let value = if access::listening() { let d = self.doc(); Some(d.buf.slice(0..d.buf.floor(200_000.min(d.buf.len())))) } else { Some(String::new()) };
             let n = self.last();
-            n.name = format!("{name}, {}", if note { "note" } else { "text" });
+            n.name = if note { fill!("{name}, note", name = name) } else { fill!("{name}, text", name = name) };
             n.value = value;
             for (r, a) in [(self.view.gutter, Act::Gutter), (self.view.map, Act::Map), (self.view.bar, Act::Bar)] { if r.w > 0 { self.put(r, a, Role::Text, ""); } }
             self.draw_grips(all);
@@ -226,12 +227,12 @@ impl App {
         self.cv.fill(R::new(h.x, h.bottom() - 1, h.w, 1), t.line);
         if !other { self.cv.fill(R::new(h.x, h.bottom() - self.cv.px(2.0), h.w, self.cv.px(2.0)), t.accent); }
         let b = h.tail(self.cv.px(26.0)).mid(self.cv.px(20.0), self.cv.px(20.0));
-        self.icon_btn(b, path::CLOSE, 12.0, if other { "Close the other half" } else { "Close this half" }, Act::HalfShut(other), false, false);
+        self.icon_btn(b, path::CLOSE, 12.0, if other { tr("Close the other half") } else { tr("Close this half") }, Act::HalfShut(other), false, false);
         h.lead(self.cv.px(10.0));
         let n = self.cv.px(13.0);
         let c = h.lead(n + self.cv.px(6.0));
         self.cv.icon(icon(l), c.x, h.y + (h.h - n) / 2, n, if other { t.ink_faint } else { t.accent_ink });
-        self.cv.text(if other { CAPTION } else { CAP_STRONG }, h, if other { t.ink_muted } else { t.ink }, &if dirty { format!("{name}, not saved") } else { name });
+        self.cv.text(if other { CAPTION } else { CAP_STRONG }, h, if other { t.ink_muted } else { t.ink }, &if dirty { fill!("{name}, not saved", name = name) } else { name });
     }
     /// What the function expects, above the caret. The part being written is strong and has a line under it.
     fn draw_hint(&mut self, pane: R) {
@@ -269,7 +270,7 @@ impl App {
         let t = self.cv.th();
         let (h, n) = (self.cv.px(24.0), w.list.len().min(8));
         let from = w.sel.saturating_sub(n - 1);
-        let hint = if w.moved { "Tab or Enter" } else { "Tab" };
+        let hint = if w.moved { tr("Tab or Enter") } else { tr("Tab") };
         let wide = w.list.iter().skip(from).take(n).map(|s| self.cv.width(SMALL_CODE, s)).max().unwrap_or(0) + self.cv.width(KEY, hint) + self.cv.px(44.0);
         let wide = wide.clamp(self.cv.px(150.0), self.cv.px(420.0)).min(pane.w);
         let tall = n as i32 * h + self.cv.px(8.0);
@@ -299,14 +300,14 @@ impl App {
         if let Some(s) = self.stick.clone() { return self.draw_stick(top, all, hue(s.hue)); }
         let foot = all.foot(self.cv.px(26.0));
         let (n, i) = (self.cv.px(30.0), self.cur);
-        for (icon, name, act, on) in [(path::CLOSE, "Close and keep (Esc)", Act::Close, false), (path::PIN, "Keep on top", Act::Set("pin"), self.set.top)] { let b = top.tail(self.cv.px(34.0)).mid(n, n); self.icon_btn(b, icon, 14.0, name, act, on, false); }
+        for (icon, name, act, on) in [(path::CLOSE, tr("Close and keep (Esc)"), Act::Close, false), (path::PIN, tr("Keep on top"), Act::Set("pin"), self.set.top)] { let b = top.tail(self.cv.px(34.0)).mid(n, n); self.icon_btn(b, icon, 14.0, name, act, on, false); }
         top.lead(self.cv.px(12.0));
         let k = top.lead(self.cv.px(36.0));
         self.cv.text(Font { px: 14.0, ..DISPLAY }, k, t.accent_ink, "雑記");
-        self.cv.text(CAPTION, top, t.ink_muted, "Quick note");
+        self.cv.text(CAPTION, top, t.ink_muted, tr("Quick note"));
         let o = crate::view::Opts { map: false, numbers: false, ..self.opts() };
         self.view.draw(&mut self.cv, &mut self.tabs[i].d, all, &o, None, self.lit, self.hover);
-        self.put(all, Act::Page, Role::Edit, "Quick note");
+        self.put(all, Act::Page, Role::Edit, tr("Quick note"));
         let d = self.doc();
         let (value, some) = (d.buf.slice(0..d.buf.floor(200_000.min(d.buf.len()))), d.buf.len() > 0);
         self.last().value = Some(value);
@@ -318,13 +319,13 @@ impl App {
         f.tail(self.cv.px(12.0));
         let said = self.said.as_ref().map(|s| s.0.clone());
         let esc = f.tail(self.cv.width(CAPTION, "Esc") + self.cv.px(10.0));
-        let mut line = said.as_deref().unwrap_or(if some { "Goes to your Inbox when you close it" } else { "Goes to your Inbox" });
+        let mut line = said.as_deref().unwrap_or(if some { tr("Goes to your Inbox when you close it") } else { tr("Goes to your Inbox") });
         if self.cv.width(CAPTION, line) > f.w {
             // The friendlier words first, the shortest when even those would run under Esc (Phosphor's wide letters).
-            let short: &[&str] = match said.as_deref() {
-                Some("The inbox could not be written. Try again.") => &["Inbox not saved. Try again.", "Not saved. Try again."],
-                None => &["Goes to Inbox on close", "To Inbox on close"],
-                _ => &[],
+            let short = match said.as_deref() {
+                Some(s) if crate::words::is(s, "The inbox could not be written. Try again.") => vec![tr("Inbox not saved. Try again."), tr("Not saved. Try again.")],
+                None => vec![tr("Goes to Inbox on close"), tr("To Inbox on close")],
+                _ => vec![],
             };
             line = short.iter().copied().find(|s| self.cv.width(CAPTION, s) <= f.w).or(short.last().copied()).unwrap_or(line);
         }
@@ -341,7 +342,7 @@ impl App {
         self.cv.tint(top, c, 70);
         self.cv.fill(R::new(top.x, top.y, top.w, self.cv.px(3.0)), c);
         let on = self.set.top;
-        for (icon, name, act, on) in [(path::CLOSE, "Take it off the desktop", Act::Do("stick-off"), false), (path::PIN, "Keep on top", Act::Set("pin"), on), (path::PALETTE, "Another colour", Act::Do("stick-hue"), false), (path::MAX, "Open in Zakki", Act::Do("stick-open"), false)] { let z = top.tail(b + self.cv.px(2.0)).mid(b, b); let z = R::new(z.x, z.y + self.cv.px(1.0), b, b); self.icon_btn(z, icon, 13.0, name, act, on, false); }
+        for (icon, name, act, on) in [(path::CLOSE, tr("Take it off the desktop"), Act::Do("stick-off"), false), (path::PIN, tr("Keep on top"), Act::Set("pin"), on), (path::PALETTE, tr("Another colour"), Act::Do("stick-hue"), false), (path::MAX, tr("Open in Zakki"), Act::Do("stick-open"), false)] { let z = top.tail(b + self.cv.px(2.0)).mid(b, b); let z = R::new(z.x, z.y + self.cv.px(1.0), b, b); self.icon_btn(z, icon, 13.0, name, act, on, false); }
         top.lead(self.cv.px(10.0));
         let name = self.doc().name.clone();
         self.cv.text(CAP_STRONG, top, t.ink, &name);
@@ -377,7 +378,7 @@ impl App {
         self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
         let w = self.cv.px(42.0);
         if !self.full {
-            for (i, (icon, act, name)) in [(path::CLOSE, Act::Close, "Close"), (if self.maximized { path::RESTORE } else { path::MAX }, Act::Max, if self.maximized { "Restore" } else { "Maximize" }), (path::MIN, Act::Min, "Minimize")].into_iter().enumerate() {
+            for (i, (icon, act, name)) in [(path::CLOSE, Act::Close, tr("Close")), (if self.maximized { path::RESTORE } else { path::MAX }, Act::Max, if self.maximized { tr("Restore") } else { tr("Maximize") }), (path::MIN, Act::Min, tr("Minimize"))].into_iter().enumerate() {
                 let b = r.tail(w);
                 let b = R::new(b.x, b.y, b.w, b.h - 1);
                 let hot = self.put(b, act, Role::Button, name);
@@ -392,8 +393,8 @@ impl App {
         let open = match &self.over { Over::Menu { name, .. } => !matches!(*name, "tab" | "page" | "note" | "stick" | "day" | "remind" | "marks" | "text-more"), _ => false };
         let dot = !self.offer && matches!(self.up, Up::Out | Up::Getting(_) | Up::Ready(_));
         let tip = |a: &App, id: &str, name: &str| { let k = a.keys_of(id); if k.is_empty() { name.to_string() } else { format!("{name} ({k})") } };
-        let (go, side) = (tip(self, "go", "Go to a note or file"), tip(self, "side", "Sidebar"));
-        for (icon, name, act, on) in [(path::SETTINGS, "Settings (Ctrl+,)", Act::Do("settings"), matches!(self.over, Over::Settings)), (path::MENU, "Menu", Act::Menu("main"), open), (path::SEARCH, go.as_str(), Act::Do("go"), false)] {
+        let (go, side) = (tip(self, "go", tr("Go to a note or file")), tip(self, "side", tr("Sidebar")));
+        for (icon, name, act, on) in [(path::SETTINGS, tr("Settings (Ctrl+,)"), Act::Do("settings"), matches!(self.over, Over::Settings)), (path::MENU, tr("Menu"), Act::Menu("main"), open), (path::SEARCH, go.as_str(), Act::Do("go"), false)] {
             let q = r.tail(b + self.cv.px(2.0)).mid(b, b);
             self.icon_btn(q, icon, 16.0, name, act, on, false);
             if dot && icon == path::SETTINGS { let n = self.cv.px(8.0); self.cv.round(R::new(q.right() - n - 2, q.y + 3, n, n), n as f32, t.accent); }
@@ -407,7 +408,7 @@ impl App {
         // In the sidebar they have all the room they want.
         if self.tabs_aside() {
             let q = r.tail(b + self.cv.px(6.0)).mid(b, b);
-            self.icon_btn(q, path::PLUS, 16.0, "New note (Ctrl+N)", Act::Do("new"), false, false);
+            self.icon_btn(q, path::PLUS, 16.0, tr("New note (Ctrl+N)"), Act::Do("new"), false, false);
             let name = self.doc().name.clone();
             self.cv.text_c(STRONG, r, t.ink_muted, &name);
             return;
@@ -449,7 +450,7 @@ impl App {
             let m = self.cv.px(12.0);
             let over = x.has(self.hover.0, self.hover.1);
             if pinned { let z = x.mid(m, m); self.cv.icon(path::PIN, z.x, z.y, m, t.ink_muted); }
-            else if hot && matches!(self.over, Over::None) || on && !dirty { self.put(x.and(strip), Act::Shut(id), Role::Button, &format!("Close {name}")); if over { let rad = self.cv.ch().r; self.cv.round(x, rad, if on { t.surface_raised } else { t.line }); } let z = x.mid(m, m); self.cv.icon(path::CLOSE, z.x, z.y, m, if over { t.ink } else { t.ink_muted }); }
+            else if hot && matches!(self.over, Over::None) || on && !dirty { self.put(x.and(strip), Act::Shut(id), Role::Button, &fill!("Close {name}", name = name)); if over { let rad = self.cv.ch().r; self.cv.round(x, rad, if on { t.surface_raised } else { t.line }); } let z = x.mid(m, m); self.cv.icon(path::CLOSE, z.x, z.y, m, if over { t.ink } else { t.ink_muted }); }
             else if dirty { let k = self.cv.px(8.0); self.cv.round(x.mid(k, k), k as f32, t.warn); }
             // Nothing at the end, so the name may have that room.
             else { q = whole; q.tail(self.cv.px(6.0)); }
@@ -458,7 +459,7 @@ impl App {
         }
         self.cv.unclip(old);
         let q = R::new(strip.right() + self.cv.px(3.0), r.y, b, r.h).mid(b, b);
-        self.icon_btn(q, path::PLUS, 16.0, "New note (Ctrl+N)", Act::Do("new"), false, false);
+        self.icon_btn(q, path::PLUS, 16.0, tr("New note (Ctrl+N)"), Act::Do("new"), false, false);
     }
     fn draw_side(&mut self, r: R) {
         let t = self.cv.th();
@@ -467,9 +468,9 @@ impl App {
         let mut q = R::new(r.x, r.y, r.w - 1, r.h).inset(self.cv.px(8.0));
         let p = self.set.panel;
         let s = q.top(self.cv.px(28.0));
-        self.seg(s, &[(path::NOTE, "Notes", Act::Panel(0), p == 0), (path::FOLDER, "Folder", Act::Panel(1), p == 1), (path::OUTLINE, "Outline", Act::Panel(2), p == 2), (path::MENU, "Tabs", Act::Panel(3), p == 3), (path::TASKS, "Open tasks", Act::Panel(4), p == 4), (path::DAYS, "Calendar", Act::Panel(5), p == 5)]);
+        self.seg(s, &[(path::NOTE, tr("Notes"), Act::Panel(0), p == 0), (path::FOLDER, tr("Folder"), Act::Panel(1), p == 1), (path::OUTLINE, tr("Outline"), Act::Panel(2), p == 2), (path::MENU, tr("Tabs"), Act::Panel(3), p == 3), (path::TASKS, tr("Open tasks"), Act::Panel(4), p == 4), (path::DAYS, tr("Calendar"), Act::Panel(5), p == 5)]);
         q.top(self.cv.px(8.0));
-        if p < 2 { let f = q.top(self.cv.px(28.0)); self.field(f, Focus::Side, if p == 0 { "Search notes" } else { "Find a file" }, path::SEARCH); q.top(self.cv.px(6.0)); }
+        if p < 2 { let f = q.top(self.cv.px(28.0)); self.field(f, Focus::Side, if p == 0 { tr("Search notes") } else { tr("Find a file") }, path::SEARCH); q.top(self.cv.px(6.0)); }
         q.h += self.cv.px(8.0);
         let cur = self.doc().path.clone();
         let ask = self.fields[Focus::Side as usize].s.trim().to_lowercase();
@@ -499,10 +500,10 @@ impl App {
                     if *pin { let m = self.cv.px(12.0); self.cv.icon(path::PIN, e.right() - m, e.y + (e.h - m) / 2, m, t.ink_muted); } else { self.cv.text_r(CAPTION, e, t.ink_muted, &when); }
                     if shut { let m = self.cv.px(12.0); let z = one.lead(m + self.cv.px(5.0)); self.cv.icon(path::LOCK, z.x, one.y + (one.h - m) / 2, m, t.ink_muted); }
                     self.cv.text(STRONG, one, t.ink, &n.title);
-                    self.cv.text(CAPTION, x, t.ink_muted, if n.line.is_empty() { "No other text" } else { &n.line });
+                    self.cv.text(CAPTION, x, t.ink_muted, if n.line.is_empty() { tr("No other text") } else { &n.line });
                     self.ringed(b, &a);
                 }
-                if v.is_empty() { let s = if self.notes.is_empty() { "Your notes show up here. Press Ctrl+N and write one.".to_string() } else { format!("No note contains “{ask}”.") }; self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(8.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, &s); }
+                if v.is_empty() { let s = if self.notes.is_empty() { tr("Your notes show up here. Press Ctrl+N and write one.").to_string() } else { fill!("No note contains “{ask}”.", ask = ask) }; self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(8.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, &s); }
             }
             1 => {
                 let mut rows: Vec<(usize, PathBuf, bool)> = vec![];
@@ -529,13 +530,13 @@ impl App {
                     let l = crate::lang::by_file(&name, "").unwrap_or(1);
                     let sign = if *dir { if self.open_dirs.contains(p) { path::DOWN } else { path::RIGHT } } else { icon(l) };
                     self.cv.icon(sign, ic.x, b.y + (b.h - n) / 2, n, t.ink_faint);
-                    if *deep == 0 && *dir { let k = x.tail(h); if b.and(q).has(self.hover.0, self.hover.1) { self.icon_btn(k.inset(self.cv.px(3.0)).and(q), path::CLOSE, 12.0, "Take this folder off the list", Act::DropFolder(p.clone()), false, false); } }
+                    if *deep == 0 && *dir { let k = x.tail(h); if b.and(q).has(self.hover.0, self.hover.1) { self.icon_btn(k.inset(self.cv.px(3.0)).and(q), path::CLOSE, 12.0, tr("Take this folder off the list"), Act::DropFolder(p.clone()), false, false); } }
                     x.tail(self.cv.px(4.0));
                     self.cv.text(if *deep == 0 && *dir { STRONG } else { BODY }, x, if *dir { t.ink } else { t.ink_muted }, &name);
                     self.ringed(b, &a);
                 }
                 let b = R::new(q.x, y + rows.len() as i32 * h + self.cv.px(6.0), q.w, h);
-                if rows.is_empty() && self.set.folder.is_some() { self.cv.text(CAPTION, b, t.ink_muted, "No file has that name."); } else { self.button(b, if self.set.folder.is_some() { "Open another folder" } else { "Open a folder" }, Act::Do("open-folder"), Ghost, false); if self.set.folder.is_some() { self.button(R::new(b.x, b.y + h, b.w, h), "Add a folder", Act::Do("add-folder"), Ghost, false); } }
+                if rows.is_empty() && self.set.folder.is_some() { self.cv.text(CAPTION, b, t.ink_muted, tr("No file has that name.")); } else { self.button(b, if self.set.folder.is_some() { tr("Open another folder") } else { tr("Open a folder") }, Act::Do("open-folder"), Ghost, false); if self.set.folder.is_some() { self.button(R::new(b.x, b.y + h, b.w, h), tr("Add a folder"), Act::Do("add-folder"), Ghost, false); } }
             }
             3 => {
                 let h = self.cv.px(30.0);
@@ -560,7 +561,7 @@ impl App {
                     x.tail(self.cv.px(6.0));
                     let e = x.tail(self.cv.px(24.0)).mid(self.cv.px(20.0), self.cv.px(20.0));
                     if pinned { let z = e.mid(self.cv.px(12.0), self.cv.px(12.0)); self.cv.icon(path::PIN, z.x, z.y, z.w, t.ink_muted); }
-                    else if hot && matches!(self.over, Over::None) { self.icon_btn(e.and(q), path::CLOSE, 12.0, &format!("Close {name}"), Act::Shut(id), false, false); }
+                    else if hot && matches!(self.over, Over::None) { self.icon_btn(e.and(q), path::CLOSE, 12.0, &fill!("Close {name}", name = name), Act::Shut(id), false, false); }
                     else if dirty { let k = self.cv.px(8.0); self.cv.round(e.mid(k, k), k as f32, t.warn); }
                     self.cv.text(if on { STRONG } else { BODY }, x, if on { t.ink } else { t.ink_muted }, &name);
                     self.ringed(b, &Act::Tab(id));
@@ -568,12 +569,12 @@ impl App {
             }
             4 => {
                 let off = !self.doc().dresses() || self.doc().locked || self.doc().ro || self.doc().part;
-                let label = format!("In {}", self.doc().name);
+                let label = fill!("In {name}", name = self.doc().name);
                 self.cv.text(CAPTION, q.top(self.cv.px(21.0)), t.ink_muted, &label);
                 let h = self.cv.px(29.0);
                 let mut row = q.top(h);
-                let a = self.button_w("Clear finished");
-                let b = self.button_w("Restore");
+                let a = self.button_w(tr("Clear finished"));
+                let b = self.button_w(tr("Restore||finished tasks"));
                 let first = if row.w >= a + b + self.cv.px(4.0) { row.lead(a) } else { let wide = row; row = q.top(h); wide };
                 // Each is grey with nothing to do: no ticked task, or nothing archived. Worked out once for each change.
                 let (id, rev) = (self.doc().id, self.doc().rev);
@@ -581,8 +582,8 @@ impl App {
                     let (text, nl) = (self.doc().buf.all(), self.doc().eol.str());
                     self.finished = (id, rev, crate::notes::finished_tasks(&text, nl, false).is_ok(), crate::notes::finished_tasks(&text, nl, true).is_ok());
                 }
-                self.button(first, "Clear finished", Act::Do("clear-finished"), Plain, off || !self.finished.2);
-                self.button(row, "Restore", Act::Do("restore-finished"), Ghost, off || !self.finished.3);
+                self.button(first, tr("Clear finished"), Act::Do("clear-finished"), Plain, off || !self.finished.2);
+                self.button(row, tr("Restore||finished tasks"), Act::Do("restore-finished"), Ghost, off || !self.finished.3);
                 q.top(self.cv.px(8.0));
                 let v = self.tasks();
                 let now = crate::day::now();
@@ -596,7 +597,7 @@ impl App {
                     let a = Act::At(p.clone(), *l);
                     let hot = self.put(b.and(q), a.clone(), Role::Row, &text);
                     let late = due.is_some_and(|d| d < now);
-                    let when = due.map(|d| format!("{}{}", if late { "Was due " } else { "" }, crate::day::say(d, now)));
+                    let when = due.map(|d| { let s = crate::day::say(d, now); if late { fill!("Was due {when}||a time, such as: Yesterday 9:00", when = s) } else { s } });
                     self.last().help = format!("{note}{}", when.as_ref().map_or(String::new(), |w| format!(", {w}")));
                     self.row_back(b, false, hot, t.second);
                     let mut x = b.inset(self.cv.px(6.0));
@@ -604,7 +605,7 @@ impl App {
                     let n = self.cv.px(16.0);
                     let c = R::new(k.x + self.cv.px(2.0), b.y + self.cv.px(6.0), n, n);
                     let tick = Act::Tick(p.clone(), *l, s.clone());
-                    let on = self.put(R::new(b.x, b.y, self.cv.px(30.0), b.h).and(q), tick.clone(), Role::Button, &format!("Done: {text}"));
+                    let on = self.put(R::new(b.x, b.y, self.cv.px(30.0), b.h).and(q), tick.clone(), Role::Button, &fill!("Done: {text}", text = text));
                     let rad = self.cv.ch().r.min(4.0);
                     self.cv.boxed(c, rad, t.page, if on { t.accent } else { t.line_strong }, 2.0);
                     if on { let m = c.mid(self.cv.px(10.0), self.cv.px(10.0)); self.cv.icon(path::CHECK, m.x, m.y, m.w, t.accent_ink); }
@@ -616,7 +617,7 @@ impl App {
                     self.ringed(b, &a);
                     self.ringed(c, &tick);
                 }
-                if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, "No open tasks. Alt+T in a note makes one. Write @tomorrow 9:00 in it to be reminded."); }
+                if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, tr("No open tasks. Alt+T in a note makes one. Write @tomorrow 9:00 in it to be reminded.")); }
             }
             5 => self.draw_days(q),
             2 if LANGS[self.doc().lang].id == "json" => self.draw_tree(q),
@@ -642,7 +643,7 @@ impl App {
                     self.cv.text(if *deep == 0 { STRONG } else { BODY }, x, t.ink, name);
                     self.ringed(b, &a);
                 }
-                if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, "No headings or functions in this file."); }
+                if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, tr("No headings or functions in this file.")); }
             }
         }
         self.roll_bar(0);
@@ -670,7 +671,7 @@ impl App {
             let c = x.lead(self.cv.px(18.0));
             if n.more {
                 let open = self.is_open(n);
-                let on = self.put(c.and(q), fold.clone(), Role::Button, &format!("{} {}", if open { "Close" } else { "Open" }, n.key));
+                let on = self.put(c.and(q), fold.clone(), Role::Button, &if open { fill!("Close {name}", name = n.key) } else { fill!("Open {name}", name = n.key) });
                 let z = self.cv.px(12.0);
                 self.cv.icon(if open { path::DOWN } else { path::RIGHT }, c.x + (c.w - z) / 2, c.y + (h - z) / 2, z, if on { t.accent_ink } else { t.ink_muted });
                 self.ringed(c, &fold);
@@ -681,7 +682,7 @@ impl App {
             if x.w > self.cv.px(16.0) { self.cv.text(CAPTION, x, if n.more || n.value.ends_with(" names") || n.value.ends_with(" items") { t.ink_faint } else { t.second }, &n.value); }
             self.ringed(b, &a);
         }
-        if rows.is_empty() { let s = if self.doc().buf.len() > 8 << 20 { "This file is too big to show as a tree." } else { "Nothing to show as a tree yet." }; self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, s); }
+        if rows.is_empty() { let s = if self.doc().buf.len() > 8 << 20 { tr("This file is too big to show as a tree.") } else { tr("Nothing to show as a tree yet.") }; self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y + self.cv.px(4.0), q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, s); }
     }
     /// A month. Days with a note have a line under them, days with a reminder a dot.
     fn draw_days(&mut self, mut q: R) {
@@ -693,14 +694,14 @@ impl App {
         let start = day::number(y, m, 1);
         let mut h = q.top(self.cv.px(30.0));
         let b = self.cv.px(28.0);
-        for (icon, name, by) in [(path::RIGHT, "Next month", 1), (path::LEFT, "Last month", -1)] { let z = h.tail(b); self.icon_btn(z.mid(b, b), icon, 14.0, name, Act::Month(by), false, false); }
-        if self.month != 0 { let w = self.button_w("Today"); let z = h.tail(w); self.button(R::new(z.x, z.y + 1, z.w, b), "Today", Act::Month(0), Ghost, false); }
+        for (icon, name, by) in [(path::RIGHT, tr("Next month"), 1), (path::LEFT, tr("Last month"), -1)] { let z = h.tail(b); self.icon_btn(z.mid(b, b), icon, 14.0, name, Act::Month(by), false, false); }
+        if self.month != 0 { let w = self.button_w(tr("Today")); let z = h.tail(w); self.button(R::new(z.x, z.y + 1, z.w, b), tr("Today"), Act::Month(0), Ghost, false); }
         h.lead(self.cv.px(4.0));
-        self.cv.text(STRONG, h, t.ink, &day::words(start, "MMMM yyyy"));
+        self.cv.text(STRONG, h, t.ink, &day::said(start, tr("MMMM yyyy||a date as Windows writes it: month and year")));
         let (w, first) = (q.w / 7, day::first());
         let high = w.min(self.cv.px(40.0));
         let mut n = q.top(self.cv.px(22.0));
-        for k in 0..7 { let z = n.lead(w); self.cv.text_c(CAPTION, z, t.ink_muted, &day::words(4 + first + k, "ddd").chars().take(2).collect::<String>()); }
+        for k in 0..7 { let z = n.lead(w); self.cv.text_c(CAPTION, z, t.ink_muted, &day::said(4 + first + k, "ddd").chars().take(2).collect::<String>()); }
         let have: std::collections::HashSet<String> = self.notes.iter().map(|n| n.title.to_lowercase()).collect();
         let lead = (day::weekday(start) - first).rem_euclid(7);
         let open = self.doc().name.to_lowercase();
@@ -713,7 +714,7 @@ impl App {
             let due = self.due.iter().filter(|x| x.at.div_euclid(day::DAY) == d).count();
             let a = Act::Day(d);
             let hot = self.put(z, a.clone(), Role::Button, &title);
-            self.last().help = [if d == today { "Today" } else { "" }, if note { "Has a note" } else { "" }, if due > 0 { "Has a reminder" } else { "" }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+            self.last().help = [if d == today { tr("Today") } else { "" }, if note { tr("Has a note") } else { "" }, if due > 0 { tr("Has a reminder") } else { "" }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
             let rad = self.cv.ch().r;
             if open == title.to_lowercase() { self.cv.round(z, rad, t.accent_soft); } else if hot { self.cv.round(z, rad, t.surface_raised); }
             if d == today { self.cv.ring(z, rad, t.accent, 1.5); }
@@ -727,7 +728,7 @@ impl App {
         // What comes next, under the month.
         let now = day::now();
         let v: Vec<day::Due> = day::coming(&self.due, now).into_iter().take(20).collect();
-        if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y, q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, "Click a day to open its note. Right-click it to add a note, a task or a reminder. Write @tomorrow 9:00 in any note to be reminded."); return; }
+        if v.is_empty() { self.cv.words(CAPTION, R::new(q.x + self.cv.px(4.0), q.y, q.w - self.cv.px(8.0), q.h), t.ink_muted, 17.0, tr("Click a day to open its note. Right-click it to add a note, a task or a reminder. Write @tomorrow 9:00 in any note to be reminded.")); return; }
         for d in v {
             if q.h < self.cv.px(42.0) { break; }
             let b = q.top(self.cv.px(42.0));
@@ -745,7 +746,7 @@ impl App {
             self.cv.text(CAP_STRONG, one, t.second, &when);
             self.cv.text(BODY, x, t.ink, &text);
             self.ringed(b, &a);
-            self.icon_btn(shut, path::CLOSE, 12.0, "Remove this reminder", Act::Unremind(d.path.clone(), d.line.clone()), false, false);
+            self.icon_btn(shut, path::CLOSE, 12.0, tr("Remove this reminder"), Act::Unremind(d.path.clone(), d.line.clone()), false, false);
         }
     }
     /// The list in the sidebar stands in for the tabs on top, as long as it can be seen.
@@ -778,7 +779,7 @@ impl App {
             self.cv.icon(if warn { path::WARN } else { path::INFO }, i.x + self.cv.px(14.0), r.y + self.cv.px(10.0), k, if warn { t.warn } else { t.second });
             let x = r.tail(self.cv.px(34.0));
             let s = self.cv.px(24.0);
-            self.icon_btn(R::new(x.x, r.y + self.cv.px(6.0), s, s), path::CLOSE, 14.0, "Dismiss", Act::Hush(n), false, false);
+            self.icon_btn(R::new(x.x, r.y + self.cv.px(6.0), s, s), path::CLOSE, 14.0, tr("Dismiss"), Act::Hush(n), false, false);
             for (label, cmd) in buttons.iter().rev() { let w = self.button_w(label); let b = r.tail(w + self.cv.px(4.0)); self.button(R::new(b.x, r.y + self.cv.px(5.0), w, self.cv.px(26.0)), label, Act::Do(cmd), Ghost, false); }
             self.cv.words(BODY, R::new(r.x, r.y + self.cv.px(9.0), r.w, r.h), t.ink, 18.0, &text);
             let mut node = Node::new(access::id((n, "notice")), Role::Text, text, r);
@@ -801,38 +802,38 @@ impl App {
         let hits = self.search.hits.len();
         let m = self.doc().main().range();
         let at = self.search.hits.binary_search_by_key(&m.start, |r| r.start).ok().filter(|i| self.search.hits[*i] == m);
-        let count = if self.query().is_empty() { String::new() } else if self.search.bad { "Not a pattern".into() } else if self.search.busy { "Counting".into() } else if hits == 0 { "No matches".into() } else { format!("{} of {}", at.map_or("–".into(), |a| (a + 1).to_string()), if hits >= crate::find::MOST { format!("{hits}+") } else { hits.to_string() }) };
-        for (icon, name, act, dead) in [(path::CLOSE, "Close (Esc)", "find-off", false), (path::DOWN, "Next (F3)", "next", hits == 0), (path::UP, "Previous (Shift+F3)", "prev", hits == 0)] { let x = r.tail(row); self.icon_btn(x.inset(1), icon, 15.0, name, Act::Do(act), false, dead); }
+        let count = if self.query().is_empty() { String::new() } else if self.search.bad { tr("Not a pattern").into() } else if self.search.busy { tr("Counting").into() } else if hits == 0 { tr("No matches").into() } else { fill!("{n} of {all}||which match, such as: 3 of 12", n = at.map_or("–".into(), |a| (a + 1).to_string()), all = if hits >= crate::find::MOST { format!("{hits}+") } else { hits.to_string() }) };
+        for (icon, name, act, dead) in [(path::CLOSE, tr("Close (Esc)"), "find-off", false), (path::DOWN, tr("Next (F3)"), "next", hits == 0), (path::UP, tr("Previous (Shift+F3)"), "prev", hits == 0)] { let x = r.tail(row); self.icon_btn(x.inset(1), icon, 15.0, name, Act::Do(act), false, dead); }
         let c = r.tail(self.cv.px(78.0));
         self.cv.text_r(CAPTION, R::new(c.x, c.y, c.w - self.cv.px(4.0), c.h), if hits == 0 { t.warn } else { t.ink_muted }, &count);
         let o = self.search.opt;
-        for (s, name, k, on) in [(".*", "Regular expression", 2, o.regex), ("“ab”", "Whole word", 1, o.word), ("Aa", "Match case", 0, o.case)] { let x = r.tail(self.cv.px(if k == 1 { 34.0 } else { 28.0 })); self.text_btn(x.inset(1), s, name, Act::Opt(k), on); }
+        for (s, name, k, on) in [(".*", tr("Regular expression"), 2, o.regex), ("“ab”", tr("Whole word"), 1, o.word), ("Aa", tr("Match case"), 0, o.case)] { let x = r.tail(self.cv.px(if k == 1 { 34.0 } else { 28.0 })); self.text_btn(x.inset(1), s, name, Act::Opt(k), on); }
         let x = r.lead(self.cv.px(22.0));
-        self.icon_btn(x.inset(0), if self.search.replace { path::DOWN } else { path::RIGHT }, 13.0, "Replace (Ctrl+H)", Act::Do("with"), false, false);
+        self.icon_btn(x.inset(0), if self.search.replace { path::DOWN } else { path::RIGHT }, 13.0, tr("Replace (Ctrl+H)"), Act::Do("with"), false, false);
         r.lead(self.cv.px(2.0));
         r.tail(self.cv.px(4.0));
-        self.field(r, Focus::Find, "Find", path::SEARCH);
+        self.field(r, Focus::Find, tr("Find"), path::SEARCH);
         if self.search.replace {
             q.top(gap);
             let mut r = q.top(row);
             r.lead(self.cv.px(24.0));
-            let label = if hits > 1 { format!("Replace all {hits}") } else { "Replace all".into() };
+            let label = if hits > 1 { fill!("Replace all {hits}", hits = hits) } else { tr("Replace all").into() };
             let w = self.button_w(&label);
             let x = r.tail(w);
             self.button(x, &label, Act::Do("swap-every"), Plain, hits == 0);
             r.tail(gap);
-            let w = self.button_w("Replace");
+            let w = self.button_w(tr("Replace"));
             let x = r.tail(w);
-            self.button(x, "Replace", Act::Do("swap-one"), Plain, hits == 0);
+            self.button(x, tr("Replace"), Act::Do("swap-one"), Plain, hits == 0);
             r.tail(gap);
-            self.field(r, Focus::With, "Replace with", path::REPLACE);
+            self.field(r, Focus::With, tr("Replace with"), path::REPLACE);
         }
         q.top(gap);
         let mut r = q.top(row);
         r.lead(self.cv.px(24.0));
         self.scopes(r);
     }
-    fn scopes(&mut self, r: R) { let s = if self.every.on { self.every.scope + 1 } else { 0 }; self.seg(r, &[("", "This file", Act::Scope(0), s == 0), ("", "Open tabs", Act::Scope(1), s == 1), ("", "All notes", Act::Scope(2), s == 2), ("", "Folder", Act::Scope(3), s == 3)]); }
+    fn scopes(&mut self, r: R) { let s = if self.every.on { self.every.scope + 1 } else { 0 }; self.seg(r, &[("", tr("This file"), Act::Scope(0), s == 0), ("", tr("Open tabs"), Act::Scope(1), s == 1), ("", tr("All notes"), Act::Scope(2), s == 2), ("", tr("Folder"), Act::Scope(3), s == 3)]); }
     fn draw_every(&mut self, pane: R) {
         let t = self.cv.th();
         self.cv.fill(pane, t.surface);
@@ -843,36 +844,36 @@ impl App {
         let (row, gap) = (self.cv.px(30.0), self.cv.px(8.0));
         let mut r = q.top(row);
         let x = r.tail(row);
-        self.icon_btn(x.inset(1), path::CLOSE, 15.0, "Close (Esc)", Act::Do("every-off"), false, false);
-        self.cv.text(TITLE, r, t.ink, "Find everywhere");
+        self.icon_btn(x.inset(1), path::CLOSE, 15.0, tr("Close (Esc)"), Act::Do("every-off"), false, false);
+        self.cv.text(TITLE, r, t.ink, tr("Find everywhere"));
         q.top(gap);
         let mut r = q.top(row);
-        let w = self.button_w("Find");
+        let w = self.button_w(tr("Find"));
         let x = r.tail(w);
-        self.button(x, "Find", Act::Scope(self.every.scope + 1), Main, self.query().is_empty());
+        self.button(x, tr("Find"), Act::Scope(self.every.scope + 1), Main, self.query().is_empty());
         r.tail(gap);
         let o = self.search.opt;
-        for (s, name, k, on) in [(".*", "Regular expression", 2, o.regex), ("“ab”", "Whole word", 1, o.word), ("Aa", "Match case", 0, o.case)] { let x = r.tail(self.cv.px(34.0)); self.text_btn(x.inset(1), s, name, Act::Opt(k), on); }
+        for (s, name, k, on) in [(".*", tr("Regular expression"), 2, o.regex), ("“ab”", tr("Whole word"), 1, o.word), ("Aa", tr("Match case"), 0, o.case)] { let x = r.tail(self.cv.px(34.0)); self.text_btn(x.inset(1), s, name, Act::Opt(k), on); }
         r.tail(self.cv.px(4.0));
-        self.field(r, Focus::Find, "Find", path::SEARCH);
+        self.field(r, Focus::Find, tr("Find"), path::SEARCH);
         q.top(gap);
         let mut r = q.top(row);
         let n: usize = self.every.hits.iter().map(|f| f.total).sum();
         let done = self.every.get.is_none() && self.every.asked == self.query();
-        let label = format!("Replace {n} in {} file{}", self.every.hits.len(), if self.every.hits.len() == 1 { "" } else { "s" });
+        let label = count!("Replace {total} in {n} files", self.every.hits.len(), total = n);
         let w = self.button_w(&label);
         let x = r.tail(w);
         self.button(x, &label, Act::Do("swap-files"), Plain, n == 0 || !done || self.every.many);
         r.tail(gap);
-        self.field(r, Focus::With, "Replace with", path::REPLACE);
+        self.field(r, Focus::With, tr("Replace with"), path::REPLACE);
         q.top(gap);
         let mut r = q.top(row);
-        if self.every.scope > 0 { let x = r.tail(self.cv.px(200.0).min(r.w / 3)); self.field(x, Focus::Mask, "Only files like *.rs", ""); r.tail(gap); }
+        if self.every.scope > 0 { let x = r.tail(self.cv.px(200.0).min(r.w / 3)); self.field(x, Focus::Mask, tr("Only files like *.rs"), ""); r.tail(gap); }
         self.scopes(r);
         q.top(gap);
         let c = q.top(self.cv.px(24.0));
-        let place = match self.every.scope { 0 => "open tabs".to_string(), 1 => "your notes".into(), _ => match &self.folders()[..] { [] => "a folder".into(), [f] => f.display().to_string(), v => format!("{} folders", v.len()) } };
-        let s = if self.search.bad { "This pattern is not finished".into() } else if self.every.asked.is_empty() { format!("Looks in {place}. Unsaved text counts too.") } else if self.every.get.is_some() { format!("Looking in {place}: {n} so far") } else if n == 0 { format!("“{}” is not in {place}. {} read.", self.every.asked, self.every.read) } else { format!("{n}{} in {} of {} files. Enter opens one, the arrows choose.", if self.every.many { " or more" } else { "" }, self.every.hits.len(), self.every.read) };
+        let place = match self.every.scope { 0 => tr("Open tabs").to_string(), 1 => tr("Your notes").into(), _ => match &self.folders()[..] { [] => tr("A folder").into(), [f] => f.display().to_string(), v => count!("{n} folders", v.len()) } };
+        let s = if self.search.bad { tr("This pattern is not finished").into() } else if self.every.asked.is_empty() { match self.every.scope { 0 => tr("Looks in open tabs. Unsaved text counts too.").into(), 1 => tr("Looks in your notes. Unsaved text counts too.").into(), _ => fill!("Looks in: {place}. Unsaved text counts too.", place = place) } } else if self.every.get.is_some() { fill!("Looking. {n} so far ({place})", place = place, n = n) } else if n == 0 { count!("“{asked}” was not found ({place}). {n} files read.", self.every.read, asked = self.every.asked, place = place) } else { crate::words::sentences(&[&if self.every.many { count!("{total} or more in {files} of {n} files.", self.every.read, total = n, files = self.every.hits.len()) } else { count!("{total} in {files} of {n} files.", self.every.read, total = n, files = self.every.hits.len()) }, tr("Enter opens one, the arrows choose.")]) };
         self.cv.text(CAPTION, c, t.ink_muted, &s);
         q.top(self.cv.px(4.0));
         // Only what is in sight is drawn, however long the list is.
@@ -894,7 +895,7 @@ impl App {
                 let name = tab.map_or(f.path.file_name().unwrap_or_default().to_string_lossy().into_owned(), |t| self.tabs[t].d.name.clone());
                 let dir = if f.path.starts_with("\\\\tab\\") { String::new() } else { f.path.parent().map_or(String::new(), |d| d.display().to_string()) };
                 let total = f.total.to_string();
-                let hot = self.put(b.and(q), Act::Found(i, usize::MAX), Role::Row, &format!("{name}, {total} matches"));
+                let hot = self.put(b.and(q), Act::Found(i, usize::MAX), Role::Row, &count!("{name}, {n} matches", f.total, name = name));
                 self.last().open = Some(!shut);
                 let rad = self.cv.ch().r;
                 if hot { self.cv.round(b, rad, t.surface_raised); }
@@ -903,7 +904,7 @@ impl App {
                 let ic = x.lead(self.cv.px(22.0));
                 self.cv.icon(if shut { path::RIGHT } else { path::DOWN }, ic.x + self.cv.px(4.0), b.y + (h - n) / 2, n, t.ink_muted);
                 let e = x.tail(h);
-                if hot { self.icon_btn(e.inset(self.cv.px(2.0)), path::CLOSE, 12.0, "Leave this file out", Act::Drop(i), false, false); }
+                if hot { self.icon_btn(e.inset(self.cv.px(2.0)), path::CLOSE, 12.0, tr("Leave this file out"), Act::Drop(i), false, false); }
                 let w = self.cv.width(CAP_STRONG, &total);
                 let e = x.tail(w + self.cv.px(10.0));
                 self.cv.text_r(CAP_STRONG, e, t.accent_ink, &total);
@@ -947,30 +948,31 @@ impl App {
         let d = self.doc();
         let code = !d.is_note();
         let m = d.main();
-        let saved = if d.shut { "Locked" } else if d.ro { "Read-only" } else if d.locked && (!d.hex || d.part) { "Shown only" } else if d.gone && d.disk.is_none() { "A new file" } else if d.path.is_none() { if d.buf.len() == 0 { "" } else if code { "Kept, not saved to a file" } else { "Saving" } } else if d.dirty() { if code || !d.path.as_ref().is_some_and(|p| store::in_notes(p)) { "Kept, not saved to its file" } else { "Saving" } } else { "Saved" };
+        let saved = if d.shut { tr("Locked") } else if d.ro { tr("Read-only") } else if d.locked && (!d.hex || d.part) { tr("Shown only") } else if d.gone && d.disk.is_none() { tr("A new file") } else if d.path.is_none() { if d.buf.len() == 0 { "" } else if code { tr("Kept, not saved to a file") } else { tr("Saving") } } else if d.dirty() { if code || !d.path.as_ref().is_some_and(|p| store::in_notes(p)) { tr("Kept, not saved to its file") } else { tr("Saving") } } else { tr("Saved") };
         let l = d.buf.line_of(m.h);
         let sel: usize = d.sels.iter().map(|s| s.range().len()).sum();
-        let place = if sel > 0 { let n = if sel < 1 << 20 { d.sels.iter().map(|s| d.buf.slice(s.range()).chars().filter(|c| *c != '\r').count()).sum() } else { sel }; format!("{n} selected{}", if d.sels.len() > 1 { format!(", {} carets", d.sels.len()) } else { String::new() }) } else if d.sels.len() > 1 { format!("{} carets", d.sels.len()) } else if code { let a = d.buf.line_start(l); let col = if m.h - a > 100_000 { m.h - a } else { d.buf.slice(a..m.h).chars().count() }; format!("Ln {}, Col {}", l + 1, col + 1) } else { if self.counted.0 != (d.id, d.rev) { self.counted = ((d.id, d.rev), words(&self.tabs[self.cur].d)); } self.counted.1.clone() };
+        let place = if sel > 0 { let n = if sel < 1 << 20 { d.sels.iter().map(|s| d.buf.slice(s.range()).chars().filter(|c| *c != '\r').count()).sum() } else { sel }; if d.sels.len() > 1 { count!("{chars} selected, {n} carets", d.sels.len(), chars = n) } else { fill!("{n} selected||characters", n = n) } } else if d.sels.len() > 1 { count!("{n} carets", d.sels.len()) } else if code { let a = d.buf.line_start(l); let col = if m.h - a > 100_000 { m.h - a } else { d.buf.slice(a..m.h).chars().count() }; fill!("Ln {line}, Col {col}||line and column, short", line = l + 1, col = col + 1) } else { if self.counted.0 != (d.id, d.rev) { self.counted = ((d.id, d.rev), counted(&self.tabs[self.cur].d)); } self.counted.1.clone() };
         let d = self.doc();
         let hex = d.hex;
-        let name = format!("{}{}", if hex { "Bytes" } else { LANGS[d.lang].name }, if d.detected { " (detected)" } else { "" });
-        let indent = if d.spaces { format!("{} spaces", d.tab) } else { format!("Tabs, {} wide", d.tab) };
-        let (eol, enc, over, warn) = (d.eol.name(), d.enc.name(), d.over, code && saved.starts_with("Kept"));
+        let name = if hex { tr("Bytes") } else { crate::lang::name(d.lang) };
+        let name = if d.detected { fill!("{name} (detected)", name = name) } else { name.to_string() };
+        let indent = if d.spaces { count!("{n} spaces", d.tab) } else { fill!("Tabs, {tab} wide", tab = d.tab) };
+        let (eol, enc, over, warn) = (d.eol.name(), d.enc.name(), d.over, code && (saved == tr("Kept, not saved to a file") || saved == tr("Kept, not saved to its file")));
         let said = self.said.as_ref().filter(|s| s.1.elapsed().as_secs() < 5).map(|s| s.0.clone());
         let mut q = R::new(r.x + self.cv.px(6.0), r.y + 1, r.w - self.cv.px(12.0), r.h - 1);
-        let mut right: Vec<(String, &'static str, &'static str)> = vec![(format!("{}%", (self.zoom * 100.0).round()), "normal", "Back to 100%")];
-        if !hex { right.push((enc.into(), "enc", "Change the encoding")); }
-        if code && !hex && q.w > self.cv.px(560.0) { right.push((eol.into(), "eol", "Change the line endings")); right.push((indent, "tabs", "Change the indent")); }
-        right.push((place, "line", "Go to line"));
-        if let Some((k, n)) = self.column() { right.push((if n.is_empty() { format!("Column {}", k + 1) } else { format!("Column {}: {n}", k + 1) }, "sheet-menu", "What can be done with this column")); }
+        let mut right: Vec<(String, &'static str, &'static str)> = vec![(format!("{}%", (self.zoom * 100.0).round()), "normal", tr("Back to 100%"))];
+        if !hex { right.push((enc.into(), "enc", tr("Change the encoding"))); }
+        if code && !hex && q.w > self.cv.px(560.0) { right.push((eol.into(), "eol", tr("Change the line endings"))); right.push((indent, "tabs", tr("Change the indent"))); }
+        right.push((place, "line", tr("Go to line")));
+        if let Some((k, n)) = self.column() { right.push((if n.is_empty() { fill!("Column {n}", n = k + 1) } else { fill!("Column {n}: {name}", n = k + 1, name = n) }, "sheet-menu", tr("What can be done with this column"))); }
         for (s, cmd, tip) in right { let w = self.cv.width(CAPTION, &s) + self.cv.px(16.0); let b = q.tail(w); let a = Act::Do(cmd); let hot = self.put(b, a.clone(), Role::Button, &format!("{tip}: {s}")); if hot { self.cv.fill(b, t.surface_raised); self.tips.push((b, tip.into())); } self.cv.text_c(CAPTION, b, t.ink_muted, &s); self.ringed(b, &a); }
-        if over { let w = self.cv.width(CAP_STRONG, "Overtype") + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("overtype"), Role::Button, "Overtype is on. Turn it off"); self.cv.text_c(CAP_STRONG, b, t.warn, "Overtype"); }
-        if self.recording { let w = self.cv.width(CAP_STRONG, "Recording") + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("record"), Role::Button, "Stop recording"); self.cv.text_c(CAP_STRONG, b, t.accent_ink, "Recording"); }
+        if over { let w = self.cv.width(CAP_STRONG, tr("Overtype")) + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("overtype"), Role::Button, tr("Overtype is on. Turn it off")); self.cv.text_c(CAP_STRONG, b, t.warn, tr("Overtype")); }
+        if self.recording { let w = self.cv.width(CAP_STRONG, tr("Recording")) + self.cv.px(16.0); let b = q.tail(w); self.put(b, Act::Do("record"), Role::Button, tr("Stop recording")); self.cv.text_c(CAP_STRONG, b, t.accent_ink, tr("Recording")); }
         let w = self.cv.width(CAPTION, &name) + self.cv.px(16.0);
         let b = q.lead(w);
         let a = Act::Do("lang");
-        let hot = self.put(b, a.clone(), Role::Button, &format!("Change the language: {name}"));
-        if hot { self.cv.fill(b, t.surface_raised); self.tips.push((b, "Change the language".into())); }
+        let hot = self.put(b, a.clone(), Role::Button, &fill!("Change the language: {name}", name = name));
+        if hot { self.cv.fill(b, t.surface_raised); self.tips.push((b, tr("Change the language").into())); }
         self.cv.text_c(CAPTION, b, t.ink_muted, &name);
         self.ringed(b, &a);
         q.lead(self.cv.px(8.0));
@@ -1002,7 +1004,7 @@ impl App {
         let r = self.cv.ch().r;
         if sub {
             let c = q.top(h);
-            let hot = self.put(c, Act::Menu("main"), Role::Item, "Back");
+            let hot = self.put(c, Act::Menu("main"), Role::Item, tr("Back"));
             if hot { self.cv.round(c, r, t.line_current); }
             let n = self.cv.px(14.0);
             self.cv.icon(path::LEFT, c.x + self.cv.px(6.0), c.y + (h - n) / 2, n, t.ink_muted);
@@ -1039,10 +1041,10 @@ impl App {
         let (rad, e) = (self.cv.ch().rl, self.cv.ch().edge);
         self.cv.shadow(b);
         self.cv.boxed(b, rad, t.surface, t.line_strong, e);
-        self.put(b, Act::No, Role::Dialog, "Go to anything");
+        self.put(b, Act::No, Role::Dialog, tr("Go to anything"));
         let mut q = b.inset(pad);
         let f = q.top(self.cv.px(38.0));
-        let hint = match kind { Pal::When => "When? Such as: 5 min, 1h30, 18:30 or every monday 9:00", Pal::Day(_, 0) => "A quick note for this day", Pal::Day(_, 1) => "What is there to do?", Pal::Day(..) => "What, and when? Such as: Dentist 14:30", Pal::Go => "Open a note or file, or type > for commands", Pal::Lang => "Choose a language", Pal::Enc => "Save in which encoding?", Pal::EncOpen => "Read again in which encoding?", Pal::Eol => "Line endings", Pal::Indent => "Indent", Pal::Theme => "Choose a theme", Pal::Clips => "Paste something copied earlier", Pal::Links => "Notes that link here", Pal::Compare => "Compare this text with what?", Pal::Run => "Run a command on this file", Pal::Macros => "Play a macro", Pal::MacroDrop => "Delete a macro", Pal::MacroName => "A name for the macro", Pal::LangName => "A name for the language", Pal::Column => "Text or numbers for this column", Pal::Chars => "Find a character by name or code", Pal::Color => "A colour for this tab", Pal::SetName => "A name for this set of tabs", Pal::Sets(0) => "Open which tabs?", Pal::Sets(1) => "Open which tabs instead of these?", Pal::Sets(_) => "Delete which set? Its files stay", Pal::Folders => "Take which folder off the list?", Pal::Tags => "Notes with which tag?", Pal::Past => "How it was. Pick one to see it beside your text.", Pal::Drafts => "Recovered drafts. Open a copy", Pal::Lost => "Bring which note back?", Pal::Snips => "Insert which snippet?", Pal::Regex => "Write a pattern, such as \\d+", Pal::Templates => "A new note from which template?", Pal::TemplateName => "A name for the template", Pal::Rename => "A new name", Pal::Lock(false) => "A password for this note", Pal::Lock(true) => "The same password once more", Pal::Unlock => "The password of this note" };
+        let hint = match kind { Pal::When => tr("When? Such as: 5 min, 1h30, 18:30 or every monday 9:00"), Pal::Day(_, 0) => tr("A quick note for this day"), Pal::Day(_, 1) => tr("What is there to do?"), Pal::Day(..) => tr("What, and when? Such as: Dentist 14:30"), Pal::Go => tr("Open a note or file, or type > for commands"), Pal::Lang => tr("Choose a language"), Pal::Enc => tr("Save in which encoding?"), Pal::EncOpen => tr("Read again in which encoding?"), Pal::Eol => tr("Line endings"), Pal::Indent => tr("Indent"), Pal::Theme => tr("Choose a theme"), Pal::Speak => tr("Which language should Zakki speak?"), Pal::Clips => tr("Paste something copied earlier"), Pal::Links => tr("Notes that link here"), Pal::Compare => tr("Compare this text with what?"), Pal::Run => tr("Run a command on this file"), Pal::Macros => tr("Play a macro"), Pal::MacroDrop => tr("Delete a macro"), Pal::MacroName => tr("A name for the macro"), Pal::LangName => tr("A name for the language"), Pal::Column => tr("Text or numbers for this column"), Pal::Chars => tr("Find a character by name or code"), Pal::Color => tr("A colour for this tab"), Pal::SetName => tr("A name for this set of tabs"), Pal::Sets(0) => tr("Open which tabs?"), Pal::Sets(1) => tr("Open which tabs instead of these?"), Pal::Sets(_) => tr("Delete which set? Its files stay"), Pal::Folders => tr("Take which folder off the list?"), Pal::Tags => tr("Notes with which tag?"), Pal::Past => tr("How it was. Pick one to see it beside your text."), Pal::Drafts => tr("Recovered drafts. Open a copy"), Pal::Lost => tr("Bring which note back?"), Pal::Snips => tr("Insert which snippet?"), Pal::Regex => tr("Write a pattern, such as \\d+"), Pal::Templates => tr("A new note from which template?"), Pal::TemplateName => tr("A name for the template"), Pal::Rename => tr("A new name"), Pal::Lock(false) => tr("A password for this note"), Pal::Lock(true) => tr("The same password once more"), Pal::Unlock => tr("The password of this note") };
         self.put(f, Act::Field(Focus::Pal), Role::Edit, hint);
         let v = self.fields[Focus::Pal as usize].s.clone();
         self.last().value = Some(if self.secret { String::new() } else { v.clone() });
@@ -1070,7 +1072,7 @@ impl App {
             x.lead(w + self.cv.px(10.0));
             if x.w > self.cv.px(30.0) { self.cv.text(CAPTION, x, t.ink_faint, &row.note); }
         }
-        if rows.is_empty() { let s = if v.is_empty() { "Nothing here yet".into() } else { format!("Nothing matches “{}”", v.trim_start_matches(['>', '@'])) }; self.cv.text(BODY, R::new(q.x + pad, q.y, q.w - pad, h), t.ink_muted, &s); }
+        if rows.is_empty() { let s = if v.is_empty() { tr("Nothing here yet").into() } else { fill!("Nothing matches “{text}”", text = v.trim_start_matches(['>', '@'])) }; self.cv.text(BODY, R::new(q.x + pad, q.y, q.w - pad, h), t.ink_muted, &s); }
         self.roll_bar(3);
         self.cv.unclip(old);
         self.over = Over::Pal { kind, rows, sel };
@@ -1090,26 +1092,26 @@ impl App {
         let (rad, e) = (self.cv.ch().rl, self.cv.ch().edge);
         self.cv.shadow(b);
         self.cv.boxed(b, rad, t.surface_raised, t.line_strong, e);
-        self.put(b, Act::No, Role::Dialog, "Update available");
+        self.put(b, Act::No, Role::Dialog, tr("Update available"));
         let mut q = b.inset(pad);
         let mut h = q.top(self.cv.px(40.0));
         let k = h.lead(self.cv.px(36.0));
         self.tile(R::new(k.x, k.y, k.w, k.w));
         h.lead(self.cv.px(12.0));
         let one = h.top(self.cv.px(20.0));
-        self.cv.text(TITLE, one, t.ink, &format!("Zakki {} is out", rel.version));
-        let s = match (&self.up, self.set.by_itself) { (Up::Getting(p), _) if self.eager => format!("Getting it: {p}%"), (_, true) => "Later installs it when Zakki closes.".into(), _ => format!("The download is {}.", size(rel.size)) };
+        self.cv.text(TITLE, one, t.ink, &fill!("Zakki {version} is out", version = rel.version));
+        let s = match (&self.up, self.set.by_itself) { (Up::Getting(p), _) if self.eager => fill!("Getting it: {p}%", p = p), (_, true) => tr("Later installs it when Zakki closes.").into(), _ => fill!("The download is {size}.", size = size(rel.size)) };
         self.cv.text(CAPTION, h, t.ink_muted, &s);
         q.top(self.cv.px(4.0));
         for n in &news { let d = self.cv.px(4.0); self.cv.fill(R::new(q.x + 2, q.y + self.cv.px(8.0), d, d), t.accent); let u = self.cv.words(BODY, R::new(q.x + self.cv.px(14.0), q.y, q.w - self.cv.px(14.0), q.h), t.ink, 18.0, n); q.top(u + self.cv.px(4.0)); }
         let mut r = q.foot(self.cv.px(30.0));
-        let w = self.button_w("Update now");
+        let w = self.button_w(tr("Update now"));
         let x = r.tail(w);
-        self.button(x, "Update now", Act::Do("update-now"), Main, self.eager);
+        self.button(x, tr("Update now"), Act::Do("update-now"), Main, self.eager);
         r.tail(self.cv.px(8.0));
-        let w = self.button_w("Later");
+        let w = self.button_w(tr("Later"));
         let x = r.tail(w);
-        self.button(x, "Later", Act::Do("later"), Plain, false);
+        self.button(x, tr("Later"), Act::Do("later"), Plain, false);
     }
     /// A switch with its words. Returns the height used.
     fn toggle(&mut self, q: &mut R, label: &str, about: &str, act: Act, on: bool, dead: bool) {
@@ -1139,17 +1141,17 @@ impl App {
         let (rad, e) = (self.cv.ch().rl, self.cv.ch().edge);
         self.cv.shadow(b);
         self.cv.boxed(b, rad, t.surface, t.line_strong, e);
-        self.put(b, Act::No, Role::Dialog, "Settings");
+        self.put(b, Act::No, Role::Dialog, tr("Settings"));
         let mut q = b.inset(self.cv.px(14.0));
         let mut nav = q.lead(self.cv.px(if w < self.cv.px(620.0) { 44.0 } else { 168.0 }));
         let small = nav.w < self.cv.px(100.0);
         let c = nav.top(self.cv.px(32.0));
-        if !small { self.cv.text(TITLE, R::new(c.x + self.cv.px(8.0), c.y, c.w, c.h), t.ink, "Settings"); }
+        if !small { self.cv.text(TITLE, R::new(c.x + self.cv.px(8.0), c.y, c.w, c.h), t.ink, tr("Settings")); }
         nav.top(self.cv.px(8.0));
         nav.tail(self.cv.px(10.0));
         // In the lowest window they move closer together.
         let row = self.cv.px(32.0).min(nav.h / 6);
-        for (i, (name, icon)) in [("Appearance", path::PALETTE), ("Typing", path::TEXT), ("Windows", path::MAX), ("Updates", path::UPDATE), ("Keys", path::KEYS), ("Problems", path::WARN)].into_iter().enumerate() {
+        for (i, (name, icon)) in [(tr("Appearance"), path::PALETTE), (tr("Typing"), path::TEXT), (tr("Windows"), path::MAX), (tr("Updates"), path::UPDATE), (tr("Keys"), path::KEYS), (tr("Problems"), path::WARN)].into_iter().enumerate() {
             let r = nav.top(row);
             let on = self.chapter as usize == i;
             let a = Act::Chapter(i as u8);
@@ -1166,8 +1168,8 @@ impl App {
         q.lead(self.cv.px(18.0));
         let mut top = q.top(self.cv.px(32.0));
         let x = top.tail(self.cv.px(30.0));
-        self.icon_btn(x.mid(x.w, x.w), path::CLOSE, 15.0, "Close (Esc)", Act::Away, false, false);
-        self.cv.text(TITLE, top, t.ink, ["Appearance", "Typing", "Windows", "Updates", "Keys", "Problems"][self.chapter as usize]);
+        self.icon_btn(x.mid(x.w, x.w), path::CLOSE, 15.0, tr("Close (Esc)"), Act::Away, false, false);
+        self.cv.text(TITLE, top, t.ink, [tr("Appearance"), tr("Typing"), tr("Windows"), tr("Updates"), tr("Keys"), tr("Problems")][self.chapter as usize]);
         q.top(self.cv.px(6.0));
         if self.chapter == 5 {
             if self.problems.is_none() { self.problems = Some(trouble::page()); }
@@ -1202,83 +1204,87 @@ impl App {
             let (th, ch) = theme::of(i);
             let r = R::new(q.x + (i as i32 % n) * (w + gap), q.y + (i as i32 / n) * (h + gap) + self.cv.px(3.0), w, h);
             let a = Act::Theme(i);
-            let hot = self.put(r, a.clone(), Role::Tab, th.name);
+            let hot = self.put(r, a.clone(), Role::Tab, tr(th.name));
             self.last().chosen = Some(i == self.set.theme);
             self.cv.boxed(r, ch.rm, th.page, if hot { t.line_strong } else { th.line }, 1.0);
             let mut x = r.inset(self.cv.px(10.0));
             let k = Font { px: 26.0, ..DISPLAY };
             self.cv.text_r(k, R::new(x.x, x.y, x.w, self.cv.px(34.0)), th.accent_ink, ch.kanji);
             let one = x.top(self.cv.px(22.0));
-            self.cv.text(STRONG, R::new(one.x, one.y, one.w - self.cv.px(30.0), one.h), th.ink, th.name);
+            self.cv.text(STRONG, R::new(one.x, one.y, one.w - self.cv.px(30.0), one.h), th.ink, tr(th.name));
             x.top(self.cv.px(14.0));
             let mut c = x.top(self.cv.px(18.0));
             for (s, col) in [("let\u{a0}", th.syn_keyword), ("idea\u{a0}=\u{a0}", th.ink), ("\"tea\"", th.syn_string)] { let w = self.cv.text(SMALL_CODE, c, col, s); c.lead(w); }
             x.top(self.cv.px(6.0));
-            self.cv.text(CAPTION, x, th.ink_muted, ch.line);
+            self.cv.text(CAPTION, x, th.ink_muted, tr(ch.line));
             if i == self.set.theme { self.cv.ring(r.inset(-self.cv.px(2.0)), ch.rm + 2.0, t.accent, 2.0); }
             self.ringed(r.inset(-self.cv.px(3.0)), &a);
         }
         q.top(((many as i32 + n - 1) / n) * (h + gap) + self.cv.px(6.0));
-        self.offer_line(q, "Your own theme", "A few colours in a text file. They change as you type.", &[(if many > theme::OWN { "Change it" } else { "Make one" }, "my-theme")]);
+        // Whoever chose a language they can't read still finds this row by its English name.
+        let label = if words::lang() == Lang::En { tr("Language").to_string() } else { format!("{} (Language)", tr("Language")) };
+        let now = self.set.lang.map_or(tr("Same as Windows"), Lang::name);
+        self.offer_line(q, &label, now, &[(tr("Change||button: another language"), "speak")]);
+        self.offer_line(q, tr("Your own theme"), tr("A few colours in a text file. They change as you type."), &[(if many > theme::OWN { tr("Change it") } else { tr("Make one") }, "my-theme")]);
         let f = self.set.follow;
-        self.toggle(q, "Go along with light and dark in Windows", "With one theme for each. Choose a theme while Windows is light, and another while it is dark.", Act::Set("follow"), f, false);
-        let r = self.line_set(q, "Note paper");
+        self.toggle(q, tr("Go along with light and dark in Windows"), tr("With one theme for each. Choose a theme while Windows is light, and another while it is dark."), Act::Set("follow"), f, false);
+        let r = self.line_set(q, tr("Note paper"));
         let p = self.set.paper;
         let (w, h) = (self.cv.px(220.0), self.cv.px(28.0));
-        self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", "Plain", Act::Paper(0), p == Paper::Plain), ("", "Ruled", Act::Paper(1), p == Paper::Ruled), ("", "Grid", Act::Paper(2), p == Paper::Grid)]);
-        for (label, note, v) in [("Size of text in notes", true, self.set.note_size), ("Size of code", false, self.set.size)] {
+        self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", tr("Plain"), Act::Paper(0), p == Paper::Plain), ("", tr("Ruled"), Act::Paper(1), p == Paper::Ruled), ("", tr("Grid"), Act::Paper(2), p == Paper::Grid)]);
+        for (label, note, v) in [(tr("Size of text in notes"), true, self.set.note_size), (tr("Size of code"), false, self.set.size)] {
             let mut r = self.line_set(q, label);
             let b = self.cv.px(28.0);
             let x = r.tail(b);
-            self.icon_btn(x.mid(b, b), path::PLUS, 14.0, "Bigger", Act::Size(note, 1), false, false);
+            self.icon_btn(x.mid(b, b), path::PLUS, 14.0, tr("Bigger"), Act::Size(note, 1), false, false);
             let x = r.tail(self.cv.px(36.0));
             self.cv.text_c(STRONG, x, t.ink, &format!("{v}"));
             let x = r.tail(b);
-            self.icon_btn(x.mid(b, b), path::MIN, 14.0, "Smaller", Act::Size(note, -1), false, false);
+            self.icon_btn(x.mid(b, b), path::MIN, 14.0, tr("Smaller"), Act::Size(note, -1), false, false);
         }
         let s = self.set.clone();
-        self.toggle(q, "Bar with bold, lists and more", "Above notes and text files.", Act::Set("bar"), s.bar, false);
-        self.toggle(q, "Colour bold and italic words in notes", "In colours of the theme. Code and crossed-out words have their own too.", Act::Set("tint"), s.tint, false);
-        self.toggle(q, "Show what a link leads to", "While the mouse rests on it: the first lines of a note, or where an address really goes. Nothing is opened or downloaded.", Act::Set("peek"), s.peek, false);
-        self.toggle(q, "Keep the line you write in the middle", "Like a typewriter: the page moves, and your eyes stay where they are.", Act::Set("middle"), s.middle, false);
-        self.toggle(q, "Open text files like notes", "For .txt files: long lines go on below, and there are no line numbers. One that holds code or a log still opens as code. A right click changes a single file.", Act::Set("soft"), s.soft, false);
-        self.toggle(q, "Word wrap", "Long lines of code go on below. Notes always do.", Act::Set("wrap"), s.wrap, false);
-        self.toggle(q, "Line numbers", "", Act::Set("numbers"), s.numbers, false);
-        self.toggle(q, "Document map", "A small picture of the whole file beside it.", Act::Set("map"), s.map, false);
-        self.toggle(q, "Line up the columns of CSV files", "Only on screen. Nothing in the file changes.", Act::Set("sheet"), s.sheet, false);
-        self.toggle(q, "Show colours beside their codes", "A small box before codes such as #ff6655.", Act::Set("swatch"), s.swatch, false);
-        self.toggle(q, "Mark what changed since the last commit", "For files in a Git repository. Off: only since the last save.", Act::Set("git"), s.git, false);
-        self.toggle(q, "Tabs at the side", "A list in the sidebar takes the place of the tabs on top.", Act::Set("tabs_side"), s.tabs_side, false);
+        self.toggle(q, tr("Bar with bold, lists and more"), tr("Above notes and text files."), Act::Set("bar"), s.bar, false);
+        self.toggle(q, tr("Colour bold and italic words in notes"), tr("In colours of the theme. Code and crossed-out words have their own too."), Act::Set("tint"), s.tint, false);
+        self.toggle(q, tr("Show what a link leads to"), tr("While the mouse rests on it: the first lines of a note, or where an address really goes. Nothing is opened or downloaded."), Act::Set("peek"), s.peek, false);
+        self.toggle(q, tr("Keep the line you write in the middle"), tr("Like a typewriter: the page moves, and your eyes stay where they are."), Act::Set("middle"), s.middle, false);
+        self.toggle(q, tr("Open text files like notes"), tr("For .txt files: long lines go on below, and there are no line numbers. One that holds code or a log still opens as code. A right click changes a single file."), Act::Set("soft"), s.soft, false);
+        self.toggle(q, tr("Word wrap"), tr("Long lines of code go on below. Notes always do."), Act::Set("wrap"), s.wrap, false);
+        self.toggle(q, tr("Line numbers"), "", Act::Set("numbers"), s.numbers, false);
+        self.toggle(q, tr("Document map"), tr("A small picture of the whole file beside it."), Act::Set("map"), s.map, false);
+        self.toggle(q, tr("Line up the columns of CSV files"), tr("Only on screen. Nothing in the file changes."), Act::Set("sheet"), s.sheet, false);
+        self.toggle(q, tr("Show colours beside their codes"), tr("A small box before codes such as #ff6655."), Act::Set("swatch"), s.swatch, false);
+        self.toggle(q, tr("Mark what changed since the last commit"), tr("For files in a Git repository. Off: only since the last save."), Act::Set("git"), s.git, false);
+        self.toggle(q, tr("Tabs at the side"), tr("A list in the sidebar takes the place of the tabs on top."), Act::Set("tabs_side"), s.tabs_side, false);
     }
     fn set_typing(&mut self, q: &mut R) {
         let s = self.set.clone();
-        self.toggle(q, "Insert key turns on overtype", "Off: typing always moves text along and never replaces it.", Act::Set("insert"), s.insert, false);
-        self.toggle(q, "Ask before closing something that is not saved", "Tabs, and Zakki itself. Notes save themselves, so they never ask.", Act::Set("ask"), s.ask, false);
-        self.toggle(q, "Remove broken characters when pasting", "The kind that cannot be shown and upset other editors. A notice says how many.", Act::Set("tidy"), s.tidy, false);
-        self.toggle(q, "Ask before pasting a password into a note", "Notes are plain files that any program can read. Paste twice to put it in. Locked notes never ask.", Act::Set("warn"), s.warn, false);
-        self.toggle(q, "Colour a new note as code when it is code", "A button beside the notice turns it back.", Act::Set("detect"), s.detect, false);
-        self.toggle(q, "Offer to finish words", "In code, and for links between notes. Only Tab takes one, and Enter stays Enter. A snippet takes the place of its short word.", Act::Set("words"), s.words, false);
-        self.toggle(q, "Offer the answer to a sum", "After 12*4= in notes and plain text. Only Tab takes it.", Act::Set("sums"), s.sums, false);
-        self.toggle(q, "Close brackets and quotes", "In code, typing ( also writes the closing one. With words selected, brackets and quotes go around them.", Act::Set("pairs"), s.pairs, false);
-        self.toggle(q, "Show what a function expects", "Above the line, while you write in its brackets.", Act::Set("hints"), s.hints, false);
-        self.toggle(q, "Check the spelling in notes", "With the languages that Windows has. It only underlines. A right click shows other words.", Act::Set("spell"), s.spell, false);
-        self.toggle(q, "Show spaces and line endings", "", Act::Set("marks"), s.marks, false);
+        self.toggle(q, tr("Insert key turns on overtype"), tr("Off: typing always moves text along and never replaces it."), Act::Set("insert"), s.insert, false);
+        self.toggle(q, tr("Ask before closing something that is not saved"), tr("Tabs, and Zakki itself. Notes save themselves, so they never ask."), Act::Set("ask"), s.ask, false);
+        self.toggle(q, tr("Remove broken characters when pasting"), tr("The kind that cannot be shown and upset other editors. A notice says how many."), Act::Set("tidy"), s.tidy, false);
+        self.toggle(q, tr("Ask before pasting a password into a note"), tr("Notes are plain files that any program can read. Paste twice to put it in. Locked notes never ask."), Act::Set("warn"), s.warn, false);
+        self.toggle(q, tr("Colour a new note as code when it is code"), tr("A button beside the notice turns it back."), Act::Set("detect"), s.detect, false);
+        self.toggle(q, tr("Offer to finish words"), tr("In code, and for links between notes. Only Tab takes one, and Enter stays Enter. A snippet takes the place of its short word."), Act::Set("words"), s.words, false);
+        self.toggle(q, tr("Offer the answer to a sum"), tr("After 12*4= in notes and plain text. Only Tab takes it."), Act::Set("sums"), s.sums, false);
+        self.toggle(q, tr("Close brackets and quotes"), tr("In code, typing ( also writes the closing one. With words selected, brackets and quotes go around them."), Act::Set("pairs"), s.pairs, false);
+        self.toggle(q, tr("Show what a function expects"), tr("Above the line, while you write in its brackets."), Act::Set("hints"), s.hints, false);
+        self.toggle(q, tr("Check the spelling in notes"), tr("With the languages that Windows has. It only underlines. A right click shows other words."), Act::Set("spell"), s.spell, false);
+        self.toggle(q, tr("Show spaces and line endings"), "", Act::Set("marks"), s.marks, false);
     }
     fn set_windows(&mut self, q: &mut R) {
         let s = self.set.clone();
-        self.offer_line(q, "Open text files with Zakki", "Windows lets only you choose this, in its own settings.", &[("Open Windows Settings", "default-apps")]);
-        if self.notepad { self.offer_line(q, "An older Zakki took Notepad's place", "Antivirus programs object to that. Asks for an administrator once.", &[("Give it back", "notepad-back")]); }
-        self.toggle(q, &format!("Quick note with {}", crate::quick::keys()), "Opens a small note over any app. A tiny helper waits for the keys.", Act::Set("quick"), s.quick, false);
-        self.toggle(q, "Bring back every tab", "Off: only tabs with text that is in no file come back.", Act::Set("back"), s.back, false);
-        self.toggle(q, "Keep earlier versions of files", "For 90 days, only on this PC, also of deleted notes. Locked notes and files for keys or passwords are left out.", Act::Set("past"), s.past, false);
+        self.offer_line(q, tr("Open text files with Zakki"), tr("Windows lets only you choose this, in its own settings."), &[(tr("Open Windows Settings"), "default-apps")]);
+        if self.notepad { self.offer_line(q, tr("An older Zakki took Notepad's place"), tr("Antivirus programs object to that. Asks for an administrator once."), &[(tr("Give it back"), "notepad-back")]); }
+        self.toggle(q, &fill!("Quick note with {keys}", keys = crate::words::keys(crate::quick::keys())), tr("Opens a small note over any app. A tiny helper waits for the keys."), Act::Set("quick"), s.quick, false);
+        self.toggle(q, tr("Bring back every tab"), tr("Off: only tabs with text that is in no file come back."), Act::Set("back"), s.back, false);
+        self.toggle(q, tr("Keep earlier versions of files"), tr("For 90 days, only on this PC, also of deleted notes. Locked notes and files for keys or passwords are left out."), Act::Set("past"), s.past, false);
         let p = os::notes().display().to_string();
-        self.offer_line(q, "Your notes", &p, &[("Move them", "notes-place"), ("Show the folder", "notes-folder")]);
-        let last = match crate::day::today() - s.backed { _ if s.backed == 0 => "No backup yet".to_string(), 0 => "Last backup: today".into(), 1 => "Last backup: yesterday".into(), n => format!("Last backup: {n} days ago") };
-        self.offer_line(q, "Backup of your notes", &last, &[("Back up now", "backup"), ("Choose the folder", "backup-place")]);
-        self.toggle(q, "Back up your notes every week", "One zip file, while Zakki is open. The last eight stay.", Act::Set("backup"), s.backup, false);
+        self.offer_line(q, tr("Your notes"), &p, &[(tr("Move them"), "notes-place"), (tr("Show the folder"), "notes-folder")]);
+        let last = match crate::day::today() - s.backed { _ if s.backed == 0 => tr("No backup yet").to_string(), 0 => tr("Last backup: today").into(), 1 => tr("Last backup: yesterday").into(), n => count!("Last backup: {n} days ago", n.max(0) as usize) };
+        self.offer_line(q, tr("Backup of your notes"), &last, &[(tr("Back up now"), "backup"), (tr("Choose the folder"), "backup-place")]);
+        self.toggle(q, tr("Back up your notes every week"), tr("One zip file, while Zakki is open. The last eight stay."), Act::Set("backup"), s.backup, false);
         let t = self.cv.th();
         let w = q.w;
-        let text = "To have your notes on your phone, move them to a folder that OneDrive or Syncthing looks after. They are plain Markdown files, so any notes app for Markdown can open them there.";
+        let text = tr("To have your notes on your phone, move them to a folder that OneDrive or Syncthing looks after. They are plain Markdown files, so any notes app for Markdown can open them there.");
         let h = self.cv.words_h(CAPTION, w, 17.0, text);
         q.top(self.cv.px(8.0));
         let r = q.top(h);
@@ -1304,10 +1310,10 @@ impl App {
         let t = self.cv.th();
         let v = update::VERSION;
         let (ver, big) = self.release.as_ref().map_or((String::new(), String::new()), |r| (r.version.clone(), size(r.size)));
-        let when = if self.set.looked == 0 { "Not checked yet".to_string() } else { match now().saturating_sub(self.set.looked) { 0..120 => "Checked just now".into(), s @ 120..7200 => format!("Last checked {} minutes ago", s / 60), s @ 7200..172_800 => format!("Last checked {} hours ago", s / 3600), s => format!("Last checked {} days ago", s / 86_400) } };
+        let when = if self.set.looked == 0 { tr("Not checked yet").to_string() } else { match now().saturating_sub(self.set.looked) { 0..120 => tr("Checked just now").into(), s @ 120..7200 => count!("Last checked {n} minutes ago", s as usize / 60), s @ 7200..172_800 => count!("Last checked {n} hours ago", s as usize / 3600), s => count!("Last checked {n} days ago", s as usize / 86_400) } };
         let (one, two) = match &self.up {
-            Up::Idle => (format!("Zakki {v}"), when), Up::Newest => (format!("Zakki {v} is the newest version"), when), Up::Looking => ("Looking for a newer version".into(), "Asking GitHub".into()),
-            Up::Out => (format!("Zakki {ver} is out"), format!("This is {v}. The download is {big}.")), Up::Getting(p) => (format!("Getting Zakki {ver}"), format!("{p}% of {big}")), Up::Ready(_) => (format!("Zakki {ver} is ready"), "Every tab comes back after the restart, saved or not.".into()), Up::Failed(e) => (e.clone(), "Zakki tries again the next time it starts.".into()),
+            Up::Idle => (format!("Zakki {v}"), when), Up::Newest => (fill!("Zakki {v} is the newest version", v = v), when), Up::Looking => (tr("Looking for a newer version").into(), tr("Asking GitHub").into()),
+            Up::Out => (fill!("Zakki {ver} is out", ver = ver), fill!("This is {v}. The download is {big}.", v = v, big = big)), Up::Getting(p) => (fill!("Getting Zakki {ver}", ver = ver), fill!("{p}% of {big}", p = p, big = big)), Up::Ready(_) => (fill!("Zakki {ver} is ready", ver = ver), tr("Every tab comes back after the restart, saved or not.").into()), Up::Failed(e) => (e.clone(), tr("Zakki tries again the next time it starts.").into()),
         };
         let news: Vec<String> = if matches!(self.up, Up::Out | Up::Getting(_) | Up::Ready(_)) { self.release.as_ref().map_or(vec![], |r| r.news.clone()) } else { vec![] };
         let pad = self.cv.px(14.0);
@@ -1324,7 +1330,7 @@ impl App {
         let k = top.lead(self.cv.px(40.0));
         self.tile(k);
         top.lead(self.cv.px(12.0));
-        let (s, act, look, dead) = match &self.up { Up::Out => ("Update now", "update-now", Main, false), Up::Ready(_) => ("Restart Zakki", "update-now", Main, false), Up::Getting(_) if self.eager => ("Update now", "update-now", Main, true), Up::Getting(_) => ("Update now", "update-now", Main, false), u => ("Check for updates", "update", Plain, *u == Up::Looking) };
+        let (s, act, look, dead) = match &self.up { Up::Out => (tr("Update now"), "update-now", Main, false), Up::Ready(_) => (tr("Restart Zakki"), "update-now", Main, false), Up::Getting(_) if self.eager => (tr("Update now"), "update-now", Main, true), Up::Getting(_) => (tr("Update now"), "update-now", Main, false), u => (tr("Check for updates"), "update", Plain, *u == Up::Looking) };
         let w = self.button_w(s);
         let y = top.tail(w);
         self.button(y.mid(w, self.cv.px(30.0)), s, Act::Do(act), look, dead);
@@ -1337,16 +1343,16 @@ impl App {
         for n in &news { let d = self.cv.px(4.0); self.cv.fill(R::new(x.x + 2, x.y + self.cv.px(8.0), d, d), t.accent); let u = self.cv.words(BODY, R::new(x.x + self.cv.px(14.0), x.y, x.w - self.cv.px(14.0), x.h), t.ink, 18.0, n); x.top(u + self.cv.px(4.0)); }
         q.top(self.cv.px(8.0));
         let s = self.set.clone();
-        self.toggle(q, "Check every time Zakki starts", "After the window is open, so it never slows the start. While open, it looks twice a day.", Act::Set("look"), s.look, false);
-        self.toggle(q, "Install updates by itself", "Downloads in the background and installs when Zakki closes.", Act::Set("by_itself"), s.by_itself && s.look, !s.look);
+        self.toggle(q, tr("Check every time Zakki starts"), tr("After the window is open, so it never slows the start. While open, it looks twice a day."), Act::Set("look"), s.look, false);
+        self.toggle(q, tr("Install updates by itself"), tr("Downloads in the background and installs when Zakki closes."), Act::Set("by_itself"), s.by_itself && s.look, !s.look);
         q.top(self.cv.px(10.0));
         let r = q.top(self.cv.px(30.0));
-        let w = self.button_w("See every version on GitHub");
-        self.button(R::new(r.x - self.cv.px(10.0), r.y, w, r.h), "See every version on GitHub", Act::Do("news"), Ghost, false);
-        let two = self.button_w("Licence and thanks");
-        self.button(R::new(r.x - self.cv.px(10.0) + w, r.y, two, r.h), "Licence and thanks", Act::Do("licence"), Ghost, false);
+        let w = self.button_w(tr("See every version on GitHub"));
+        self.button(R::new(r.x - self.cv.px(10.0), r.y, w, r.h), tr("See every version on GitHub"), Act::Do("news"), Ghost, false);
+        let two = self.button_w(tr("Licence and thanks"));
+        self.button(R::new(r.x - self.cv.px(10.0) + w, r.y, two, r.h), tr("Licence and thanks"), Act::Do("licence"), Ghost, false);
         q.top(self.cv.px(6.0));
-        let c = "Zakki is free, under the GPLv3 with additional terms. If you paid someone for it, the money didn't go to the people who made it.";
+        let c = tr("Zakki is free, under the GPLv3 with additional terms. If you paid someone for it, the money didn't go to the people who made it.");
         let h = self.cv.words(CAPTION, *q, t.ink_muted, 16.0, c);
         q.top(h);
     }
@@ -1354,13 +1360,13 @@ impl App {
     fn cells(&mut self, r: R, v: f32) { let t = self.cv.th(); let (n, g) = (28, self.cv.px(3.0)); let w = ((r.w - (n - 1) * g) / n).min(r.h); for i in 0..n { let c = R::new(r.x + i * (w + g), r.y, w, w); if i < (v * n as f32).round() as i32 { self.cv.round(c, 2.0, t.accent); } else { self.cv.boxed(c, 2.0, t.surface_sunken, t.line_strong, 1.0); } } }
     fn set_keys(&mut self, q: &mut R, seen: R) {
         let t = self.cv.th();
-        let r = self.line_set(q, "Keys like");
+        let r = self.line_set(q, tr("Keys like"));
         let (w, h) = (self.cv.px(220.0), self.cv.px(28.0));
         let n = self.set.npp;
-        self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", "Zakki", Act::Preset(false), !n), ("", "Notepad++", Act::Preset(true), n)]);
+        self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", "Zakki", Act::Preset(false), !n), ("", tr("Notepad++"), Act::Preset(true), n)]);
         let c = q.top(self.cv.px(30.0));
-        self.cv.text(CAPTION, c, t.ink_muted, "Click a command, then press its new keys. Backspace leaves it without any.");
-        let mut all: Vec<(&'static str, String, String)> = cmds::CMDS.iter().map(|c| (c.id, c.title.to_string(), cmds::key_of(c, &self.set.keys, n).to_string())).collect();
+        self.cv.text(CAPTION, c, t.ink_muted, tr("Click a command, then press its new keys. Backspace leaves it without any."));
+        let mut all: Vec<(&'static str, String, String)> = cmds::CMDS.iter().map(|c| (c.id, tr(c.title).to_string(), crate::words::keys(cmds::key_of(c, &self.set.keys, n)))).collect();
         for (m, _) in &self.macros { let id = format!("macro:{m}"); if let Some(s) = cmds::own(&id) { all.push((s, cmds::title(s), self.set.keys.iter().find(|k| k.0 == id).map_or(String::new(), |k| k.1.clone()))); } }
         for (id, title, key) in all {
             let r = q.top(self.cv.px(32.0));
@@ -1368,14 +1374,14 @@ impl App {
             let own = self.set.keys.iter().any(|k| k.0 == id);
             let wait = self.catching == Some(id);
             let a = Act::Key(id);
-            let hot = self.put(r, a.clone(), Role::Button, &format!("{title}: {}", if key.is_empty() { "no keys" } else { &key }));
+            let hot = self.put(r, a.clone(), Role::Button, &if key.is_empty() { fill!("{title}: no keys", title = title) } else { format!("{title}: {key}") });
             let rad = self.cv.ch().r;
             if wait { self.cv.round(r, rad, t.accent_soft); } else if hot { self.cv.round(r, rad, t.surface_raised); }
             let mut x = r;
             x.lead(self.cv.px(8.0));
             x.tail(self.cv.px(8.0));
-            if own && !wait { let k = self.cv.px(24.0); let b = x.tail(k + self.cv.px(4.0)); self.icon_btn(b.mid(k, k), path::UNDO, 14.0, "Back to the usual keys", Act::KeyBack(id), false, false); }
-            let s = if wait { "Press the keys" } else { &key };
+            if own && !wait { let k = self.cv.px(24.0); let b = x.tail(k + self.cv.px(4.0)); self.icon_btn(b.mid(k, k), path::UNDO, 14.0, tr("Back to the usual keys"), Act::KeyBack(id), false, false); }
+            let s = if wait { tr("Press the keys") } else { &key };
             if !s.is_empty() { let w = self.cv.width(KEY, s) + self.cv.px(14.0); let k = x.tail(w); let k = k.mid(w, self.cv.px(22.0)); self.cv.boxed(k, 4.0, if own { t.accent_soft } else { t.surface_raised }, t.line, 1.0); self.cv.text_c(KEY, k, if own || wait { t.accent_ink } else { t.ink_muted }, s); x.tail(self.cv.px(8.0)); }
             self.cv.text(BODY, x, t.ink, &title);
             self.ringed(r, &a);
@@ -1393,24 +1399,24 @@ impl App {
     fn set_problems(&mut self, q: &mut R, seen: R) {
         let Some(p) = self.problems.take() else { return };
         let t = self.cv.th();
-        self.part(q, seen, 0, CAPTION, t.ink_muted, "When something in Zakki goes wrong, it is written down here: what, where and when. Never in it: names of files or notes, your texts, or what you searched for. The list stays on this PC, and entries older than 30 days are removed. Most problems are written down only once in a few days, however often they happen.");
+        self.part(q, seen, 0, CAPTION, t.ink_muted, tr("When something in Zakki goes wrong, it is written down here: what, where and when. Never in it: names of files or notes, your texts, or what you searched for. The list stays on this PC, and entries older than 30 days are removed. Most problems are written down only once in a few days, however often they happen."));
         q.top(self.cv.px(6.0));
         let why = match p.keeper {
             Keeper::Here => "",
-            Keeper::Another => "Another Zakki window keeps the list. Look there, or close that window and open this page again.",
-            Keeper::Administrator => "Zakki runs as administrator now, and then it writes nothing down. To see the list, close Zakki and open it the normal way.",
-            Keeper::Nobody | Keeper::Small => "This Zakki window writes nothing down.",
+            Keeper::Another => tr("Another Zakki window keeps the list. Look there, or close that window and open this page again."),
+            Keeper::Administrator => tr("Zakki runs as administrator now, and then it writes nothing down. To see the list, close Zakki and open it the normal way."),
+            Keeper::Nobody | Keeper::Small => tr("This Zakki window writes nothing down."),
         };
         if !why.is_empty() { q.top(self.cv.px(8.0)); self.part(q, seen, 1, BODY, t.ink, why); self.problems = Some(p); return; }
-        self.toggle(q, "Write down problems", "Turning it off also empties the list.", Act::Set("problems"), p.on, false);
-        if p.list.is_empty() { q.top(self.cv.px(14.0)); self.part(q, seen, 1, BODY, t.ink, if p.on { "The list is empty." } else { "Nothing is written down." }); self.problems = Some(p); return; }
+        self.toggle(q, tr("Write down problems"), tr("Turning it off also empties the list."), Act::Set("problems"), p.on, false);
+        if p.list.is_empty() { q.top(self.cv.px(14.0)); self.part(q, seen, 1, BODY, t.ink, if p.on { tr("The list is empty.") } else { tr("Nothing is written down.") }); self.problems = Some(p); return; }
         for (i, e) in p.list.iter().enumerate() {
-            let when = if e.times > 1 { format!("{}, {} times", e.when, e.times) } else { e.when.clone() };
-            let (a, b) = (self.cv.words_h(BODY, q.w, 18.0, e.what), self.cv.words_h(CAPTION, q.w, 17.0, e.fix));
+            let when = if e.times > 1 { count!("{when}, {n} times", e.times as usize, when = e.when) } else { e.when.clone() };
+            let (a, b) = (self.cv.words_h(BODY, q.w, 18.0, tr(e.what)), self.cv.words_h(CAPTION, q.w, 17.0, tr(e.fix)));
             let (pad, one, two, gap) = (self.cv.px(9.0), self.cv.px(20.0), self.cv.px(18.0), self.cv.px(3.0));
             let mut r = q.top(a + b + 2 * pad + one + two + gap);
             let v = r.and(seen);
-            self.nodes.push(Node::new(access::id(("problem", i)), Role::Text, format!("{}. {when}. {} {}", e.place, e.what, e.fix), v));
+            self.nodes.push(Node::new(access::id(("problem", i)), Role::Text, format!("{}. {when}. {} {}", tr(e.place), tr(e.what), tr(e.fix)), v));
             if v.h == 0 { continue; }
             self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
             r.top(pad);
@@ -1423,12 +1429,12 @@ impl App {
             self.cv.words(CAPTION, r, t.ink_muted, 17.0, e.fix);
         }
         q.top(self.cv.px(14.0));
-        self.part(q, seen, 2, STRONG, t.ink, "The report");
+        self.part(q, seen, 2, STRONG, t.ink, tr("The report"));
         q.top(self.cv.px(2.0));
-        self.part(q, seen, 3, CAPTION, t.ink_muted, "This is all that gets copied. Zakki never sends it: paste it wherever you ask for help.");
+        self.part(q, seen, 3, CAPTION, t.ink_muted, tr("This is all that gets copied. Zakki never sends it: paste it wherever you ask for help."));
         q.top(self.cv.px(8.0));
         let mut r = q.top(self.cv.px(30.0));
-        for (s, act, look) in [("Copy report", "problems-copy", Main), ("Delete all", "problems-clear", Plain)] { let w = self.button_w(s); let x = r.lead(w); self.button(x, s, Act::Do(act), look, false); r.lead(self.cv.px(8.0)); }
+        for (s, act, look) in [(tr("Copy report"), "problems-copy", Main), (tr("Delete all"), "problems-clear", Plain)] { let w = self.button_w(s); let x = r.lead(w); self.button(x, s, Act::Do(act), look, false); r.lead(self.cv.px(8.0)); }
         q.top(self.cv.px(10.0));
         // Line by line: a long list is more than one text can hold, and most of it is out of sight.
         let pad = self.cv.px(12.0);

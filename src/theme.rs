@@ -1,5 +1,6 @@
 //! The eight themes, and one of the person's own: a few colours in <home>/my theme.ini. The rest is worked out from them.
 //! Also which theme goes with how Windows looks.
+use crate::words::{key, tr};
 use crate::{app::*, gfx::{blend, Char, CHARS}, os, store, Theme, THEMES};
 use std::{path::PathBuf, sync::RwLock};
 
@@ -57,8 +58,8 @@ fn read(text: &str) -> (Theme, Char) {
     let mut t = copy(base);
     let mut own = vec![];
     for (name, _, at) in PARTS { if let Some(c) = get(name).and_then(color) { if *at(&mut t) != c { *at(&mut t) = c; own.push(*name); } } }
-    let ch = Char { kanji: "己", line: "Your own colours", ..CHARS[from] };
-    (t.id, t.name) = ("own", "My theme");
+    let ch = Char { kanji: "己", line: key("Your own colours"), ..CHARS[from] };
+    (t.id, t.name) = ("own", key("My theme"));
     let any = |v: &[&str]| v.iter().any(|n| own.contains(n));
     let (page, ink) = (t.page, t.ink);
     let mix = |share: u32| blend(ink, page, share);
@@ -117,7 +118,7 @@ impl App {
     pub fn look_at_windows(&mut self) -> bool { let i = self.set.suits(); let new = self.set.follow && i != self.set.theme; if new { self.put_on(i); } new }
     pub fn my_theme(&mut self) {
         let p = file();
-        if !p.exists() && std::fs::write(&p, start(self.set.theme)).is_err() { return self.say("Windows does not let Zakki write the theme"); }
+        if !p.exists() && std::fs::write(&p, start(self.set.theme)).is_err() { return self.say(tr("Windows does not let Zakki write the theme")); }
         load();
         self.over = Over::None;
         self.open(&p);
@@ -129,8 +130,8 @@ impl App {
         if d.path.as_ref().is_none_or(|p| !crate::find::same(p, &file())) || d.buf.len() > 64 << 10 { return; }
         let n = wear(&d.buf.all());
         self.put_on(OWN);
-        const HARD: &str = "These words are hard to read on this page. Make one lighter or the other darker.";
-        if n < 4.5 { self.say(HARD); } else if self.said.as_ref().is_some_and(|s| s.0 == HARD) { self.said = None; }
+        const HARD: &str = key("These words are hard to read on this page. Make one lighter or the other darker.");
+        if n < 4.5 { self.say(tr(HARD)); } else if self.said.as_ref().is_some_and(|s| crate::words::is(&s.0, HARD)) { self.said = None; }
     }
 }
 impl store::Set {

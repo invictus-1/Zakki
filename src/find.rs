@@ -1,4 +1,5 @@
 //! Finding and replacing: in a text, and over many files on threads of their own.
+use crate::words::tr;
 use crate::{buf::Buf, enc};
 use fancy_regex::{Regex, RegexBuilder};
 use std::{ops::Range, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc, Arc}};
@@ -16,7 +17,7 @@ impl Finder {
         let p = if opt.regex { what.to_string() } else { fancy_regex::escape(what).replace('\n', "\\r?\\n") };
         let p = if opt.word && opt.regex { format!("\\b(?:{p})\\b") } else { p };
         let p = format!("(?m{}){p}", if opt.case { "" } else { "i" });
-        let make = |n| RegexBuilder::new(&p).backtrack_limit(n).build().map_err(|_| "This pattern is not finished".to_string());
+        let make = |n| RegexBuilder::new(&p).backtrack_limit(n).build().map_err(|_| tr("This pattern is not finished").to_string());
         let (re, far) = (make(200_000)?, make(20_000_000)?);
         Ok(Finder { re, far, cr: !opt.regex || what.contains("\\r") || what.contains('\r'), tired: Default::default(), opt, lines: what.contains('\n') || opt.regex && (what.contains("\\n") || what.contains("\\s") || what.contains("\\r") || what.contains("(?s") || what.contains("[^") || what.contains("\\W") || what.contains("\\D")) })
     }

@@ -1,4 +1,5 @@
 //! What changed since the last commit, and what differs between two folders. Git is only read: nothing in a repository is ever changed.
+use crate::words::{key, tr};
 use crate::{app::*, diff, doc::{Doc, Mark, Sel}, enc, find, lang, os, store};
 use std::{io::Read, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::AtomicBool, time::{Duration, Instant}};
 
@@ -87,13 +88,13 @@ impl App {
     /// Puts the last commit's file beside this one.
     pub fn compare_git(&mut self) {
         let d = self.doc();
-        let Some(p) = d.path.clone() else { return self.say("This tab has no file yet") };
-        let Some(o) = committed(&p).map(|b| enc::read(&b, None)).filter(|o| !o.hex) else { return self.say("This file is in no commit yet, or Git is not on this PC") };
+        let Some(p) = d.path.clone() else { return self.say(tr("This tab has no file yet")) };
+        let Some(o) = committed(&p).map(|b| enc::read(&b, None)).filter(|o| !o.hex) else { return self.say(tr("This file is in no commit yet, or Git is not on this PC")) };
         let mut x = Doc::new("");
         // The same line endings, so that only the words count.
         let t = enc::with_eol(&o.buf.all().replace("\r\n", "\n"), d.eol);
         (x.buf, x.eol) = (crate::buf::Buf::new(&t), d.eol);
-        let n = format!("{} (last commit)", d.name);
+        let n = fill!("{name} (last commit)", name = d.name);
         self.compare_text(x, n);
     }
 
@@ -102,22 +103,22 @@ impl App {
     pub fn ask_folders(&mut self) {
         let dir = self.set.folder.clone();
         self.call(move |h| {
-            let Some(a) = os::ask(h, os::Ask::Named("The first folder"), dir.as_deref()).into_iter().next() else { return };
-            let Some(b) = os::ask(h, os::Ask::Named("The folder to compare it with"), a.parent()).into_iter().next() else { return };
+            let Some(a) = os::ask(h, os::Ask::Named(tr("The first folder")), dir.as_deref()).into_iter().next() else { return };
+            let Some(b) = os::ask(h, os::Ask::Named(tr("The folder to compare it with")), a.parent()).into_iter().next() else { return };
             crate::with(h, |x| x.compare_folders(a, b));
         });
     }
     pub fn compare_folders(&mut self, a: PathBuf, b: PathBuf) {
-        if find::same(&a, &b) { return self.say("That is the same folder twice"); }
-        self.say("Comparing the folders");
+        if find::same(&a, &b) { return self.say(tr("That is the same folder twice")); }
+        self.say(tr("Comparing the folders"));
         let (s, w) = (self.send.clone(), wake(self.window));
         std::thread::spawn(move || { let t = folders(&a, &b); let _ = s.send(Msg::Folders(a, b, t)); w(); });
     }
     pub fn folders_came(&mut self, a: PathBuf, b: PathBuf, text: String) {
         self.compare_off();
-        if let Some(i) = self.tabs.iter().position(|t| t.d.brief && t.d.name == FOLDERS) { self.drop_tab(i); }
+        if let Some(i) = self.tabs.iter().position(|t| t.d.brief && crate::words::is(&t.d.name, FOLDERS)) { self.drop_tab(i); }
         let mut d = Doc::new(&text);
-        (d.lang, d.auto, d.brief, d.locked, d.eol, d.name) = (lang::TEXT, false, true, true, enc::Eol::Lf, FOLDERS.into());
+        (d.lang, d.auto, d.brief, d.locked, d.eol, d.name) = (lang::TEXT, false, true, true, enc::Eol::Lf, tr(FOLDERS).into());
         d.base = vec![a, b];
         d.set_saved();
         self.add(d);
@@ -125,7 +126,7 @@ impl App {
     /// Two files beside each other, or the one that is there.
     pub fn go_pair(&mut self, p: &Path) {
         let v: Vec<PathBuf> = self.doc().base.iter().map(|d| d.join(p)).filter(|p| p.is_file()).collect();
-        match &v[..] { [x, y] => if self.open(y) { self.compare_file(x.clone()); }, [x] => { self.open(x); } _ => self.say("It is not there any more") }
+        match &v[..] { [x, y] => if self.open(y) { self.compare_file(x.clone()); }, [x] => { self.open(x); } _ => self.say(tr("It is not there any more")) }
     }
     /// A place in a file. From the output of a program it opens in the other half.
     pub fn go_place(&mut self, p: &Path, line: usize, col: usize) {
@@ -141,7 +142,7 @@ impl App {
     }
     /// The next or the last place that the output of a program names.
     pub fn next_place(&mut self, on: bool) {
-        let Some(i) = self.tabs.iter().position(|t| t.d.brief && t.d.name == "Output") else { return self.say("Run a program first. This goes through the places it names.") };
+        let Some(i) = self.tabs.iter().position(|t| t.d.brief && crate::words::is(&t.d.name, crate::exec::OUTPUT)) else { return self.say(tr("Run a program first. This goes through the places it names.")) };
         let d = &self.tabs[i].d;
         let Some(dir) = d.base.first().cloned() else { return };
         let (n, from) = (d.buf.lines(), self.spot.filter(|s| s.0 == d.id).map(|s| s.1));
@@ -149,7 +150,7 @@ impl App {
         let start = from.unwrap_or(if on { n - 1 } else { 0 });
         // Two lines in a row about the same place count once.
         let found = (1..=n.min(20_000)).map(|k| if on { (start + k) % n } else { (start + n - k % n) % n }).find_map(|l| crate::code::place(&d.buf.line(l), &dir).filter(|p| last.as_ref() != Some(&(p.1.clone(), p.2))).map(|p| (l, p)));
-        let Some((l, p)) = found else { return match last { Some((p, line)) => self.go_place(&p, line, 0), None => self.say("The program named no place in a file") } };
+        let Some((l, p)) = found else { return match last { Some((p, line)) => self.go_place(&p, line, 0), None => self.say(tr("The program named no place in a file")) } };
         let d = &mut self.tabs[i].d;
         let id = d.id;
         let at = d.buf.line_start(l);
@@ -160,7 +161,7 @@ impl App {
         self.say(what);
     }
 }
-pub const FOLDERS: &str = "Folders";
+pub const FOLDERS: &str = key("Folders");
 /// A list of what differs: by size first, then byte by byte.
 fn folders(a: &Path, b: &Path) -> String {
     let stop = AtomicBool::new(false);
@@ -176,11 +177,10 @@ fn folders(a: &Path, b: &Path) -> String {
         }
     }
     let count = |k: i32| v.iter().filter(|x| x.0 == k).count();
-    let files = |n: usize| format!("{n} file{}", if n == 1 { "" } else { "s" });
-    let mut o = format!("First:  {}\nSecond: {}\n\n{} the same, {} different, {} only in the first, {} only in the second.\n", a.display(), b.display(), files(same), count(0), count(1), count(2));
-    if !v.is_empty() { o += "Click a name to see the two beside each other, or to open the one.\n"; }
-    if x.len().max(y.len()) >= 200_000 { o += "There are very many files, so this is only the first part.\n"; }
-    for (k, title) in [(0, "Different"), (1, "Only in the first"), (2, "Only in the second")] { if count(k) > 0 { o += &format!("\n{title}\n"); for p in v.iter().filter(|x| x.0 == k) { o += &format!("    {}\n", p.1.display()); } } }
+    let mut o = format!("{}\n{}\n\n{}\n", fill!("First: {path}", path = a.display()), fill!("Second: {path}", path = b.display()), count!("{n} files the same, {other} different, {first} only in the first, {second} only in the second.", same, other = count(0), first = count(1), second = count(2)));
+    if !v.is_empty() { o += tr("Click a name to see the two beside each other, or to open the one."); o.push('\n'); }
+    if x.len().max(y.len()) >= 200_000 { o += tr("There are very many files, so this is only the first part."); o.push('\n'); }
+    for (k, title) in [(0, tr("Different")), (1, tr("Only in the first")), (2, tr("Only in the second"))] { if count(k) > 0 { o += &format!("\n{title}\n"); for p in v.iter().filter(|x| x.0 == k) { o += &format!("    {}\n", p.1.display()); } } }
     o
 }
 fn equal(a: &Path, b: &Path) -> bool {

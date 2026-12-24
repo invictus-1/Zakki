@@ -30,6 +30,9 @@ features = ["Win32_Globalization", "Win32_Graphics_DirectWrite", "Win32_Graphics
 [build-dependencies]
 serde_json = "1"
 
+[dev-dependencies]
+serde_json = "1"
+
 [profile.release]
 opt-level = 3
 lto = true

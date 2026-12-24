@@ -1,5 +1,6 @@
 //! Everything that is open: tabs, saving, finding, the palette. run.rs holds the commands, draw.rs shows it all, input.rs brings mouse and keys.
 pub use crate::{exec::Run, pane::{Compare, Split}, word::Words};
+use crate::words::{self, key, tr, Lang};
 use crate::{more::{Series, HUES}, cmds::{self, CMDS}, doc::{Doc, Sel, Then, Why}, enc::{self, Eol}, find::{self, Finder, Found, News, Opt}, gfx::{Canvas, R}, lang::{self, Kind, LANGS}, md, os, path, problem_list::Problem, store::{self, Note, Set, Wrong}, trouble, update, theme, view::{Opts, View}};
 use std::{collections::{HashMap, HashSet}, ops::Range, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, mpsc, Arc}, time::{Duration, Instant, SystemTime}};
 use unicode_segmentation::UnicodeSegmentation;
@@ -16,7 +17,7 @@ pub enum Focus { Find, With, Side, Pal, Mask, Page }
 pub enum Act {
     No, /** Outside of what is on top: closes it. */ Away, Do(&'static str), Min, Max, Close, Tab(u64), Shut(u64), Menu(&'static str), Pick(usize), Field(Focus),
     Panel(u8), Open(PathBuf), Dir(PathBuf), Line(usize), Page, Bar, Map, Gutter, Roll(usize), Opt(u8), Scope(u8), /** A match in a file, or the file itself. */ Found(usize, usize), Drop(usize), Hush(usize),
-    Set(&'static str), Theme(usize), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
+    Set(&'static str), Theme(usize), /** Zakki in this language, or as Windows. */ Speak(Option<Lang>), Paper(u8), Size(bool, i8), Chapter(u8), Key(&'static str), KeyBack(&'static str), Preset(bool), Lang(usize), Enc(usize, bool), Eol(u8), Indent(u8), Clip(usize),
     /** The other half of the window. */ Half, /** What is between the halves. */ Divide, /** The side panel's edge. */ Edge, /** Reminds of the line at the caret, then. */ Remind(i64), /** The same, again and again. */ Again(String), /** A colour for a highlight. */ Mark(u8), /** The handle beside a line. */ Grip(usize), /** The arrow beside a heading. */ Fold(usize), /** Something for a day: a note, a task, a reminder. Asks for the words, or puts them there. */ DayAsk(i64, u8), DayPut(i64, u8, String), /** Saves first, or not, and closes. */ Answer(bool), /** Closes a half: this one, or the other. */ HalfShut(bool), With(u64), WithFile(PathBuf), RunLine(String, bool), Macro(String, bool), NameMacro(String), NameLang(String), Word(usize),
     /** Into a column: text, or numbers. */ Column(String, bool), Put(String), Color(u8), NameSet(String), /** A set of tabs: beside the others, instead of them, or away with it. */ Tabs(String, u8), DropFolder(PathBuf), /** The right word, or (true) a word to learn. */ Spell(String, bool),
     /** A task in the list: done, or gone to. */ Tick(PathBuf, usize, String), At(PathBuf, usize), /** Takes a reminder out of its line. */ Unremind(PathBuf, String), Tag(String), Template(String), NameTemplate(String), Past(PathBuf), Lost(PathBuf), Draft(PathBuf), Rename(String), /** Opens or closes a part of the tree. */ Node(u64), /** A place in this text. */ Spot(usize), Snip(String), /** A pattern to search with. */ Try(String), /** The note of a day. */ Day(i64), /** Months on or back. */ Month(i64), Password,
@@ -56,7 +57,7 @@ impl Field {
 pub struct Tab { pub d: Doc, /** From the last session, and not read yet. True: its text is in a file of its own. */ pub asleep: Option<bool> }
 pub struct Item { pub title: String, pub key: String, pub act: Act, pub on: bool, pub dead: bool, /** A line above it. */ pub line: bool }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Something to write on a day. */ Day(i64, u8), /** Any time for a reminder. */ When, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Drafts, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
+pub enum Pal { Go, Lang, Enc, EncOpen, Eol, Indent, Theme, /** The language of Zakki itself. */ Speak, Clips, Links, Compare, Run, Macros, MacroDrop, MacroName, LangName, Column, Chars, Color, SetName, Sets(u8), Folders, Tags, Templates, TemplateName, Rename, /** Something to write on a day. */ Day(i64, u8), /** Any time for a reminder. */ When, /** Earlier versions. */ Past, /** Deleted notes. */ Lost, Drafts, Snips, /** Try out a pattern. */ Regex, /** The first or (true) the second time. */ Lock(bool), Unlock }
 pub struct Choice { pub icon: &'static str, pub title: String, pub note: String, pub key: String, pub act: Act }
 pub enum Over { None, Menu { x: i32, y: i32, rows: Vec<Item>, sel: Option<usize>, name: &'static str }, Pal { kind: Pal, rows: Vec<Choice>, sel: usize }, Settings, /** Before tabs close that are not saved. */ Ask { ids: Vec<u64>, lost: Vec<u64>, quit: bool } }
 pub struct Notice { pub n: usize, pub doc: u64, pub key: &'static str, pub warn: bool, pub text: String, pub buttons: Vec<(&'static str, &'static str)> }
@@ -126,12 +127,23 @@ impl App {
     pub fn told(&self, key: &str, doc: u64) -> bool { self.notices.iter().any(|n| n.key == key && n.doc == doc) }
     pub fn call(&mut self, f: impl FnOnce(HWND) + 'static) { self.after.push(After::Call(Box::new(f))); }
     /// The keys of a command, as long as they do this here.
-    pub fn keys_of(&self, id: &str) -> String { let k = cmds::by(id).map_or("", |c| cmds::key_of(c, &self.set.keys, self.set.npp)); if !cmds::NOTES.contains(&id) && self.doc().dresses() && self.note_keys.contains_key(k) { String::new() } else { k.into() } }
+    pub fn keys_of(&self, id: &str) -> String { let k = cmds::by(id).map_or("", |c| cmds::key_of(c, &self.set.keys, self.set.npp)); if !cmds::NOTES.contains(&id) && self.doc().dresses() && self.note_keys.contains_key(k) { String::new() } else { words::keys(k) } }
     /// What some keys do, here and now.
     pub fn meant(&self, k: &str) -> Option<&'static str> {
         let n = self.note_keys.get(k).copied();
         let here = self.focus == Focus::Page && self.doc().dresses();
         if here { n } else { None }.or_else(|| self.keymap.get(k).copied()).or(n.filter(|_| self.focus == Focus::Page))
+    }
+    /// Zakki speaks another language from now on.
+    pub fn speak(&mut self, l: Option<Lang>) {
+        self.set.lang = l;
+        words::speak(l);
+        self.cv.reword();
+        self.counted.0 = (0, 0);
+        self.save_set();
+        crate::quick::poke();
+        crate::stick::tell(crate::stick::WM_SEEN, self.window);
+        self.run("settings");
     }
     pub fn save_set(&mut self) { self.keymap = cmds::keymap(&self.set.keys, self.set.npp); self.note_keys = cmds::note_keys(&self.set.keys, self.set.npp); self.set.save(); }
 
@@ -144,11 +156,11 @@ impl App {
             // A tab's name is written down with the session, so a locked note only has the name of its file.
             Some(p) if d.key.is_some() => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
             Some(p) if !(d.is_note() && store::in_notes(p)) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-            p if d.is_note() && d.buf.len() > 0 && !d.brief => store::about(&head(), p.as_deref().unwrap_or(Path::new("New note"))).0,
+            p if d.is_note() && d.buf.len() > 0 && !d.brief => store::about(&head(), p.as_deref().unwrap_or(Path::new(tr("New note")))).0,
             Some(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
             None if d.brief => d.name.clone(),
-            None if d.is_note() => "New note".into(),
-            None => format!("New {}", LANGS[d.lang].name),
+            None if d.is_note() => tr("New note").into(),
+            None => fill!("New {name}", name = lang::name(d.lang)),
         }
     }
     pub fn rename(&mut self, i: usize) { if self.tabs[i].asleep.is_none() { self.tabs[i].d.name = App::name(&self.tabs[i].d); } }
@@ -164,17 +176,17 @@ impl App {
         if !fine && d.part && !d.shut {
             // There, but another program has it. The tab goes on waiting, with nothing lost and nothing written.
             self.tabs[i].asleep = Some(own);
-            return self.tell("unread", id, true, format!("{name} can't be read right now. Another program may be using it. Nothing is lost."), &[("Try again", "wake"), ("Close the tab", "close")]);
+            return self.tell("unread", id, true, fill!("{name} can't be read right now. Another program may be using it. Nothing is lost.", name = name), &[(tr("Try again"), "wake"), (tr("Close the tab"), "close")]);
         }
         self.hush("unread", id);
         let d = &self.tabs[i].d;
         if !fine {
             let p = d.path.as_ref().map_or(name, |p| p.display().to_string());
-            self.tell("gone", id, true, format!("{p} is not there any more."), &[("Close the tab", "close")]);
+            self.tell("gone", id, true, fill!("{p} is not there any more.", p = p), &[(tr("Close the tab"), "close")]);
         } else if own && d.path.as_deref().and_then(store::disk).is_some_and(|n| Some(n) != was) { self.changed(id); }
         self.rename(i);
     }
-    pub fn changed(&mut self, id: u64) { self.tell("changed", id, true, "Another program changed this file, and this tab has changes too.", &[("Load the file", "load"), ("Keep mine", "keep-mine")]); }
+    pub fn changed(&mut self, id: u64) { self.tell("changed", id, true, tr("Another program changed this file, and this tab has changes too."), &[(tr("Load the file"), "load"), (tr("Keep mine"), "keep-mine")]); }
     pub fn show(&mut self, i: usize) {
         if i >= self.tabs.len() { return; }
         self.rouse(i);
@@ -224,14 +236,14 @@ impl App {
         let t = &self.tabs[i];
         if t.d.brief { if self.run.as_ref().is_some_and(|r| r.doc == id) { self.stop_run(); } self.drop_tab(i); return; }
         let own = t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty());
-        if t.asleep.is_none() && own && !t.d.locked && t.d.buf.len() > 0 && !store::keep(&t.d) { if t.d.key.is_some() { return self.say("This locked note could not be saved, so it stays open"); } let big = t.d.buf.len() as u64 > crate::enc::BIG; self.tell("big", id, true, if big { "This text is too big to keep without a file. Save it first." } else { "This text could not be kept without a file. The disk may be full. Save it first." }, &[("Save", "save"), ("Close without saving", "close-lose")]); return; }
+        if t.asleep.is_none() && own && !t.d.locked && t.d.buf.len() > 0 && !store::keep(&t.d) { if t.d.key.is_some() { return self.say(tr("This locked note could not be saved, so it stays open")); } let big = t.d.buf.len() as u64 > crate::enc::BIG; self.tell("big", id, true, if big { tr("This text is too big to keep without a file. Save it first.") } else { tr("This text could not be kept without a file. The disk may be full. Save it first.") }, &[(tr("Save"), "save"), (tr("Close without saving"), "close-lose")]); return; }
         self.shut(i, own);
     }
     pub fn shut(&mut self, i: usize, own: bool) {
         let t = self.drop_tab(i);
         if t.d.buf.len() == 0 && t.d.path.is_none() && t.asleep.is_none() { return; }
         if t.asleep.is_none() { store::keep_steps(&t.d); }
-        if own { self.say(format!("{} is kept. Ctrl+Shift+T brings it back.", t.d.name)); }
+        if own { self.say(fill!("{name} is kept. Ctrl+Shift+T brings it back.", name = t.d.name)); }
         if let Some(p) = &t.d.path { self.recent(p.clone()); }
         self.closed.push((store::pack(&t.d, own), t.d.id));
         self.thin();
@@ -249,7 +261,7 @@ impl App {
         }
     }
     pub fn reopen(&mut self) {
-        let Some((l, _)) = self.closed.pop() else { self.say("No closed tab to bring back"); return };
+        let Some((l, _)) = self.closed.pop() else { self.say(tr("No closed tab to bring back")); return };
         let Some((d, own)) = store::unpack(&l) else { return };
         if let Some(i) = d.path.as_ref().and_then(|p| self.has(p)) { self.show(i); return; }
         let at = (self.cur + 1).min(self.tabs.len());
@@ -268,7 +280,7 @@ impl App {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => { let mut d = Doc::new(""); d.lang = lang::by_file(&p.file_name().unwrap_or_default().to_string_lossy(), "").unwrap_or(lang::TEXT); d.auto = false; d.gone = true; d.path = Some(p.clone()); (d.tab, d.spaces) = (self.set.tab, self.set.spaces); d }
             // Windows says 123 or 161 to a name that no file can have.
-            Err(e) => { if !matches!(e.raw_os_error(), Some(123 | 161)) { trouble::note(Problem::Open, &e); } self.tell("open", 0, true, format!("{} could not be opened: {}.", p.display(), why(&e)), &[]); return false; }
+            Err(e) => { if !matches!(e.raw_os_error(), Some(123 | 161)) { trouble::note(Problem::Open, &e); } self.tell("open", 0, true, fill!("{path} could not be opened: {why}.", path = p.display(), why = why(&e)), &[]); return false; }
         };
         self.recent(p);
         let (id, huge, paged, hex, part) = (d.id, d.huge(), d.buf.is_paged(), d.hex, d.part);
@@ -277,14 +289,14 @@ impl App {
         self.add(d);
         if let Some(i) = spare.and_then(|s| self.find(s)) { self.drop_tab(i); }
         if hex { self.told_hex(id, part); }
-        else if part { self.tell("hex", id, true, "Some bytes of this file do not fit this encoding. It is only shown, so that nothing is lost.", &[("Choose another encoding", "enc-open")]); }
-        else if huge { self.tell("huge", id, false, "This file is very big, so the map and folding are off. Save often: unsaved changes to it are not kept.", &[]); }
-        else if paged { self.tell("huge", id, false, "This file is big. Save often: unsaved changes to it are not kept.", &[]); }
+        else if part { self.tell("hex", id, true, tr("Some bytes of this file do not fit this encoding. It is only shown, so that nothing is lost."), &[(tr("Choose another encoding"), "enc-open")]); }
+        else if huge { self.tell("huge", id, false, tr("This file is very big, so the map and folding are off. Save often: unsaved changes to it are not kept."), &[]); }
+        else if paged { self.tell("huge", id, false, tr("This file is big. Save often: unsaved changes to it are not kept."), &[]); }
         true
     }
 
     /// Says what can be done with a file that is shown as numbers.
-    pub fn told_hex(&mut self, id: u64, part: bool) { self.tell("hex", id, false, if part { "This file is not text. Its first part is shown as numbers and cannot be changed here." } else { "This file is shown as numbers. Type over the numbers or the letters to change it. Delete takes a byte out, Insert puts one in." }, &[]); }
+    pub fn told_hex(&mut self, id: u64, part: bool) { self.tell("hex", id, false, if part { tr("This file is not text. Its first part is shown as numbers and cannot be changed here.") } else { tr("This file is shown as numbers. Type over the numbers or the letters to change it. Delete takes a byte out, Insert puts one in.") }, &[]); }
 
     // ---- saving and keeping ----
 
@@ -292,20 +304,20 @@ impl App {
     pub fn save(&mut self, i: usize) -> bool {
         self.rouse(i);
         let d = &mut self.tabs[i].d;
-        if d.locked && (!d.hex || d.part) { let brief = d.brief; self.say(if brief { "This is only shown here. Copy it to keep it." } else { "This file is only shown here, so it cannot be saved" }); return false; }
+        if d.locked && (!d.hex || d.part) { let brief = d.brief; self.say(if brief { tr("This is only shown here. Copy it to keep it.") } else { tr("This file is only shown here, so it cannot be saved") }); return false; }
         let Some(p) = d.path.clone() else {
             // A note saves itself. Anything else needs a name.
-            if d.is_note() { self.keep_tab(i, true); let d = &self.tabs[i].d; let (ok, blank) = (d.path.is_some(), d.buf.len() < 2000 && d.buf.all().trim().is_empty()); self.say(if ok { "Saved in your notes" } else if blank { "There is nothing to save yet" } else { "This note could not be saved in your notes folder. Try again, or use Save as." }); return false; }
+            if d.is_note() { self.keep_tab(i, true); let d = &self.tabs[i].d; let (ok, blank) = (d.path.is_some(), d.buf.len() < 2000 && d.buf.all().trim().is_empty()); self.say(if ok { tr("Saved in your notes") } else if blank { tr("There is nothing to save yet") } else { tr("This note could not be saved in your notes folder. Try again, or use Save as.") }); return false; }
             self.show(i);
             self.run("save-as");
             return false;
         };
         if store::disk(&p).is_some_and(|n| Some(n) != d.disk) {
             let id = d.id;
-            if d.dirty() || d.gone || d.disk.is_none() { if self.both(i) { return false; } self.tell("changed", id, true, "Another program changed this file after it was opened here.", &[("Load the file", "load"), ("Save mine over it", "save-over")]); return false; }
+            if d.dirty() || d.gone || d.disk.is_none() { if self.both(i) { return false; } self.tell("changed", id, true, tr("Another program changed this file after it was opened here."), &[(tr("Load the file"), "load"), (tr("Save mine over it"), "save-over")]); return false; }
             // Nothing was changed here, so the newer file is the right one.
             self.load(i, None);
-            self.say("The file was newer, so it was loaded");
+            self.say(tr("The file was newer, so it was loaded"));
             return false;
         }
         self.write(i, &p)
@@ -314,15 +326,15 @@ impl App {
         let d = &mut self.tabs[i].d;
         let id = d.id;
         match store::save(d, p) {
-            Ok(()) => { d.kept = d.rev; let (own, snips) = (p.starts_with(App::langs_dir()), find::same(p, &crate::snip::file())); if store::in_notes(p) { let w = self.window; crate::stick::tell(crate::stick::WM_SEEN, w); } self.notices.retain(|n| n.doc != id || !matches!(n.key, "save" | "changed" | "gone" | "big")); self.note_changed(i); if own { self.read_langs(); } if snips { let n = crate::snip::load(); self.say(format!("Saved. {n} snippet{} of your own.", if n == 1 { "" } else { "s" })); } self.git_look(i, false); true }
-            Err(Wrong::Char(c)) => { let e = d.enc.name(); self.tell("save", id, true, format!("“{c}” does not exist in {e}. Nothing was saved yet."), &[("Save as UTF-8", "save-utf8")]); false }
-            Err(Wrong::Io(e)) => { let b: &[_] = if e.kind() == std::io::ErrorKind::PermissionDenied { &[("Save as administrator", "save-admin"), ("Save as", "save-as")] } else { &[("Try again", "save"), ("Save as", "save-as")] }; self.tell("save", id, true, format!("Not saved: {}.", why(&e)), b); false }
+            Ok(()) => { d.kept = d.rev; let (own, snips) = (p.starts_with(App::langs_dir()), find::same(p, &crate::snip::file())); if store::in_notes(p) { let w = self.window; crate::stick::tell(crate::stick::WM_SEEN, w); } self.notices.retain(|n| n.doc != id || !matches!(n.key, "save" | "changed" | "gone" | "big")); self.note_changed(i); if own { self.read_langs(); } if snips { let n = crate::snip::load(); self.say(count!("Saved. {n} snippets of your own.", n)); } self.git_look(i, false); true }
+            Err(Wrong::Char(c)) => { let e = d.enc.name(); self.tell("save", id, true, fill!("“{c}” does not exist in {e}. Nothing was saved yet.", c = c, e = e), &[(tr("Save as UTF-8"), "save-utf8")]); false }
+            Err(Wrong::Io(e)) => { let b: &[_] = if e.kind() == std::io::ErrorKind::PermissionDenied { &[(tr("Save as administrator"), "save-admin"), (tr("Save as"), "save-as")] } else { &[(tr("Try again"), "save"), (tr("Save as"), "save-as")] }; self.tell("save", id, true, fill!("Not saved: {why}.", why = why(&e)), b); false }
         }
     }
     pub fn save_to(&mut self, i: usize, p: PathBuf) {
         let d = &mut self.tabs[i].d;
-        if d.part { return self.say("This file is only shown here, so it cannot be saved"); }
-        if d.key.is_some() { return self.say("Take the password off first"); }
+        if d.part { return self.say(tr("This file is only shown here, so it cannot be saved")); }
+        if d.key.is_some() { return self.say(tr("Take the password off first")); }
         let l = lang::by_file(&p.file_name().unwrap_or_default().to_string_lossy(), "");
         let old = (d.path.replace(p.clone()), d.own_name);
         d.own_name = false;
@@ -331,12 +343,12 @@ impl App {
             match l.filter(|_| !d.hex) { Some(l) if d.lang != l => { d.set_lang(l); d.detected = false; } None if d.is_note() => d.set_lang(lang::TEXT), _ => {} }
             d.auto = false;
             self.recent(p);
-            self.say("Saved");
+            self.say(tr("Saved"));
         } else {
             (self.tabs[i].d.path, self.tabs[i].d.own_name) = old;
             // The tab has its old file again, so no button here may write to that one.
             let id = self.tabs[i].d.id;
-            if let Some(n) = self.notices.iter_mut().find(|n| n.key == "save" && n.doc == id) { n.buttons = vec![if n.buttons.iter().any(|b| b.1 == "save-utf8") { ("Save as UTF-8", "save-as-utf8") } else { ("Save as", "save-as") }]; }
+            if let Some(n) = self.notices.iter_mut().find(|n| n.key == "save" && n.doc == id) { n.buttons = vec![if n.buttons.iter().any(|b| b.1 == "save-utf8") { (tr("Save as UTF-8"), "save-as-utf8") } else { (tr("Save as"), "save-as") }]; }
         }
         self.rename(i);
     }
@@ -426,7 +438,7 @@ impl App {
         let id = t.d.id;
         match store::disk(&p) {
             None if self.stick.is_some() => self.stick_lost(),
-            None => if t.d.disk.is_some() && !t.d.gone { let typed = t.d.dirty(); t.d.gone = true; t.d.set_dirty(); t.d.rev += 1; if t.d.key.is_some() && !typed { t.d.kept = t.d.rev; } self.after.push(After::Keep); self.tell("gone", id, true, "This file was moved or deleted. Saving makes it again.", &[("Save", "save"), ("Close the tab", "close")]); },
+            None => if t.d.disk.is_some() && !t.d.gone { let typed = t.d.dirty(); t.d.gone = true; t.d.set_dirty(); t.d.rev += 1; if t.d.key.is_some() && !typed { t.d.kept = t.d.rev; } self.after.push(After::Keep); self.tell("gone", id, true, tr("This file was moved or deleted. Saving makes it again."), &[(tr("Save"), "save"), (tr("Close the tab"), "close")]); },
             // It was away when the tab was first looked at, and nothing was written since.
             _ if t.d.gone && t.d.disk.is_none() && !t.d.dirty() && t.d.buf.len() == 0 => self.load(i, None),
             n if n == t.d.disk || t.d.disk.is_none() => {}
@@ -477,9 +489,9 @@ impl App {
                 self.notices.retain(|n| n.doc != id || !matches!(n.key, "changed" | "gone" | "save"));
                 self.rename(i);
                 self.hush("hex", id);
-                if odd { self.tell("hex", id, true, "Some bytes of this file do not fit this encoding. It is only shown, so that nothing is lost.", &[("Choose another encoding", "enc-open")]); }
+                if odd { self.tell("hex", id, true, tr("Some bytes of this file do not fit this encoding. It is only shown, so that nothing is lost."), &[(tr("Choose another encoding"), "enc-open")]); }
             }
-            Err(e) => { store::unread(&e); self.say(format!("Could not load it: {}", why(&e))); }
+            Err(e) => { store::unread(&e); self.say(fill!("Could not load it: {why}", why = why(&e))); }
         }
         self.tabs[i].d.ro = ro;
         self.git_look(i, false);
@@ -492,19 +504,19 @@ impl App {
     pub fn settle(&mut self) {
         self.ready = true;
         if store::new_drafts() {
-            self.tell("drafts", 0, false, "Drafts without a tab were kept separately.", &[("See drafts", "drafts")]);
+            self.tell("drafts", 0, false, tr("Drafts without a tab were kept separately."), &[(tr("See drafts"), "drafts")]);
         }
         // Behind whatever the tabs have to say, as that matters more.
-        if store::Set::unread() { self.tell("unread-settings", 0, true, "Your settings couldn't be read, so Zakki uses its usual ones for now. Your own settings file is left as it is.", &[("What happened", "problems")]); }
-        if os::notes_unread() { self.tell("unread-where", 0, true, format!("The file that says where your notes are couldn't be read, so Zakki uses {} for now. Close Zakki and open it again.", os::notes().display()), &[("What happened", "problems")]); }
-        if trouble::ended_badly() { self.tell("crashed", 0, false, "Zakki ended without closing the last time. Your text is as it was last kept.", &[("What happened", "problems")]); self.notices.rotate_right(1); }
+        if store::Set::unread() { self.tell("unread-settings", 0, true, tr("Your settings couldn't be read, so Zakki uses its usual ones for now. Your own settings file is left as it is."), &[(tr("What happened"), "problems")]); }
+        if os::notes_unread() { self.tell("unread-where", 0, true, fill!("The file that says where your notes are couldn't be read, so Zakki uses {path} for now. Close Zakki and open it again.", path = os::notes().display()), &[(tr("What happened"), "problems")]); }
+        if trouble::ended_badly() { self.tell("crashed", 0, false, tr("Zakki ended without closing the last time. Your text is as it was last kept."), &[(tr("What happened"), "problems")]); self.notices.rotate_right(1); }
         self.due = crate::day::load();
         crate::past::thin();
         if !self.alone { crate::stick::all(); }
         self.read_notes();
         self.read_macros();
         // Once, and only if there is something to bring over.
-        if !self.set.offered && !self.alone && crate::npp::place().is_some() { self.set.offered = true; self.set.save(); self.tell("npp", 0, false, "Notepad++ has tabs on this PC. Zakki can open them too, with the text that was never saved.", &[("Bring them over", "npp"), ("No, thanks", "npp-no")]); }
+        if !self.set.offered && !self.alone && crate::npp::place().is_some() { self.set.offered = true; self.set.save(); self.tell("npp", 0, false, tr("Notepad++ has tabs on this PC. Zakki can open them too, with the text that was never saved."), &[(tr("Bring them over"), "npp"), (tr("No, thanks"), "npp-no")]); }
         if self.set.folder.is_some() { self.read_folder(); }
         let ids: Vec<u64> = self.tabs.iter().map(|t| t.d.id).chain(self.closed.iter().map(|c| c.1)).collect();
         let alone = self.alone;
@@ -600,26 +612,25 @@ impl App {
         if d.own_name { if let Some(p) = d.path.take() { if store::disk(&p) == d.disk { crate::past::deleted(&p); let _ = std::fs::remove_file(&p); } self.notes.retain(|n| n.path != p); } (d.own_name, d.disk) = (false, None); d.set_dirty(); }
         d.guess_indent();
         let id = d.id;
-        self.tell("detect", id, false, format!("This looks like {}, so it is coloured that way.", LANGS[l].name), &[("Keep as a note", "keep-note")]);
+        self.tell("detect", id, false, fill!("This looks like {name}, so it is coloured that way.", name = lang::name(l)), &[(tr("Keep as a note"), "keep-note")]);
         self.rename(i);
     }
     pub fn paste(&mut self, raw: &str, exact: bool) {
         let (rev, id) = { let d = self.doc(); (d.rev, d.id) };
         let d = &mut self.tabs[self.cur].d;
-        if d.ro { return self.say(RO); }
-        if d.locked { self.say("This file cannot be changed here"); return; }
+        if d.ro { return self.say(tr(RO)); }
+        if d.locked { self.say(tr("This file cannot be changed here")); return; }
         let p = enc::paste(raw, d.eol, self.set.tidy && !exact);
         d.paste(if exact { raw } else { &p.text });
         self.touched(rev, id);
         self.detect();
         if !exact && (p.broken > 0 && self.set.tidy || p.hidden > 0) {
-            let s = |n: usize, w: &str| format!("{n} {w} character{}", if n == 1 { "" } else { "s" });
-            let b: &[_] = if p.hidden > 0 { &[("Remove invisible", "hidden")] } else { &[] };
-            let text = match (if self.set.tidy { p.broken } else { 0 }, p.hidden) { (b, 0) => format!("{} removed from what you pasted.", s(b, "broken")), (0, h) => format!("What you pasted has {}, shown as small marks.", s(h, "invisible")), (b, h) => format!("{} removed. {} left, shown as small marks.", s(b, "broken"), s(h, "invisible")) };
+            let b: &[_] = if p.hidden > 0 { &[(tr("Remove invisible"), "hidden")] } else { &[] };
+            let text = match (if self.set.tidy { p.broken } else { 0 }, p.hidden) { (b, 0) => count!("{n} broken characters removed from what you pasted.", b), (0, h) => count!("What you pasted has {n} invisible characters, shown as small marks.", h), (b, h) => crate::words::sentences(&[&count!("{n} broken characters removed from what you pasted.", b), &count!("{n} invisible characters are left, shown as small marks.", h)]) };
             self.tell("paste", id, false, text, b);
         }
     }
-    pub fn copied(&mut self, s: String) { if s.is_empty() { return; } let secret = self.doc().key.is_some(); if !os::clip_set(self.window as HWND, &s, secret) { trouble::note(Problem::Clipboard, trouble::windows()); self.say("Another program is holding the clipboard. Try again."); } if secret { return; } self.clips.retain(|c| *c != s); if s.len() < 1 << 20 { self.clips.insert(0, s); self.clips.truncate(20); } }
+    pub fn copied(&mut self, s: String) { if s.is_empty() { return; } let secret = self.doc().key.is_some(); if !os::clip_set(self.window as HWND, &s, secret) { trouble::note(Problem::Clipboard, trouble::windows()); self.say(tr("Another program is holding the clipboard. Try again.")); } if secret { return; } self.clips.retain(|c| *c != s); if s.len() < 1 << 20 { self.clips.insert(0, s); self.clips.truncate(20); } }
 
     // ---- finding ----
 
@@ -665,8 +676,8 @@ impl App {
         let m = self.doc().main().range();
         let v = &self.search.hits;
         let i = if on { v.partition_point(|r| r.start < m.end || *r == m) } else { v.partition_point(|r| r.start < m.start).wrapping_sub(1) };
-        let Some(r) = v.get(i).or(if on { v.first() } else { v.last() }).cloned() else { self.say(format!("No match for “{}”", self.query())); return };
-        if i >= v.len() { self.say(if on { "Went on from the start" } else { "Went on from the end" }); }
+        let Some(r) = v.get(i).or(if on { v.first() } else { v.last() }).cloned() else { self.say(fill!("No match for “{what}”", what = self.query())); return };
+        if i >= v.len() { self.say(if on { tr("Went on from the start") } else { tr("Went on from the end") }); }
         self.d().sels = vec![Sel::new(r.start, r.end)];
         self.reveal(true);
     }
@@ -689,15 +700,15 @@ impl App {
         let Some(f) = self.search.finder.clone() else { return };
         let with = crate::enc::with_eol(&self.fields[1].s, self.doc().eol);
         let (rev, id) = (self.doc().rev, self.doc().id);
-        if self.doc().ro { return self.say(RO); }
+        if self.doc().ro { return self.say(tr(RO)); }
         if self.doc().locked { return; }
         if all {
-            if self.doc().huge() { self.say("This file is too big to replace everything at once"); return; }
+            if self.doc().huge() { self.say(tr("This file is too big to replace everything at once")); return; }
             let e = f.replace_all(&self.doc().buf.all(), &with);
             let n = e.len();
-            if f.gave_up() { return self.say("This pattern is too much work for a text this long. Nothing was changed."); }
+            if f.gave_up() { return self.say(tr("This pattern is too much work for a text this long. Nothing was changed.")); }
             self.d().apply(e, Then::Stay, Why::Other);
-            self.say(if n == 0 { "Nothing to replace".into() } else { format!("{n} replaced") });
+            self.say(if n == 0 { tr("Nothing to replace").into() } else { count!("{n} replaced", n) });
         } else {
             let m = self.doc().main().range();
             if !self.search.hits.contains(&m) { self.jump(true); return; }
@@ -775,7 +786,9 @@ impl App {
         self.every.on = false;
         self.focus = Focus::Page;
         self.after.push(After::Keep);
-        self.tell("files", 0, failed > 0, format!("{n} replaced in {files} file{}.{}", if files == 1 { "" } else { "s" }, if failed > 0 { format!(" {failed} could not be changed.") } else { String::new() }), if some { &[("Undo in every file", "undo-files")] } else { &[] });
+        let text = crate::words::sentences(&[&count!("{total} replaced in {n} files.", files, total = n), &if failed > 0 { count!("{n} files could not be changed.", failed) } else { String::new() }]);
+        let undo: &[_] = if some { &[(tr("Undo in every file"), "undo-files")] } else { &[] };
+        self.tell("files", 0, failed > 0, text, undo);
         self.read_notes();
     }
 
@@ -791,56 +804,56 @@ impl App {
         let mut v: Vec<(i32, Choice)> = vec![];
         let mut put = |q: &str, icon, title: String, note: String, key: &str, act| { if let Some(s) = fit(q, &title).or_else(|| fit(q, &note).filter(|s| *s > 10).map(|s| s / 4)) { v.push((s, Choice { icon, title, note, key: key.into(), act })); } };
         let d = &self.tabs[self.cur].d;
-        let is = |on: bool| if on { "Now".to_string() } else { String::new() };
+        let is = |on: bool| if on { tr("Now||the choice that is in use").to_string() } else { String::new() };
         match kind {
-            Pal::Go if q.starts_with('>') => { for c in CMDS { if c.id != "commands" { put(&q[1..], "", c.title.into(), String::new(), &self.keys_of(c.id), Act::Do(c.id)); } } for (n, _) in &self.macros { put(&q[1..], "", format!("Play “{n}”"), "Macro".into(), self.set.keys.iter().find(|k| k.0.strip_prefix("macro:") == Some(n)).map_or("", |k| &k.1), Act::Macro(n.clone(), false)); } }
-            Pal::Go if q.starts_with(':') => { let n = q[1..].trim().parse::<usize>().unwrap_or(0); let last = d.buf.lines(); let l = n.clamp(1, last); put("", path::RIGHT, if n == 0 { format!("Type a line number, 1 to {last}") } else { format!("Go to line {l}") }, String::new(), "", if n == 0 { Act::No } else { Act::Line(l - 1) }); }
-            Pal::Go if q.starts_with('@') => for (l, deep, name) in &self.outline.1 { put(&q[1..], path::OUTLINE, format!("{}{name}", "  ".repeat(*deep)), format!("Line {}", l + 1), "", Act::Line(*l)); },
+            Pal::Go if q.starts_with('>') => { for c in CMDS { if c.id != "commands" { put(&q[1..], "", tr(c.title).into(), String::new(), &self.keys_of(c.id), Act::Do(c.id)); } } for (n, _) in &self.macros { put(&q[1..], "", fill!("Play “{n}”", n = n), tr("Macro").into(), &self.set.keys.iter().find(|k| k.0.strip_prefix("macro:") == Some(n)).map_or(String::new(), |k| words::keys(&k.1)), Act::Macro(n.clone(), false)); } }
+            Pal::Go if q.starts_with(':') => { let n = q[1..].trim().parse::<usize>().unwrap_or(0); let last = d.buf.lines(); let l = n.clamp(1, last); put("", path::RIGHT, if n == 0 { fill!("Type a line number, 1 to {last}", last = last) } else { fill!("Go to line {l}", l = l) }, String::new(), "", if n == 0 { Act::No } else { Act::Line(l - 1) }); }
+            Pal::Go if q.starts_with('@') => for (l, deep, name) in &self.outline.1 { put(&q[1..], path::OUTLINE, format!("{}{name}", "  ".repeat(*deep)), fill!("Line {what}", what = l + 1), "", Act::Line(*l)); },
             Pal::Go => {
                 let mut seen = HashSet::new();
                 for t in self.used.iter().rev().filter_map(|u| self.tabs.iter().find(|t| t.d.id == *u)) {
                     if let Some(p) = &t.d.path { seen.insert(p.to_string_lossy().to_lowercase()); }
                     if t.d.id == d.id && q.is_empty() { continue; }
-                    put(&q, icon(t.d.lang), t.d.name.clone(), "Open".into(), "", Act::Tab(t.d.id));
+                    put(&q, icon(t.d.lang), t.d.name.clone(), tr("Open||this file is open already").into(), "", Act::Tab(t.d.id));
                 }
                 for n in &self.notes { if seen.insert(n.path.to_string_lossy().to_lowercase()) { put(&q, path::NOTE, n.title.clone(), n.line.clone(), "", Act::Open(n.path.clone())); } }
                 for p in self.set.recent.iter().chain(&self.files).take(if q.is_empty() { 60 } else { usize::MAX }) { if seen.insert(p.to_string_lossy().to_lowercase()) { let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned(); put(&q, icon(lang::by_file(&n, "").unwrap_or(lang::TEXT)), n, p.parent().map_or(String::new(), |d| d.display().to_string()), "", Act::Open(p.clone())); } }
             }
-            Pal::Lang => { let mut l: Vec<usize> = (0..LANGS.len()).collect(); l[2..].sort_by_key(|i| LANGS[*i].name.to_lowercase()); for i in l { put(&q, icon(i), LANGS[i].name.into(), is(i == d.lang), "", Act::Lang(i)); } }
+            Pal::Lang => { let mut l: Vec<usize> = (0..LANGS.len()).collect(); l[2..].sort_by_key(|i| LANGS[*i].name.to_lowercase()); for i in l { put(&q, icon(i), lang::name(i).into(), is(i == d.lang), "", Act::Lang(i)); } }
             Pal::Compare => {
-                put(&q, path::FOLDER, "Choose a file".into(), String::new(), "", Act::Do("compare-file"));
-                put(&q, path::TEXT, "The saved file".into(), "What this tab changed".into(), "", Act::Do("compare-saved"));
-                if d.git.is_some() { put(&q, path::DAYS, "The last commit".into(), "Git".into(), "", Act::Do("compare-git")); }
-                put(&q, path::PASTE, "What was copied".into(), "The clipboard".into(), "", Act::Do("compare-clip"));
+                put(&q, path::FOLDER, tr("Choose a file").into(), String::new(), "", Act::Do("compare-file"));
+                put(&q, path::TEXT, tr("The saved file").into(), tr("What this tab changed").into(), "", Act::Do("compare-saved"));
+                if d.git.is_some() { put(&q, path::DAYS, tr("The last commit").into(), tr("Git").into(), "", Act::Do("compare-git")); }
+                put(&q, path::PASTE, tr("What was copied").into(), tr("The clipboard").into(), "", Act::Do("compare-clip"));
                 let mut seen = HashSet::new();
-                for t in self.used.iter().rev().filter_map(|u| self.tabs.iter().find(|t| t.d.id == *u)) { if let Some(p) = &t.d.path { seen.insert(p.to_string_lossy().to_lowercase()); } if t.d.id != d.id { put(&q, icon(t.d.lang), t.d.name.clone(), "Open".into(), "", Act::With(t.d.id)); } }
+                for t in self.used.iter().rev().filter_map(|u| self.tabs.iter().find(|t| t.d.id == *u)) { if let Some(p) = &t.d.path { seen.insert(p.to_string_lossy().to_lowercase()); } if t.d.id != d.id { put(&q, icon(t.d.lang), t.d.name.clone(), tr("Open||this file is open already").into(), "", Act::With(t.d.id)); } }
                 for p in self.set.recent.iter().chain(&self.files).take(if q.is_empty() { 60 } else { usize::MAX }) { if seen.insert(p.to_string_lossy().to_lowercase()) { let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned(); put(&q, icon(lang::by_file(&n, "").unwrap_or(lang::TEXT)), n, p.parent().map_or(String::new(), |d| d.display().to_string()), "", Act::WithFile(p.clone())); } }
             }
             Pal::Run => {
-                if q.trim().is_empty() { put("", "", "Write a command, such as python \"$(FULL_CURRENT_PATH)\"".into(), String::new(), "", Act::No); }
-                else { put("", path::RIGHT, "Run it here".into(), "Shows what it says in the lower half".into(), "", Act::RunLine(q.clone(), false)); put("", path::MAX, "Run it in its own window".into(), "For programs that ask for something".into(), "", Act::RunLine(q.clone(), true)); }
-                for (_, r) in self.set.runs.iter().filter(|r| r.1 != q) { put("", "", r.clone(), "Used before".into(), "", Act::RunLine(r.clone(), false)); }
+                if q.trim().is_empty() { put("", "", tr("Write a command, such as python \"$(FULL_CURRENT_PATH)\"").into(), String::new(), "", Act::No); }
+                else { put("", path::RIGHT, tr("Run it here").into(), tr("Shows what it says in the lower half").into(), "", Act::RunLine(q.clone(), false)); put("", path::MAX, tr("Run it in its own window").into(), tr("For programs that ask for something").into(), "", Act::RunLine(q.clone(), true)); }
+                for (_, r) in self.set.runs.iter().filter(|r| r.1 != q) { put("", "", r.clone(), tr("Used before").into(), "", Act::RunLine(r.clone(), false)); }
             }
-            Pal::Macros | Pal::MacroDrop => for (n, s) in &self.macros { put(&q, "", n.clone(), format!("{} step{}", s.len(), if s.len() == 1 { "" } else { "s" }), "", Act::Macro(n.clone(), kind == Pal::MacroDrop)); },
-            Pal::MacroName | Pal::LangName => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else if kind == Pal::MacroName { put("", path::CHECK, format!("Keep the macro as “{}”", q.trim()), if self.macros.iter().any(|m| m.0 == q.trim()) { "Takes the place of the old one".into() } else { String::new() }, "", Act::NameMacro(q.clone())); } else { put("", path::CODE, format!("Make the language “{}”", q.trim()), String::new(), "", Act::NameLang(q.clone())); },
+            Pal::Macros | Pal::MacroDrop => for (n, s) in &self.macros { put(&q, "", n.clone(), count!("{n} steps||of a macro", s.len()), "", Act::Macro(n.clone(), kind == Pal::MacroDrop)); },
+            Pal::MacroName | Pal::LangName => if q.trim().is_empty() { put("", "", tr("Write a name").into(), String::new(), "", Act::No); } else if kind == Pal::MacroName { put("", path::CHECK, fill!("Keep the macro as “{what}”", what = q.trim()), if self.macros.iter().any(|m| m.0 == q.trim()) { tr("Takes the place of the old one").into() } else { String::new() }, "", Act::NameMacro(q.clone())); } else { put("", path::CODE, fill!("Make the language “{what}”", what = q.trim()), String::new(), "", Act::NameLang(q.clone())); },
             Pal::Column => {
-                if q.is_empty() { put("", "", "Write text, or a number such as 1 or 001".into(), String::new(), "", Act::No); put("", "", "+5 after it counts in fives, x2 uses each number twice".into(), "001 +5 x2".into(), "", Act::No); }
-                if let Some(s) = Series::read(&q) { put("", path::OUTLINE, format!("Count: {}, {}, {}, {}", s.at(0), s.at(1), s.at(2), s.at(3)), String::new(), "", Act::Column(q.clone(), true)); }
-                if !q.is_empty() { put("", path::TEXT, format!("“{q}” on every line"), String::new(), "", Act::Column(q.clone(), false)); }
+                if q.is_empty() { put("", "", tr("Write text, or a number such as 1 or 001").into(), String::new(), "", Act::No); put("", "", tr("+5 after it counts in fives, x2 uses each number twice").into(), "001 +5 x2".into(), "", Act::No); }
+                if let Some(s) = Series::read(&q) { put("", path::OUTLINE, fill!("Count: {what}, {what2}, {what3}, {what4}", what = s.at(0), what2 = s.at(1), what3 = s.at(2), what4 = s.at(3)), String::new(), "", Act::Column(q.clone(), true)); }
+                if !q.is_empty() { put("", path::TEXT, fill!("“{q}” on every line", q = q), String::new(), "", Act::Column(q.clone(), false)); }
             }
-            Pal::Chars => for (c, n) in crate::more::chars(&q) { let own = n.starts_with("Code ") || n == "This one"; put(if own { "" } else { q.trim() }, "", format!("{}   {n}", if c.is_whitespace() || enc::hidden(c) || c.is_control() { '␣' } else { c }), format!("U+{:04X}", c as u32), "", Act::Put(c.into())); },
-            Pal::Color => { put(&q, "", "No colour".into(), is(d.color == 0), "", Act::Color(0)); for (i, (n, _)) in HUES.iter().enumerate() { put(&q, path::PALETTE, (*n).into(), is(d.color as usize == i + 1), "", Act::Color(i as u8 + 1)); } }
-            Pal::SetName => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else { put("", path::CHECK, format!("Keep these tabs as “{}”", q.trim()), if App::sets().iter().any(|s| s.eq_ignore_ascii_case(&store::file_name(&q))) { "Takes the place of the old one".into() } else { String::new() }, "", Act::NameSet(q.clone())); },
+            Pal::Chars => for (c, n) in crate::more::chars(&q) { let own = n == fill!("Code {n}||the number of a character", n = c as u32) || n == tr("This one||the character that was typed"); put(if own { "" } else { q.trim() }, "", format!("{}   {n}", if c.is_whitespace() || enc::hidden(c) || c.is_control() { '␣' } else { c }), format!("U+{:04X}", c as u32), "", Act::Put(c.into())); },
+            Pal::Color => { put(&q, "", tr("No colour").into(), is(d.color == 0), "", Act::Color(0)); for (i, (n, _)) in HUES.iter().enumerate() { put(&q, path::PALETTE, tr(n).into(), is(d.color as usize == i + 1), "", Act::Color(i as u8 + 1)); } }
+            Pal::SetName => if q.trim().is_empty() { put("", "", tr("Write a name").into(), String::new(), "", Act::No); } else { put("", path::CHECK, fill!("Keep these tabs as “{what}”", what = q.trim()), if App::sets().iter().any(|s| s.eq_ignore_ascii_case(&store::file_name(&q))) { tr("Takes the place of the old one").into() } else { String::new() }, "", Act::NameSet(q.clone())); },
             Pal::Sets(k) => for n in App::sets() { put(&q, path::FOLDER, n.clone(), String::new(), "", Act::Tabs(n, k)); },
-            Pal::Tags => for (t, n) in self.tags() { put(q.trim_start_matches('#'), path::TAG, t.clone(), format!("{n} note{}", if n == 1 { "" } else { "s" }), "", Act::Tag(t)); },
-            Pal::Snips => for s in crate::snip::list(d.lang) { let a = s.about(); put(&q, path::CODE, s.word.clone(), a, if s.own { "Yours" } else { "" }, Act::Snip(s.word)); },
+            Pal::Tags => for (t, n) in self.tags() { put(q.trim_start_matches('#'), path::TAG, t.clone(), count!("{n} notes", n), "", Act::Tag(t)); },
+            Pal::Snips => for s in crate::snip::list(d.lang) { let a = s.about(); put(&q, path::CODE, s.word.clone(), a, if s.own { tr("Yours") } else { "" }, Act::Snip(s.word)); },
             Pal::Regex => {
-                if q.is_empty() { for (p, w) in [(r"\d+", "Numbers"), (r"\b\w+@\w+\.\w+", "E-mail addresses, more or less"), (r"^\s*$", "Empty lines"), (r"(\w+) \1", "The same word twice")] { put("", "", w.into(), String::new(), p, Act::Try(p.into())); } }
+                if q.is_empty() { for (p, w) in [(r"\d+", tr("Numbers")), (r"\b\w+@\w+\.\w+", tr("E-mail addresses, more or less")), (r"^\s*$", tr("Empty lines")), (r"(\w+) \1", tr("The same word twice"))] { put("", "", w.into(), String::new(), p, Act::Try(p.into())); } }
                 else {
                     let n = d.buf.floor(d.buf.len().min(512 << 10));
                     match Finder::new(&q, Opt { regex: true, word: false, case: self.search.opt.case }) {
                         Err(e) => put("", path::WARN, e, String::new(), "", Act::No),
-                        Ok(f) => { let t = d.buf.slice(0..n); let v = f.ranges(&t); let few: Vec<String> = v.iter().take(4).map(|r| format!("“{}”", t[r.clone()].split_whitespace().collect::<Vec<_>>().join(" ").chars().take(24).collect::<String>())).collect(); put("", path::SEARCH, format!("{} in {}", match v.len() { 0 => "No match".into(), 1 => "1 match".into(), k => format!("{k} matches") }, if n < d.buf.len() { "the first part of this text" } else { "this text" }), few.join(", "), "", Act::Try(q.clone())); }
+                        Ok(f) => { let t = d.buf.slice(0..n); let v = f.ranges(&t); let few: Vec<String> = v.iter().take(4).map(|r| format!("“{}”", t[r.clone()].split_whitespace().collect::<Vec<_>>().join(" ").chars().take(24).collect::<String>())).collect(); put("", path::SEARCH, match (v.len(), n < d.buf.len()) { (0, false) => tr("No match in this text").into(), (0, true) => tr("No match in the first part of this text").into(), (k, false) => count!("{n} matches in this text", k), (k, true) => count!("{n} matches in the first part of this text", k) }, few.join(", "), "", Act::Try(q.clone())); }
                     }
                     for (p, w, deep) in crate::tree::explain(&q) { put("", "", format!("{}{w}", "      ".repeat(deep)), String::new(), &p.replace(' ', "␣"), Act::No); }
                 }
@@ -848,23 +861,24 @@ impl App {
             Pal::Past => for (f, t, n) in &self.past { put(&q, path::DAYS, t.clone(), n.clone(), "", Act::Past(f.clone())); },
             Pal::Drafts => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Draft(f.clone())); },
             Pal::Lost => for (f, t, n) in &self.past { put(&q, path::NOTE, t.clone(), n.clone(), "", Act::Lost(f.clone())); },
-            Pal::Templates => for (n, own) in crate::notes::templates() { put(&q, path::NOTE, n.clone(), if own { "Yours".into() } else { String::new() }, "", Act::Template(n)); },
+            Pal::Templates => for (n, own) in crate::notes::templates() { put(&q, path::NOTE, n.clone(), if own { tr("Yours").into() } else { String::new() }, "", Act::Template(n)); },
             Pal::When => { let (t, note, act) = self.when_row(&q); put("", if act == Act::No { "" } else { path::CHECK }, t, note, "", act); }
             Pal::Day(n, what) => { let (t, note, act) = self.day_row(n, what, &q); put("", if act == Act::No { "" } else { path::CHECK }, t, note, "", act); }
-            Pal::TemplateName | Pal::Rename => if q.trim().is_empty() { put("", "", "Write a name".into(), String::new(), "", Act::No); } else if kind == Pal::Rename { put("", path::CHECK, format!("Call it “{}”", q.trim()), String::new(), "", Act::Rename(q.clone())); } else { put("", path::CHECK, format!("Keep this note as the template “{}”", q.trim()), if q.trim().eq_ignore_ascii_case("daily") { "Used for the note of each day".into() } else { String::new() }, "", Act::NameTemplate(q.clone())); },
-            Pal::Lock(_) | Pal::Unlock => { if q.is_empty() { put("", "", if kind == Pal::Unlock { if self.said.as_ref().is_some_and(|s| s.0 == crate::lock::WRONG) { crate::lock::WRONG } else { "Type the password" } } else { "If you forget it, the note is lost. Nobody can get it back." }.into(), String::new(), "", Act::No); } else { put("", path::LOCK, match kind { Pal::Lock(false) => "Next: the same password once more", Pal::Lock(true) => "Lock the note", _ => "Open the note" }.into(), String::new(), "", Act::Password); }
-                if self.hiding.is_some() && kind != Pal::Unlock { for t in crate::lock::MOVING { put("", "", t.into(), String::new(), "", Act::No); } } }
+            Pal::TemplateName | Pal::Rename => if q.trim().is_empty() { put("", "", tr("Write a name").into(), String::new(), "", Act::No); } else if kind == Pal::Rename { put("", path::CHECK, fill!("Call it “{what}”", what = q.trim()), String::new(), "", Act::Rename(q.clone())); } else { put("", path::CHECK, fill!("Keep this note as the template “{what}”", what = q.trim()), if q.trim().eq_ignore_ascii_case("daily") { tr("Used for the note of each day").into() } else { String::new() }, "", Act::NameTemplate(q.clone())); },
+            Pal::Lock(_) | Pal::Unlock => { if q.is_empty() { put("", "", if kind == Pal::Unlock { if self.said.as_ref().is_some_and(|s| crate::words::is(&s.0, crate::lock::WRONG)) { tr(crate::lock::WRONG) } else { tr("Type the password") } } else { tr("If you forget it, the note is lost. Nobody can get it back.") }.into(), String::new(), "", Act::No); } else { put("", path::LOCK, match kind { Pal::Lock(false) => tr("Next: the same password once more"), Pal::Lock(true) => tr("Lock the note"), _ => tr("Open the note") }.into(), String::new(), "", Act::Password); }
+                if self.hiding.is_some() && kind != Pal::Unlock { for t in crate::lock::MOVING { put("", "", tr(t).into(), String::new(), "", Act::No); } } }
             Pal::Folders => for p in self.folders() { put(&q, path::FOLDER, p.display().to_string(), String::new(), "", Act::DropFolder(p)); },
-            Pal::Enc | Pal::EncOpen => for (i, e) in enc::ENCODINGS.iter().enumerate() { put(&q, "", e.0.into(), is(e.1 == d.enc), "", Act::Enc(i, kind == Pal::EncOpen)); },
-            Pal::Eol => for (i, (n, e)) in [("Windows (CRLF)", Eol::Crlf), ("Linux and macOS (LF)", Eol::Lf), ("Old Mac (CR)", Eol::Cr)].into_iter().enumerate() { put(&q, "", n.into(), is(e == d.eol), "", Act::Eol(i as u8)); },
-            Pal::Indent => for (i, n) in ["2 spaces", "3 spaces", "4 spaces", "8 spaces", "Tabs, 2 wide", "Tabs, 4 wide", "Tabs, 8 wide"].into_iter().enumerate() { put(&q, "", n.into(), is(INDENTS[i] == (d.spaces, d.tab)), "", Act::Indent(i as u8)); },
-            Pal::Theme => { for i in 0..theme::count() { let (t, c) = theme::of(i); put(&q, path::PALETTE, t.name.into(), c.line.into(), "", Act::Theme(i)); } put(&q, path::PLUS, if theme::file().exists() { "Change my own theme" } else { "Make my own theme" }.into(), String::new(), "", Act::Do("my-theme")); }
-            Pal::Clips => for (i, c) in self.clips.iter().enumerate() { put(&q, path::PASTE, c.split_whitespace().take(30).collect::<Vec<_>>().join(" ").chars().take(80).collect(), format!("{} letters", c.chars().count()), "", Act::Clip(i)); },
+            Pal::Enc | Pal::EncOpen => for (i, e) in enc::ENCODINGS.iter().enumerate() { put(&q, "", tr(e.0).into(), is(e.1 == d.enc), "", Act::Enc(i, kind == Pal::EncOpen)); },
+            Pal::Eol => for (i, (n, e)) in [(tr("Windows (CRLF)"), Eol::Crlf), (tr("Linux and macOS (LF)"), Eol::Lf), (tr("Old Mac (CR)"), Eol::Cr)].into_iter().enumerate() { put(&q, "", n.into(), is(e == d.eol), "", Act::Eol(i as u8)); },
+            Pal::Indent => for (i, n) in INDENTS.into_iter().enumerate() { put(&q, "", if n.0 { count!("{n} spaces", n.1) } else { fill!("Tabs, {tab} wide", tab = n.1) }, is(n == (d.spaces, d.tab)), "", Act::Indent(i as u8)); },
+            Pal::Theme => { for i in 0..theme::count() { let (t, c) = theme::of(i); put(&q, path::PALETTE, tr(t.name).into(), tr(c.line).into(), "", Act::Theme(i)); } put(&q, path::PLUS, if theme::file().exists() { tr("Change my own theme") } else { tr("Make my own theme") }.into(), String::new(), "", Act::Do("my-theme")); }
+            Pal::Speak => { put(&q, "", tr("Same as Windows").into(), is(self.set.lang.is_none()), "", Act::Speak(None)); for l in Lang::ALL { put(&q, "", l.name().into(), is(self.set.lang == Some(l)), "", Act::Speak(Some(l))); } }
+            Pal::Clips => for (i, c) in self.clips.iter().enumerate() { put(&q, path::PASTE, c.split_whitespace().take(30).collect::<Vec<_>>().join(" ").chars().take(80).collect(), count!("{n} letters", c.chars().count()), "", Act::Clip(i)); },
             Pal::Links => { let me = format!("[[{}", d.name.to_lowercase()); for n in &self.notes { if n.title != d.name && std::fs::read_to_string(&n.path).is_ok_and(|t| t.to_lowercase().contains(&me)) { put(&q, path::NOTE, n.title.clone(), n.line.clone(), "", Act::Open(n.path.clone())); } } }
         }
         if !q.trim_matches(['>', '@']).is_empty() && !matches!(kind, Pal::Run | Pal::Regex | Pal::Column | Pal::Day(..) | Pal::When | Pal::Lock(_) | Pal::Unlock) { v.sort_by_key(|r| -r.0); }
         v.truncate(300);
-        let now = if q.is_empty() && kind != Pal::Go { v.iter().position(|r| r.1.note == "Now" || r.1.act == Act::Theme(self.set.theme)).unwrap_or(0) } else { 0 };
+        let now = if q.is_empty() && kind != Pal::Go { v.iter().position(|r| r.1.note == tr("Now||the choice that is in use") || r.1.act == Act::Theme(self.set.theme)).unwrap_or(0) } else { 0 };
         self.over = Over::Pal { kind, rows: v.into_iter().map(|r| r.1).collect(), sel: now };
         self.rolls[3].top = (now as i32 - 3).max(0) * self.cv.px(34.0);
     }
@@ -902,11 +916,11 @@ impl App {
         let d = &mut self.tabs[i].d;
         let (id, end) = (d.id, d.main().h == d.buf.len());
         let all = d.buf.lines() - (d.buf.len() > 0 && d.buf.byte(d.buf.len() - 1) == b'\n') as usize;
-        let name = match &d.sift { Some(Sift::Errors) => "errors", Some(Sift::Warnings) => "errors and warnings", _ => "lines with a match" };
-        let Some(n) = d.sift_now() else { self.hush("sift", id); return self.say("This file is too big for that") };
+        let name = match &d.sift { Some(Sift::Errors) => 0, Some(Sift::Warnings) => 1, _ => 2 };
+        let Some(n) = d.sift_now() else { self.hush("sift", id); return self.say(tr("This file is too big for that")) };
         // A log that is followed stays at its end.
         if end && self.follow == Some(id) { let l = d.buf.lines() - 1; let l = d.hidden(l).map_or(l, |f| f.0); d.sels = vec![Sel::at(d.buf.line_end(l))]; }
-        self.tell("sift", id, false, if n == 0 { format!("There are no {name} here.") } else { format!("Only {name}: {n} of {all} lines.") }, &[("Errors", "sift-errors"), ("Errors and warnings", "sift-warn"), ("Show every line", "sift-off")]);
+        self.tell("sift", id, false, match (name, n) { (0, 0) => tr("There are no errors here.").into(), (1, 0) => tr("There are no errors and warnings here.").into(), (_, 0) => tr("There are no lines with a match here.").into(), (0, n) => fill!("Only errors: {n} of {all} lines.", n = n, all = all), (1, n) => fill!("Only errors and warnings: {n} of {all} lines.", n = n, all = all), (_, n) => fill!("Only lines with a match: {n} of {all} lines.", n = n, all = all) }, &[(tr("Errors"), "sift-errors"), (tr("Errors and warnings"), "sift-warn"), (tr("Show every line"), "sift-off")]);
     }
     /// The column of a table file that the caret is in: its number from 0, and its name.
     pub fn column(&self) -> Option<(usize, String)> {
@@ -926,7 +940,7 @@ impl App {
         let d = self.doc();
         let on = match id { "middle" => self.set.middle, "bar" => self.set.bar, "styled" => d.styled && d.is_txt(), "as-note" => d.soft, "wrap" => self.set.wrap, "numbers" => self.set.numbers, "map" => self.set.map, "marks" => self.set.marks, "side" => self.set.side, "top" => self.set.top, "focus" => self.calm, "full" => self.full, "record" => self.recording, "follow" => self.follow == Some(d.id), "overtype" => d.over, "pin" => d.pinned, "split-right" => self.split.as_ref().is_some_and(|s| !s.down), "split-down" => self.split.as_ref().is_some_and(|s| s.down), "split-both" => self.split.as_ref().is_some_and(|s| s.both), "hex" => d.hex, "ro" => d.ro, "spell" => self.set.spell, "stick" => d.path.as_deref().and_then(crate::stick::of).is_some(), "tabs-side" => self.set.tabs_side, "sheet" => self.set.sheet, _ => false };
         let dead = match id { "as-note" => !crate::bar::can_soften(d), "wrap" | "numbers" => d.soft || d.is_note(), "undo" => !d.can_undo().0, "redo" => !d.can_undo().1, "reveal" | "copy-path" | "reload" | "delete-file" | "timeline" | "follow" => d.path.is_none(), "reopen" => self.closed.is_empty(), "play" | "play-end" | "macro-save" => self.steps.is_empty() || self.recording, "macros" | "macro-delete" => self.macros.is_empty(), "split-go" | "split-both" => self.split.is_none(), "diff-next" | "diff-prev" | "diff-take" | "diff-spaces" | "compare-off" => self.compare.is_none(), "compare-saved" | "hex" => d.path.is_none(), "run-again" => self.ran.is_none(), "error-next" => self.tabs.iter().all(|t| t.d.base.len() != 1), "sheet-sort" | "sheet-sort-down" => LANGS[d.lang].kind != Kind::Csv, "json-path" => LANGS[d.lang].id != "json", "sift-off" => d.sift.is_none(), "sift-match" => self.query().is_empty(), "compare-git" => d.git.is_none(), "run-stop" => !self.running(), "paste-old" => self.clips.is_empty(), "paint-off" => d.paints.is_empty(), "hex-add" | "hex-cut" => !d.hex || d.part, "lock" => d.key.is_some() || d.shut || !d.is_note(), "unlock" => !d.shut, "lock-off" => d.key.is_none(), "lock-now" => self.tabs.iter().all(|t| t.d.key.is_none()), "stick" | "template-keep" => !d.is_note() || d.shut, _ => false };
-        Item { title: c.title.into(), key: self.keys_of(c.id), act: Act::Do(c.id), on, dead, line: false }
+        Item { title: tr(c.title).into(), key: self.keys_of(c.id), act: Act::Do(c.id), on, dead, line: false }
     }
     pub fn menu(&mut self, name: &'static str, x: i32, y: i32) {
         let ids: &[&str] = match name {
@@ -953,7 +967,7 @@ impl App {
         };
         let mut rows = vec![];
         if name == "main" {
-            for n in MENUS { rows.push(Item { title: n.into(), key: "›".into(), act: Act::Menu(n), on: false, dead: false, line: false }); }
+            for n in MENUS { rows.push(Item { title: tr(n).into(), key: "›".into(), act: Act::Menu(n), on: false, dead: false, line: false }); }
             for (i, id) in ["go", "commands", "settings"].into_iter().enumerate() { let mut r = self.item(id); r.line = i == 0; rows.push(r); }
         } else {
             let mut line = false;
@@ -962,11 +976,11 @@ impl App {
         self.over = Over::Menu { x, y, rows, sel: None, name };
     }
 }
-pub const MENUS: [&str; 11] = ["Notes", "File", "Edit", "Find", "Lines", "Text tools", "Colours", "View", "Tabs", "Split and compare", "Run and macros"];
-pub const RO: &str = "This tab is read-only. The Tabs menu turns that off.";
+pub const MENUS: [&str; 11] = [key("Notes"), key("File"), key("Edit"), key("Find"), key("Lines"), key("Text tools"), key("Colours"), key("View"), key("Tabs"), key("Split and compare"), key("Run and macros")];
+pub const RO: &str = key("This tab is read-only. The Tabs menu turns that off.");
 pub const INDENTS: [(bool, usize); 7] = [(true, 2), (true, 3), (true, 4), (true, 8), (false, 2), (false, 4), (false, 8)];
 pub fn icon(l: usize) -> &'static str { match LANGS[l].kind { Kind::Note => path::NOTE, Kind::Text => path::TEXT, _ => path::CODE } }
-pub fn why(e: &std::io::Error) -> &'static str { match e.raw_os_error() { Some(5) | Some(19) => "Windows does not allow it here", Some(32) | Some(33) => "another program is using the file", Some(39) | Some(112) => "the disk is full", Some(2) | Some(3) => "the file or its folder is not there", Some(21) | Some(53) | Some(67) => "the drive cannot be reached", _ if e.kind() == std::io::ErrorKind::PermissionDenied => "the file is read-only", _ if e.kind() == std::io::ErrorKind::UnexpectedEof => "this big file was changed by another program, so it has to be loaded again first", _ if e.kind() == std::io::ErrorKind::InvalidData => "the file has another password now, or is damaged", _ => "Windows had a problem with the disk or the file" } }
+pub fn why(e: &std::io::Error) -> &'static str { match e.raw_os_error() { Some(5) | Some(19) => tr("Windows does not allow it here"), Some(32) | Some(33) => tr("another program is using the file"), Some(39) | Some(112) => tr("the disk is full"), Some(2) | Some(3) => tr("the file or its folder is not there"), Some(21) | Some(53) | Some(67) => tr("the drive cannot be reached"), _ if e.kind() == std::io::ErrorKind::PermissionDenied => tr("the file is read-only"), _ if e.kind() == std::io::ErrorKind::UnexpectedEof => tr("this big file was changed by another program, so it has to be loaded again first"), _ if e.kind() == std::io::ErrorKind::InvalidData => tr("the file has another password now, or is damaged"), _ => tr("Windows had a problem with the disk or the file") } }
 /// What a file held before, and what it holds now. Undoing only touches it while that is still so.
 pub type Undone = (PathBuf, Vec<u8>, Option<[u8; 32]>);
 pub fn undoable(p: PathBuf, old: Vec<u8>) -> Undone { let now = std::fs::read(&p).ok().map(|b| os::sha256(&b)); (p, old, now) }
@@ -977,4 +991,4 @@ pub fn date(p: &str) -> String {
     unsafe { if p.contains('H') { GetTimeFormatEx(no, 0, std::ptr::null(), f.as_ptr(), b.as_mut_ptr(), 80); } else { GetDateFormatEx(no, if p.is_empty() { DATE_SHORTDATE } else { 0 }, std::ptr::null(), if p.is_empty() { no } else { f.as_ptr() }, b.as_mut_ptr(), 80, no); } }
     os::text(&b)
 }
-pub fn ago(t: SystemTime) -> String { let s = t.elapsed().unwrap_or(Duration::ZERO).as_secs(); match s { 0..60 => "Now".into(), 60..3600 => format!("{} min", s / 60), 3600..86_400 => format!("{} h", s / 3600), 86_400..172_800 => "Yesterday".into(), 172_800..2_592_000 => format!("{} days", s / 86_400), 2_592_000..31_536_000 => format!("{} mo", s / 2_592_000), _ => format!("{} y", s / 31_536_000) } }
+pub fn ago(t: SystemTime) -> String { let s = t.elapsed().unwrap_or(Duration::ZERO).as_secs(); match s { 0..60 => tr("Now||a moment ago").into(), 60..3600 => fill!("{n} min||how long ago, very short", n = s / 60), 3600..86_400 => fill!("{n} h||how long ago, very short", n = s / 3600), 86_400..172_800 => tr("Yesterday").into(), 172_800..2_592_000 => count!("{n} days||how long ago, very short", (s / 86_400) as usize), 2_592_000..31_536_000 => fill!("{n} mo||how many months ago, very short", n = s / 2_592_000), _ => fill!("{n} y||how many years ago, very short", n = s / 31_536_000) } }

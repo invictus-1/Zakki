@@ -1,5 +1,6 @@
 //! Looks for a newer Zakki on GitHub and fetches its setup. Windows' own curl does the talking, so there is no network code here.
 //! A setup only runs if it matches GitHub's SHA-256 and is signed with Zakki's own key.
+use crate::words::tr;
 use crate::{os, problem_list::Problem, problems::Detail, trouble::note};
 use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, ptr::{null, null_mut}, time::Duration};
 use windows_sys::Win32::Security::Cryptography::*;
@@ -36,21 +37,21 @@ fn curl(url: &str, seconds: u32) -> Command {
 pub fn look(tell: impl Fn(News) + Send + 'static) {
     std::thread::spawn(move || {
         // Test builds stay off the network unless told where to look.
-        if cfg!(debug_assertions) && stand_in().is_none() { return tell(News::Failed("This is a test build, so it does not look".into())); }
+        if cfg!(debug_assertions) && stand_in().is_none() { return tell(News::Failed(tr("This is a test build, so it does not look").into())); }
         tell(match latest() { Ok(Some(r)) if number(&r.version) > number(&mine()) => News::Out(r), Ok(_) => News::Newest, Err(e) => News::Failed(e.into()) });
     });
 }
 fn latest() -> Result<Option<Release>, &'static str> {
-    let out = curl(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 20).args(["--max-filesize", "4000000", "-w", "\n%{http_code}"]).output().map_err(|e| { note(Problem::Reach, &e); "Could not reach GitHub" })?;
-    if !out.status.success() { if !offline(out.status.code()) { note(Problem::Reach, Detail::None); } return Err("Could not reach GitHub"); }
+    let out = curl(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 20).args(["--max-filesize", "4000000", "-w", "\n%{http_code}"]).output().map_err(|e| { note(Problem::Reach, &e); tr("Could not reach GitHub") })?;
+    if !out.status.success() { if !offline(out.status.code()) { note(Problem::Reach, Detail::None); } return Err(tr("Could not reach GitHub")); }
     let text = String::from_utf8_lossy(&out.stdout);
     match text.rsplit_once('\n') {
         // A release without a setup is still being made.
         Some((body, "200")) => Ok(parse(body)),
         // Nothing is published yet.
         Some((_, "404")) => Ok(None),
-        Some((_, n @ ("403" | "429"))) => { note(Problem::Limit, web(n)); Err("GitHub is busy. Try again in an hour.") }
-        n => { note(Problem::Reach, n.map_or(Detail::None, |n| web(n.1))); Err("GitHub did not answer properly") }
+        Some((_, n @ ("403" | "429"))) => { note(Problem::Limit, web(n)); Err(tr("GitHub is busy. Try again in an hour.")) }
+        n => { note(Problem::Reach, n.map_or(Detail::None, |n| web(n.1))); Err(tr("GitHub did not answer properly")) }
     }
 }
 /// What curl says when there was no connection: a server that wasn't found or didn't answer. That is an ordinary day for
@@ -159,7 +160,7 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
     std::thread::spawn(move || {
         let dir = folder();
         let file = dir.join(format!("Zakki-Setup-{}.exe", r.version));
-        let held = match hold_dir(&dir, true) { Ok(h) => h, Err(e) => { note(Problem::Disk, &e); return tell(News::Failed("The update could not be saved".into())); } };
+        let held = match hold_dir(&dir, true) { Ok(h) => h, Err(e) => { note(Problem::Disk, &e); return tell(News::Failed(tr("The update could not be saved").into())); } };
         // Fetched the last time, and still good.
         if plain_file(&file, MOST) && plain_file(&sig_of(&file), 4096) && std::fs::read(&file).is_ok_and(|b| os::hex(&os::sha256(&b)) == r.sha256) && genuine(&file) && right(&file, &r.version) { return tell(News::Ready(file)); }
         // Leave an earlier failed download in place. Never empty an update folder.
@@ -170,8 +171,8 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
         // What this attempt made, and only that, goes again if it fails: never anything else in the folder.
         let made = std::cell::RefCell::new(Vec::new());
         let go = || -> Result<(), &'static str> {
-            let lost = |e: std::io::Error| { note(Problem::Reach, &e); "Could not reach GitHub" };
-            let output = |path: &Path| std::fs::File::create_new(path).map(|f| { made.borrow_mut().push(path.to_path_buf()); f }).map_err(|e| { note(Problem::Disk, &e); "The update could not be saved" });
+            let lost = |e: std::io::Error| { note(Problem::Reach, &e); tr("Could not reach GitHub") };
+            let output = |path: &Path| std::fs::File::create_new(path).map(|f| { made.borrow_mut().push(path.to_path_buf()); f }).map_err(|e| { note(Problem::Disk, &e); tr("The update could not be saved") });
             // curl writes to the already reserved file. Only its numeric status goes to the pipe.
             let mut c = curl(&r.url(), 900).args(["-f", "--no-show-error", "-w", "%{stderr}%{http_code}", "--max-filesize", &MOST.to_string()])
                 .stdout(output(&file)?).stderr(Stdio::piped()).spawn().map_err(lost)?;
@@ -182,19 +183,19 @@ pub fn get(r: Release, tell: impl Fn(News) + Send + 'static) {
                 if p != shown { shown = p; tell(News::Part(p)); }
                 std::thread::sleep(Duration::from_millis(60));
             };
-            let stopped = "The download stopped";
+            let stopped = tr("The download stopped");
             if !done.success() { let mut s = String::new(); let _ = c.stderr.take().map(|o| o.take(16).read_to_string(&mut s)); missed(done.code(), &s); return Err(stopped); }
             let sig = curl(&format!("{}.sig", r.url()), 60).args(["-f", "--no-show-error", "-w", "%{stderr}%{http_code}", "--max-filesize", "4096"])
                 .stdout(output(&sig_of(&file))?).stderr(Stdio::piped()).output();
             match sig { Ok(o) if o.status.success() => {} Ok(o) => { missed(o.status.code(), &String::from_utf8_lossy(&o.stderr)); return Err(stopped); } Err(e) => { lost(e); return Err(stopped); } }
             let refused = |say| { note(Problem::Refused, Detail::None); Err(say) };
-            let damaged = "The download was damaged, so it was deleted";
+            let damaged = tr("The download was damaged, so it was deleted");
             // An antivirus may have taken it away.
             if !plain_file(&file, MOST) || !plain_file(&sig_of(&file), 4096) { return refused(damaged); }
             let b = std::fs::read(&file).map_err(|e| { note(Problem::Disk, &e); damaged })?;
             if b.len() as u64 != r.size || os::hex(&os::sha256(&b)) != r.sha256 { return refused(damaged); }
-            if !genuine(&file) { return refused("The update is not signed by Zakki, so it was deleted"); }
-            if !right(&file, &r.version) { return refused("The update is not the version it says, so it was deleted"); }
+            if !genuine(&file) { return refused(tr("The update is not signed by Zakki, so it was deleted")); }
+            if !right(&file, &r.version) { return refused(tr("The update is not the version it says, so it was deleted")); }
             Ok(())
         };
         match go() {
