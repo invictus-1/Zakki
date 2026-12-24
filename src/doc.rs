@@ -43,7 +43,7 @@ pub struct Doc {
     pub top: usize, pub top_part: usize, pub off: f32, pub left: f32,
     pub tab: usize, pub spaces: bool, pub over: bool,
     /** The person wants this tab left as it is. */ pub ro: bool, /** Its tab's colour, 0 for none. */ pub color: u8, /** Words that keep a colour, and which. */ pub paints: Vec<(String, u8)>,
-    /** Its file is locked with this. */ pub key: Option<std::sync::Arc<crate::lock::Key>>, /** Locked, and the password is not known yet. */ pub shut: bool, /** The title that other notes link to. */ pub was: Option<String>,
+    /** Its file is locked with this. */ pub key: Option<std::sync::Arc<crate::lock::Key>>, /** Locked, and the password is not known yet. */ pub shut: bool, /** How often in a row its locked file could not be written. */ pub missed: u8, /** The title that other notes link to. */ pub was: Option<String>,
     /** Closing brackets that Zakki put in. Only these are stepped over. */ closers: Vec<usize>,
     /** The places of a snippet, and the number that is being filled in. */ pub stops: Vec<(u32, Range<usize>)>, pub stop: u32, /** The folder a program ran in, for the files that its output names. Two: what is compared. */ pub base: Vec<PathBuf>, /** What changed since the last commit. */ pub git: Option<crate::git::Marks>,
     /** Only some lines are shown. */ pub sift: Option<Sift>, /** A text file that shows its bold words. */ pub styled: bool, /** The file this was found out for. */ pub styled_for: Option<PathBuf>, /** A text file that looks like a note. Worked out before each picture. */ pub soft: bool, /** What was chosen for this file. */ pub as_note: Option<bool>, /** How its text wants to be shown. */ pub txt: lang::Txt, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
@@ -55,7 +55,7 @@ pub fn fresh_id() -> u64 { static LAST: std::sync::Mutex<u64> = std::sync::Mutex
 impl Doc {
     pub fn new(text: &str) -> Doc {
         Doc { id: fresh_id(), path: None, name: String::new(), buf: Buf::new(text), enc: enc::UTF8, eol: Eol::Crlf, lang: lang::NOTE, detected: false, auto: true, locked: false, hex: false, part: false, brief: false, pinned: false, own_name: false, disk: None, gone: false, sels: vec![Sel::default()], undo: vec![], redo: vec![], now: 0, saved: 0, last: 0,
-            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, styled: false, styled_for: None, soft: false, as_note: None, txt: lang::Txt::Words, flat: false }
+            rev: 1, kept: 1, touched: Instant::now(), states: vec![], folds: vec![], marks: BTreeSet::new(), changed: vec![], top: 0, top_part: 0, off: 0.0, left: 0.0, tab: 4, spaces: true, over: false, ro: false, color: 0, paints: vec![], key: None, missed: 0, shut: false, was: None, closers: vec![], stops: vec![], stop: 0, base: vec![], git: None, sift: None, styled: false, styled_for: None, soft: false, as_note: None, txt: lang::Txt::Words, flat: false }
     }
     /// What the opened file says about being changed.
     pub fn take(&mut self, hex: bool, lossy: bool) { (self.hex, self.part, self.locked) = (hex, lossy, hex || lossy); if hex { self.lang = lang::TEXT; } }

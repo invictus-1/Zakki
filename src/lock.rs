@@ -8,6 +8,8 @@ const HEAD: &str = "Zakki locked note 1";
 const ROUNDS: u64 = 600_000;
 /// After this long without a key or a click, locked notes close by themselves.
 const PATIENCE: Duration = Duration::from_secs(600);
+/// So often a locked file is tried, not quite a second apart, before its words go into a second one.
+const TRIES: u8 = 3;
 
 pub struct Key { salt: [u8; 16], key: [u8; 32] }
 impl Drop for Key { fn drop(&mut self) { for b in &mut self.key { unsafe { std::ptr::write_volatile(b, 0); } } } }
@@ -115,19 +117,26 @@ impl App {
             if changed && !self.told("changed", id) { self.changed(id); }
             return;
         }
-        self.write(i, &p);
+        // Another program may only have it for a moment, so it is tried again before there is a second one.
+        if self.write(i, &p) { self.tabs[i].d.missed = 0; return; }
+        let d = &mut self.tabs[i].d;
+        d.missed += 1;
+        if d.missed < TRIES { self.after.push(After::Keep); return; }
+        d.missed = 0;
+        self.both(i);
     }
-    /// The file of a locked note has something else now, or is gone. What was written here becomes a second locked note now, not only when the
+    /// The file of a locked note has something else now, is gone, or can't be written. What was written here becomes a second locked note now, not only when the
     /// tab closes. The tab goes on in that one, so more typing makes no more of them. False if this is no such note, or it failed.
     pub fn both(&mut self, i: usize) -> bool {
         let d = &self.tabs[i].d;
         if d.key.is_none() || !d.dirty() || d.buf.len() == 0 { return false; }
-        let (id, was, gone) = (d.id, d.path.clone(), d.gone);
+        let (id, was, gone, now) = (d.id, d.path.clone(), d.gone, d.path.as_deref().and_then(store::disk));
+        let same = now.is_none() || now == d.disk;
         if !self.second(i) { return false; }
         if self.tabs[i].d.path != was {
             self.said = None;
             let n = self.tabs[i].d.name.clone();
-            let what = if gone { "The file of this note was moved or deleted. What you wrote here" } else { "This note was changed elsewhere too. What you wrote here" };
+            let what = if gone { "The file of this note was moved or deleted. What you wrote here" } else if same { "The file of this note can't be written right now. What you wrote here" } else { "This note was changed elsewhere too. What you wrote here" };
             self.tell("second", id, true, format!("{what} is in “{n}” now, locked with the same password."), &[]);
         }
         true
@@ -582,6 +591,54 @@ mod tests {
         assert_eq!(family(&p), [p.clone()]);
         assert_eq!(says(&p, "one").unwrap(), "Suzukaze. Tea at six");
         nowhere("Suzukaze");
+    }
+    /// Its own file can't be written: what was typed is on the disk after a few tries, locked, and not only when the tab closes.
+    #[test]
+    fn a_locked_note_that_cannot_be_written_is_kept_beside_it() {
+        // Held by another program, only for reading, and outside of the notes.
+        for (way, name) in ["No writing held", "No writing allowed", "No writing elsewhere"].into_iter().enumerate() {
+            let (mut a, mut p) = locked(name, "one", "Tea at six");
+            if way == 2 {
+                let dir = os::home().join("elsewhere");
+                std::fs::create_dir_all(&dir).unwrap();
+                let to = dir.join(p.file_name().unwrap());
+                std::fs::rename(&p, &to).unwrap();
+                a.d().path = Some(to.clone());
+                p = to;
+                // Written like any other, as long as that works.
+                a.d().insert("First. ", Why::Type);
+                a.keep(false);
+                assert_eq!(says(&p, "one").unwrap(), "First. Tea at six");
+            }
+            let was = says(&p, "one").unwrap();
+            let read_only = |on: bool| { let mut r = std::fs::metadata(&p).unwrap().permissions(); r.set_readonly(on); std::fs::set_permissions(&p, r).unwrap(); };
+            let lock = if way == 0 { Some(held(&p)) } else { read_only(true); None };
+            a.d().insert("Asagiri, typed here. ", Why::Type);
+            // Each try asks for the next one by itself.
+            for n in 0..TRIES { a.after.clear(); a.keep(false); assert!(n + 1 == TRIES || a.after.iter().any(|x| matches!(x, After::Keep)) && a.doc().dirty(), "{name}"); }
+            drop(lock);
+            if way > 0 { read_only(false); }
+            let second = p.with_file_name(format!("{name} {} 2.zlock", std::process::id()));
+            assert_eq!(family(&p), [second.clone(), p.clone()], "{name}");
+            assert_eq!(says(&second, "one").unwrap(), was.replace("Tea", "Asagiri, typed here. Tea"));
+            assert_eq!(says(&p, "one").unwrap(), was);
+            assert!(a.told("second", a.doc().id) && !a.told("save", a.doc().id) && !a.doc().dirty());
+            assert!(a.listed().contains(&*second.to_string_lossy()));
+        }
+        nowhere("Asagiri");
+    }
+    /// Another program has the file for a moment: the next try gets it, and there is no second note.
+    #[test]
+    fn a_locked_note_held_for_a_moment_stays_one() {
+        let (mut a, p) = locked("Moment", "one", "Tea at six");
+        let lock = held(&p);
+        a.d().insert("Yuunagi. ", Why::Type);
+        a.keep(false);
+        drop(lock);
+        a.keep(false);
+        assert_eq!(family(&p), [p.clone()]);
+        assert_eq!(says(&p, "one").unwrap(), "Yuunagi. Tea at six");
+        assert!(!a.told("save", a.doc().id));
     }
     /// The file changed and can't be read at this moment: the change is still seen later.
     #[test]
