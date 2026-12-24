@@ -254,16 +254,33 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
 }
 /// Reads a file once more the way it was read before. If that encoding does not fit it now, the file says what it is.
 pub fn again(p: &Path, enc: Option<Enc>, hex: bool) -> io::Result<enc::Opened> { if hex { return enc::open_hex(p); } if disk(p).is_some_and(|d| d.1 <= enc::BIG) { if let (Some(e), Ok(b)) = (enc, fs::read(p)) { if !b.is_empty() && enc::outgrew(e, &b) { return enc::open(p, None); } } } let o = enc::open(p, enc)?; if o.lossy && enc.is_some() && !o.hex { enc::open(p, None) } else { Ok(o) } }
-/// Gives a document from the session its text. False if there is none to be found any more.
+/// The text kept for a tab. Another program may have it for a moment.
+fn kept_text(id: u64) -> io::Result<String> {
+    let mut r = fs::read_to_string(kept(id));
+    for _ in 0..8 { if !matches!(&r, Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData)) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(kept(id)); }
+    r
+}
+/// Gives a document from the session its text. False if there is none to be found any more, or if it can't be read now: then
+/// the document is only shown, with `part`, so that nothing is ever written from it.
 pub fn wake(d: &mut Doc, own: bool) -> bool {
     if let Some(p) = d.path.clone().filter(|p| secret(p)) { crate::lock::closed(d, &p); d.set_saved(); d.rev += 1; d.kept = d.rev; d.gone = d.disk.is_none(); return !d.gone; }
     let dirty = d.dirty();
-    let text = if own { fs::read_to_string(kept(d.id)).ok() } else { None };
+    let text = match own.then(|| kept_text(d.id)) {
+        Some(Ok(t)) => Some(t),
+        // What was written is still there. The file must not take its place.
+        Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => { trouble::note(Problem::Open, &e); (d.locked, d.part) = (true, true); return false; }
+        _ => None,
+    };
     match text {
         Some(t) => { d.buf = crate::buf::Buf::new(&t); d.take(d.hex, false); }
         None => {
             let Some(p) = d.path.clone() else { return false };
-            let o = match again(&p, Some(d.enc).filter(|_| !dirty), d.hex) { Ok(o) => o, Err(e) => { unread(&e); d.gone = true; return false } };
+            let o = match again(&p, Some(d.enc).filter(|_| !dirty), d.hex) { Ok(o) => o, Err(e) => {
+                unread(&e);
+                // Without its old date, a file that comes back is seen as another one, and never written over unasked.
+                if e.kind() == io::ErrorKind::NotFound { (d.gone, d.disk) = (true, None); } else { (d.locked, d.part) = (true, true); }
+                return false
+            } };
             // The file itself is the text now.
             (d.buf, d.disk, d.enc, d.eol) = (o.buf, disk(&p), o.enc, o.eol);
             d.take(o.hex, o.lossy);

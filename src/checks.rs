@@ -237,3 +237,74 @@ fn tools_keep_values() {
     assert_eq!(d.buf.all(), "y");
     assert_eq!(crate::day::typed("18.30", 600).map(|t| t.1), Some(18 * 60 + 30));
 }
+/// Holds a file so that nobody else can read it, as a virus scanner or a sync program does for a moment.
+fn held(p: &Path) -> fs::File { use std::os::windows::fs::OpenOptionsExt; fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap() }
+/// A tab from the last session, as the list of tabs brings it back.
+fn asleep(d: &Doc, own: bool) -> Tab { let (d, own) = store::unpack(&store::pack(d, own)).unwrap(); Tab { d, asleep: Some(own) } }
+fn quiet() -> store::Set { store::Set { look: false, git: false, spell: false, ..Default::default() } }
+
+/// The file of a tab was away when the tab was first looked at, and is back now, just as it was.
+#[test]
+fn a_file_that_comes_back_is_not_emptied() {
+    let t = dir("away");
+    let p = t.join("plans.txt");
+    fs::write(&p, "all of the plans").unwrap();
+    let mut a = App::new(1.0, quiet());
+    a.tabs.push(asleep(&store::open(&p, None).unwrap(), false));
+    let i = a.tabs.len() - 1;
+    fs::rename(&p, t.join("away.txt")).unwrap();
+    a.show(i);
+    assert!(a.told("gone", a.doc().id) && a.doc().buf.len() == 0);
+    fs::rename(t.join("away.txt"), &p).unwrap();
+    // Something was typed before anybody looked again: it asks, and the file stays.
+    a.d().insert("x", Why::Type);
+    assert!(!a.save(i) && a.told("changed", a.doc().id));
+    assert_eq!(fs::read_to_string(&p).unwrap(), "all of the plans");
+    a.d().undo(true);
+    a.d().set_saved();
+    // Nothing was typed: the text is there again.
+    a.check(i);
+    assert_eq!((a.doc().buf.all().as_str(), a.doc().gone), ("all of the plans", false));
+    fs::remove_dir_all(t).unwrap();
+}
+/// "Can't be read" is never "isn't there": neither for a file, nor for the text kept for a tab.
+#[test]
+fn a_text_that_cannot_be_read_now_waits() {
+    let t = dir("held");
+    let p = t.join("plans.txt");
+    fs::write(&p, "as it was saved").unwrap();
+    let mut a = App::new(1.0, quiet());
+    let mut d = store::open(&p, None).unwrap();
+    d.insert("written and not saved, ", Why::Type);
+    let (mine, id) = (d.buf.all(), d.id);
+    assert!(store::keep(&d));
+    a.tabs.push(asleep(&d, true));
+    let i = a.tabs.len() - 1;
+    let kept = os::home().join(format!("tabs/{id}.txt"));
+    let lock = held(&kept);
+    a.show(i);
+    // It neither shows the file as if nothing had been written, nor takes anything typed, nor writes anything.
+    assert!(a.told("unread", id) && a.doc().buf.len() == 0 && a.tabs[i].asleep == Some(true));
+    a.d().insert("x", Why::Type);
+    assert!(a.doc().buf.len() == 0 && !a.save(i));
+    a.load(i, None);
+    a.keep(true);
+    assert!(fs::read_to_string(os::home().join("session.txt")).unwrap().lines().any(|l| l.starts_with(&format!("tab\t{id}\t")) && store::unpack(&l[4..]).unwrap().1));
+    drop(lock);
+    a.run("wake");
+    assert_eq!((a.doc().buf.all(), a.doc().dirty(), a.told("unread", id)), (mine.clone(), true, false));
+    assert_eq!((fs::read_to_string(&p).unwrap().as_str(), fs::read_to_string(&kept).unwrap()), ("as it was saved", mine));
+    // The same for the file of a tab.
+    let q = t.join("held.txt");
+    fs::write(&q, "in the file").unwrap();
+    a.tabs.push(asleep(&store::open(&q, None).unwrap(), false));
+    let k = a.tabs.len() - 1;
+    let lock = held(&q);
+    a.show(k);
+    let id = a.doc().id;
+    assert!(a.told("unread", id) && !a.told("gone", id) && !a.doc().gone);
+    drop(lock);
+    a.check(k);
+    assert_eq!(a.doc().buf.all(), "in the file");
+    fs::remove_dir_all(t).unwrap();
+}

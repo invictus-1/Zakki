@@ -234,6 +234,7 @@ impl App {
             "pin" => { let d = self.d(); d.pinned = !d.pinned; let on = d.pinned; let t = self.tabs.remove(i); let n = self.tabs.iter().filter(|t| t.d.pinned).count(); let at = if on { n } else { n.max(i.min(self.tabs.len())) }; self.tabs.insert(at, t); self.cur = at; if let Some(p) = self.tabs[at].d.path.clone().filter(|p| store::in_notes(p)) { self.set.pins.retain(|q| !find::same(q, &p)); if on { self.set.pins.push(p); } self.set.save(); } self.after.push(After::Keep); }
             "reload" => if self.doc().dirty() { self.tell("changed", doc, true, "Loading the file drops the changes in this tab. Undo brings them back.", &[("Load the file", "load"), ("Keep mine", "keep-mine")]); } else { self.load(i, None); self.say("Loaded again"); },
             "load" => self.load(i, None),
+            "wake" => { self.rouse(i); if !self.told("unread", doc) { self.show(i); } }
             "keep-mine" => { let d = self.d(); d.disk = d.path.as_deref().and_then(store::disk); d.set_dirty(); d.rev += 1; self.hush("changed", doc); self.after.push(After::Keep); }
             "keep-note" => { let d = self.d(); d.set_lang(lang::NOTE); (d.auto, d.detected) = (false, false); self.hush("detect", doc); self.rename(i); self.after.push(After::Keep); }
             "reveal" => if let Some(p) = self.doc().path.clone() { self.call(move |h| os::reveal(h, &p)); },

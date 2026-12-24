@@ -161,6 +161,13 @@ impl App {
         let was = d.disk;
         let fine = store::wake(d, own);
         let (id, name) = (d.id, d.name.clone());
+        if !fine && d.part && !d.shut {
+            // There, but another program has it. The tab goes on waiting, with nothing lost and nothing written.
+            self.tabs[i].asleep = Some(own);
+            return self.tell("unread", id, true, format!("{name} can't be read right now. Another program may be using it. Nothing is lost."), &[("Try again", "wake"), ("Close the tab", "close")]);
+        }
+        self.hush("unread", id);
+        let d = &self.tabs[i].d;
         if !fine {
             let p = d.path.as_ref().map_or(name, |p| p.display().to_string());
             self.tell("gone", id, true, format!("{p} is not there any more."), &[("Close the tab", "close")]);
@@ -180,7 +187,7 @@ impl App {
         if self.walk.is_none() { self.used.retain(|u| *u != id); self.used.push(id); }
         self.every.on = false;
         self.focus = Focus::Page;
-        self.check(i);
+        if !self.told("unread", id) { self.check(i); }
         self.git_look(i, false);
         self.tell_twin();
         let d = &mut self.tabs[i].d;
@@ -393,12 +400,15 @@ impl App {
     }
     /// Looks whether another program changed the file. Nothing unsaved is ever written over.
     pub fn check(&mut self, i: usize) {
+        if self.told("unread", self.tabs[i].d.id) { return self.rouse(i); }
         let t = &mut self.tabs[i];
         let (Some(p), None) = (t.d.path.clone(), t.asleep) else { return };
         let id = t.d.id;
         match store::disk(&p) {
             None if self.stick.is_some() => self.stick_lost(),
             None => if t.d.disk.is_some() && !t.d.gone { t.d.gone = true; t.d.set_dirty(); t.d.rev += 1; self.after.push(After::Keep); self.tell("gone", id, true, "This file was moved or deleted. Saving makes it again.", &[("Save", "save"), ("Close the tab", "close")]); },
+            // It was away when the tab was first looked at, and nothing was written since.
+            _ if t.d.gone && t.d.disk.is_none() && !t.d.dirty() && t.d.buf.len() == 0 => self.load(i, None),
             n if n == t.d.disk || t.d.disk.is_none() => {}
             _ if t.d.dirty() => if !self.told("changed", id) { self.changed(id); },
             _ => self.load(i, None),
@@ -406,6 +416,7 @@ impl App {
     }
     /// Takes the file's text again, as one change that can be undone.
     pub fn load(&mut self, i: usize, force: Option<enc::Enc>) {
+        if self.tabs[i].asleep.is_some() { return self.rouse(i); }
         if self.load_secret(i) { return; }
         let d = &mut self.tabs[i].d;
         let Some(p) = d.path.clone() else { return };
