@@ -410,7 +410,7 @@ pub fn draft_text(p: &Path) -> Option<String> {
     if b.len() as u64 > enc::BIG || p.file_name()?.to_str()? != draft_name(id, &b) { return None; }
     String::from_utf8(b).ok()
 }
-fn protect_draft(id: u64) -> io::Result<()> {
+pub fn protect_draft(id: u64) -> io::Result<()> {
     use std::io::Write;
     let dir = recovered_dir();
     let from = kept(id);

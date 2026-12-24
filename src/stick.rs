@@ -174,18 +174,20 @@ impl App {
     /// Takes this note off the desktop. The note itself stays.
     pub fn stick_off(&mut self) { self.keep(false); if let Some(s) = &self.stick { let _ = fs::remove_file(&s.file); self.after.push(After::Quit); } }
     pub fn stick_rect(&mut self, r: [i32; 4]) { if let Some(s) = self.stick.as_mut().filter(|s| s.file.exists() && s.rect != Some(r)) { s.rect = Some(r); s.save(); } }
-    pub fn stick_keep(&mut self) {
+    /// At the end, with `last`, nothing may stay in a file that no list names.
+    pub fn stick_keep(&mut self, last: bool) {
         let id = self.doc().id;
+        self.keep_tab(0, false);
         // Written here and elsewhere at once: both stay, this one as a note of its own.
         if self.told("changed", id) {
             let d = self.d();
             let to = store::note_path(&crate::md::title(&d.buf.slice(0..d.buf.floor(2000.min(d.buf.len())))), None);
             if store::save(d, &to).is_ok() { self.hush("changed", id); self.load(0, None); self.say("This note was changed elsewhere too. What you wrote here is a note of its own now."); }
         }
-        self.keep_tab(0, false);
         // Only while the note can't be written is its text kept with the tabs. A copy left there would come back as a tab.
         let d = self.doc();
         if !d.dirty() && !d.gone && d.path.as_ref().is_some_and(|p| p.is_file()) && store::has_text(id) { store::forget(id); }
+        if last && store::has_text(id) && store::protect_draft(id).is_ok() { store::forget(id); }
     }
 }
 
@@ -246,5 +248,53 @@ mod tests {
         assert!(!p.exists() && !store::has_text(id) && !s.file.exists());
         let open = |d: PathBuf| fs::read_dir(d).into_iter().flatten().flatten().any(|f| fs::read_to_string(f.path()).is_ok_and(|t| t.contains("Under the bridge")));
         assert!(!open(os::notes().to_path_buf()) && !open(os::home().join("tabs")), "nowhere in the open");
+    }
+
+    fn up(name: &str, bytes: &[u8]) -> (App, PathBuf) {
+        let p = os::notes().join(format!("{name} {}.md", std::process::id()));
+        fs::create_dir_all(os::notes()).unwrap();
+        fs::write(&p, bytes).unwrap();
+        let s = Stick { file: dir().join(format!("{name} {}.txt", std::process::id())), path: p.clone(), rect: None, hue: 2, top: true };
+        s.save();
+        let mut a = App::new(1.0, crate::store::Set { look: false, spell: false, git: false, ..Default::default() });
+        assert!(a.stick_up(s));
+        (a, p)
+    }
+    /// A note with a mark at its start, as Notepad writes it, or in another encoding: what is written on the desktop is in the note.
+    #[test]
+    fn a_sticky_saves_every_kind_of_note() {
+        let wide: Vec<u8> = [0xff, 0xfe].into_iter().chain("Tea at six".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        for (name, b) in [("Marked", "\u{feff}Tea at six".as_bytes().to_vec()), ("Wide", wide)] {
+            let (mut a, p) = up(name, &b);
+            a.d().insert("Rain. ", crate::doc::Why::Other);
+            a.keep(true);
+            let now = fs::read(&p).unwrap();
+            assert_eq!((now[..2].to_vec(), store::open(&p, None).unwrap().buf.all().as_str()), (b[..2].to_vec(), "Rain. Tea at six"), "{name}");
+            assert!(!store::has_text(a.doc().id) && !a.doc().dirty());
+        }
+    }
+    /// What can't go into the note when the window closes is with the recovered drafts, and not among texts that nothing names.
+    #[test]
+    fn a_sticky_that_cannot_save_leaves_a_draft() {
+        let (mut a, p) = up("Old letters", b"Caf\xe9 at six, and th\xe9 for two");
+        let was = fs::read(&p).unwrap();
+        a.d().insert("夜の川 ", crate::doc::Why::Other);
+        a.keep(false);
+        let id = a.doc().id;
+        assert!(store::has_text(id) && fs::read(&p).unwrap() == was);
+        a.keep(true);
+        assert!(!store::has_text(id));
+        assert!(store::drafts().iter().any(|d| store::draft_text(&d.1).is_some_and(|t| t.starts_with("夜の川 "))));
+    }
+    /// The note changes elsewhere just before the window closes.
+    #[test]
+    fn a_change_elsewhere_that_only_the_end_sees() {
+        let (mut a, p) = up("Two hands", b"Tea at six");
+        a.d().insert("Written on the desktop. ", crate::doc::Why::Other);
+        fs::write(&p, "Written elsewhere, and longer").unwrap();
+        a.keep(true);
+        assert_eq!(fs::read_to_string(&p).unwrap(), "Written elsewhere, and longer");
+        assert!(!store::has_text(a.doc().id));
+        assert!(fs::read_dir(os::notes()).unwrap().flatten().any(|f| fs::read_to_string(f.path()).is_ok_and(|t| t.starts_with("Written on the desktop. "))));
     }
 }

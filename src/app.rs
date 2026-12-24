@@ -340,6 +340,8 @@ impl App {
     }
     /// A note goes to its own file, named after its first line. Anything else that is not saved goes to a recovery file.
     pub fn keep_tab(&mut self, i: usize, now: bool) {
+        // A note on the desktop has no other way to be saved, whatever its encoding.
+        let any = self.stick.is_some();
         let t = &mut self.tabs[i];
         if t.asleep.is_some() || t.d.kept == t.d.rev && !now || t.d.locked && (!t.d.hex || t.d.part) || t.d.brief { return; }
         let d = &mut t.d;
@@ -349,7 +351,7 @@ impl App {
         if d.path.is_none() && d.is_note() && !blank {
             let p = store::note_path(&title, None);
             if store::save(d, &p).is_ok() { d.path = Some(p); d.own_name = true; d.kept = d.rev; self.note_changed(i); return; }
-        } else if let Some(p) = d.path.clone().filter(|p| store::in_notes(p) && d.enc == enc::UTF8 && !d.gone) {
+        } else if let Some(p) = d.path.clone().filter(|p| store::in_notes(p) && (any || d.enc.e == encoding_rs::UTF_8) && !d.gone) {
             if !d.dirty() { d.kept = d.rev; return; }
             if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; store::keep(d); d.kept = d.rev; if !self.told("changed", id) { self.changed(id); } return; }
             // An emptied note leaves no file behind.
@@ -364,7 +366,7 @@ impl App {
     }
     /// Writes down everything that changed. With `all`, also how to undo it.
     pub fn keep(&mut self, all: bool) {
-        if self.stick.is_some() { return self.stick_keep(); }
+        if self.stick.is_some() { return self.stick_keep(all); }
         if self.quick { return crate::quick::keep(self); }
         if let Some(c) = &mut self.compare { c.due = true; }
         for i in 0..self.tabs.len() { self.git_marks(i, true); }
