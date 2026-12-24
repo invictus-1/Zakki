@@ -308,3 +308,47 @@ fn a_text_that_cannot_be_read_now_waits() {
     assert_eq!(a.doc().buf.all(), "in the file");
     fs::remove_dir_all(t).unwrap();
 }
+/// Of the closed tabs only some can come back. One whose text is in no file is never among those that go without a trace.
+#[test]
+fn closing_many_tabs_loses_no_text() {
+    let t = dir("many");
+    let mut a = App::new(1.0, quiet());
+    let mut texts = vec![];
+    for i in 0..33 { add(&mut a, &format!("Kitsune number {i}"), lang::TEXT); let id = a.doc().id; a.keep(false); texts.push((id, a.doc().buf.all())); }
+    a.close_now(texts[0].0);
+    // Thirty files that were closed later go first.
+    for i in 0..31 { let p = t.join(format!("{i}.txt")); fs::write(&p, "in a file").unwrap(); a.open(&p); a.close_now(a.doc().id); }
+    assert!(a.closed.iter().any(|c| c.1 == texts[0].0) && a.closed.len() == 30);
+    for (id, _) in &texts[1..] { a.close_now(*id); }
+    assert_eq!(a.closed.len(), 30);
+    let drafts: Vec<String> = store::drafts().iter().filter_map(|d| store::draft_text(&d.1)).collect();
+    let mut moved = 0;
+    for (id, text) in &texts { if a.closed.iter().any(|c| c.1 == *id) { assert!(store::has_text(*id)); } else { assert!(drafts.contains(text), "{text} is lost"); moved += 1; } }
+    assert_eq!(moved, 3);
+    fs::remove_dir_all(t).unwrap();
+}
+/// Two tabs with one number would share one text. Many are made at once when Notepad++'s tabs come over.
+#[test]
+fn every_tab_has_a_number_of_its_own() {
+    let v: std::collections::HashSet<u64> = (0..1000).map(|_| crate::doc::fresh_id()).collect();
+    assert_eq!(v.len(), 1000);
+}
+/// The note changed elsewhere, and the text of this tab couldn't be kept either: it is tried again.
+#[test]
+fn a_text_that_was_not_kept_does_not_count_as_kept() {
+    let p = os::notes().join(format!("Both {}.md", std::process::id()));
+    fs::create_dir_all(os::notes()).unwrap();
+    fs::write(&p, "# Both").unwrap();
+    let mut a = App::new(1.0, quiet());
+    a.open(&p);
+    a.d().insert("mine ", Why::Type);
+    fs::write(&p, "# Both, changed elsewhere").unwrap();
+    // A folder in its place, so that nothing can be written there.
+    let kept = os::home().join(format!("tabs/{}.txt", a.doc().id));
+    fs::create_dir_all(&kept).unwrap();
+    a.keep(false);
+    assert!(a.doc().kept != a.doc().rev);
+    fs::remove_dir(&kept).unwrap();
+    a.keep(false);
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "mine # Both");
+}

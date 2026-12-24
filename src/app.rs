@@ -234,7 +234,19 @@ impl App {
         if own { self.say(format!("{} is kept. Ctrl+Shift+T brings it back.", t.d.name)); }
         if let Some(p) = &t.d.path { self.recent(p.clone()); }
         self.closed.push((store::pack(&t.d, own), t.d.id));
-        if self.closed.len() > 30 { self.closed.remove(0); }
+        self.thin();
+    }
+    /// Thirty closed tabs can come back. Those that are only files go first. A text that is in no file goes to the recovered drafts.
+    fn thin(&mut self) {
+        while self.closed.len() > 30 {
+            let own = |c: &(String, u64)| store::unpack(&c.0).is_some_and(|d| d.1) && store::has_text(c.1);
+            let last = self.closed.len() - 1;
+            let k = self.closed[..last].iter().position(|c| !own(c)).unwrap_or(0);
+            let c = &self.closed[k];
+            // One that can't be put there stays in the list.
+            if own(c) { if store::protect_draft(c.1).is_err() { return; } store::forget(c.1); }
+            self.closed.remove(k);
+        }
     }
     pub fn reopen(&mut self) {
         let Some((l, _)) = self.closed.pop() else { self.say("No closed tab to bring back"); return };
@@ -354,7 +366,7 @@ impl App {
             if store::save(d, &p).is_ok() { d.path = Some(p); d.own_name = true; d.kept = d.rev; self.note_changed(i); return; }
         } else if let Some(p) = d.path.clone().filter(|p| store::in_notes(p) && (any || d.enc.e == encoding_rs::UTF_8) && !d.gone) {
             if !d.dirty() { d.kept = d.rev; return; }
-            if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; store::keep(d); d.kept = d.rev; if !self.told("changed", id) { self.changed(id); } return; }
+            if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; if store::keep(d) || d.key.is_some() || d.buf.len() as u64 > enc::BIG { d.kept = d.rev; } if !self.told("changed", id) { self.changed(id); } return; }
             // An emptied note leaves no file behind.
             if d.own_name && blank { crate::past::deleted(&p); let _ = std::fs::remove_file(&p); (d.path, d.disk, d.kept) = (None, None, d.rev); self.notes.retain(|n| !find::same(&n.path, &p)); return; }
             let mut to = p.clone();
@@ -368,7 +380,7 @@ impl App {
     /// Writes down everything that changed. With `all`, also how to undo it.
     pub fn keep(&mut self, all: bool) {
         if self.stick.is_some() { return self.stick_keep(all); }
-        if self.quick { return crate::quick::keep(self); }
+        if self.quick { return crate::quick::keep_all(self, all); }
         if let Some(c) = &mut self.compare { c.due = true; }
         for i in 0..self.tabs.len() { self.git_marks(i, true); }
         for i in 0..self.tabs.len() { self.keep_tab(i, false); if all && self.tabs[i].d.key.is_some() { self.second(i); } if all && self.tabs[i].asleep.is_none() && !self.tabs[i].d.brief { store::keep_steps(&self.tabs[i].d); } }

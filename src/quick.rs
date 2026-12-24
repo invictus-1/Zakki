@@ -1,7 +1,7 @@
 //! The quick note: a small window over any app, opened by Ctrl+Alt+N. What is written goes to Inbox.md.
 //! A tiny helper waits for the keys, tells of reminders, and puts the sticky notes back when Windows starts.
 use crate::{app::{App, After}, day, doc::{Doc, Sel, Then, Why}, enc, lang, notes, os, problem_list::Problem, problems::Detail, ring, setup, stick, store, trouble};
-use std::{fs, path::PathBuf, ptr::{null, null_mut}, sync::{Mutex, OnceLock}};
+use std::{fs, io::ErrorKind, path::PathBuf, ptr::{null, null_mut}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, OnceLock}};
 use windows_sys::{core::PCWSTR, w, Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Shell::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}};
 
 pub const CLASS: PCWSTR = w!("ZakkiQuick");
@@ -11,8 +11,21 @@ pub fn inbox() -> PathBuf { os::notes().join("Inbox.md") }
 
 // ---- the window ----
 
+/// The draft is there and couldn't be read yet. Until it is, it is neither written over nor deleted.
+static HELD: AtomicBool = AtomicBool::new(false);
+/// What was written the last time and is not in the inbox yet. Nothing if there is none.
+fn earlier(tries: u32) -> String {
+    let mut r = fs::read_to_string(draft());
+    for _ in 0..tries { if !matches!(&r, Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData)) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(draft()); }
+    let Err(e) = &r else { HELD.store(false, Relaxed); return r.unwrap_or_default() };
+    if tries > 0 && e.kind() != ErrorKind::NotFound { trouble::note(Problem::Open, e); }
+    // One that is damaged goes aside, whole, so that a new one has room.
+    let aside = || (1..99).map(|n| os::home().join(if n == 1 { "quick (unread).txt".into() } else { format!("quick (unread {n}).txt") })).find(|p| !p.exists()).is_some_and(|p| fs::rename(draft(), p).is_ok());
+    HELD.store(match e.kind() { ErrorKind::NotFound => false, ErrorKind::InvalidData => !aside(), _ => true }, Relaxed);
+    String::new()
+}
 pub fn begin(a: &mut App) {
-    let mut d = Doc::new(&fs::read_to_string(draft()).unwrap_or_default());
+    let mut d = Doc::new(&earlier(8));
     d.auto = false;
     d.sels = vec![Sel::at(d.buf.len())];
     a.set.top = true;
@@ -20,19 +33,32 @@ pub fn begin(a: &mut App) {
     a.add(d);
 }
 /// Until it is in the inbox, the text waits in a file of its own.
-pub fn keep(a: &App) { let t = a.doc().buf.all(); if t.trim().is_empty() { let _ = fs::remove_file(draft()); } else if let Err(e) = fs::write(draft(), t) { trouble::note(Problem::Keep, &e); } }
+pub fn keep(a: &App) { if HELD.load(Relaxed) { return; } let t = a.doc().buf.all(); if t.trim().is_empty() { let _ = fs::remove_file(draft()); } else if let Err(e) = os::write(&draft(), true, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::Keep, &e); } }
+/// The same, after another look at a draft that couldn't be read: its words come in above the new ones. If it still can't
+/// be, the new words are kept apart from it, and at the end, with `last`, they are a recovered draft.
+pub fn keep_all(a: &mut App, last: bool) {
+    if HELD.load(Relaxed) {
+        let t = earlier(0);
+        if !t.trim().is_empty() { let d = a.d(); let gap = if d.buf.len() == 0 { "" } else { "\r\n\r\n" }; d.apply(vec![(0..0, format!("{}{gap}", t.trim_end()))], Then::Stay, Why::Other); }
+    }
+    let (held, id) = (HELD.load(Relaxed) && !a.doc().buf.all().trim().is_empty(), a.doc().id);
+    if held && store::keep(a.doc()) { if last && store::protect_draft(id).is_ok() { store::forget(id); } return; }
+    keep(a);
+    if !HELD.load(Relaxed) { store::forget(id); }
+}
 /// Puts the note in the inbox. False if it could not, so the window stays.
 pub fn finish(a: &mut App) -> bool {
     a.commit();
     std::mem::take(&mut a.after).into_iter().for_each(|x| if let After::Call(_) = x { a.after.push(x) });
     let t = a.doc().buf.all();
     if t.trim().is_empty() { keep(a); return true; }
+    let id = a.doc().id;
     // An open Zakki may have the inbox in a tab, with changes.
     let h = crate::other(false);
     let done = if !h.is_null() && crate::send(h, crate::INBOX, &t) { Ok(()) } else { write(&t) };
-    if done.is_ok() { let _ = fs::remove_file(draft()); return true; }
+    if done.is_ok() { if !HELD.load(Relaxed) { let _ = fs::remove_file(draft()); } store::forget(id); return true; }
     if let Err(e) = done { trouble::note(Problem::Save, e); }
-    keep(a);
+    keep_all(a, false);
     a.say("The inbox could not be written. Try again.");
     false
 }
@@ -216,6 +242,50 @@ mod tests {
     }
     #[test]
     fn an_inbox_that_cannot_be_written() { os::again("quick::tests::another_zakki", "quick", &[]); }
+    /// Not a test by itself: `a_draft_that_cannot_be_read_is_not_deleted` starts it.
+    #[test]
+    #[ignore]
+    fn held_draft() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if std::env::var_os("ZAKKI_TEST_HOME").is_none() { return; }
+        trouble::start(true);
+        fs::write(draft(), "an earlier thought").unwrap();
+        let mut a = App::new(1.0, store::Set::default());
+        a.quick = true;
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(draft()).unwrap();
+        begin(&mut a);
+        // Nothing written, and then something: the earlier one stays either way.
+        a.keep(false);
+        a.d().insert("new words", Why::Type);
+        a.keep(false);
+        drop(lock);
+        assert_eq!(fs::read_to_string(draft()).unwrap(), "an earlier thought");
+        // Once it can be read, both are in the window and in the file.
+        a.keep(false);
+        assert!(["an earlier thought", "new words"].iter().all(|w| a.doc().buf.all().contains(w) && fs::read_to_string(draft()).unwrap().contains(w)));
+        // The person is done while it can't be read again: only the new words are in the inbox, and the draft is not deleted.
+        fs::write(draft(), "an earlier thought").unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(draft()).unwrap();
+        let mut b = App::new(1.0, store::Set::default());
+        b.quick = true;
+        begin(&mut b);
+        b.d().insert("the last words", Why::Type);
+        // Windows shuts down now.
+        b.keep(true);
+        assert!(store::drafts().iter().any(|d| store::draft_text(&d.1).is_some_and(|t| t == "the last words")));
+        drop(lock);
+        assert_eq!(fs::read_to_string(draft()).unwrap(), "an earlier thought");
+        // One that is damaged is put aside.
+        fs::write(draft(), b"caf\xe9").unwrap();
+        let mut c = App::new(1.0, store::Set::default());
+        c.quick = true;
+        begin(&mut c);
+        c.keep(false);
+        assert_eq!(fs::read(os::home().join("quick (unread).txt")).unwrap(), b"caf\xe9");
+        os::did_it();
+    }
+    #[test]
+    fn a_draft_that_cannot_be_read_is_not_deleted() { os::again("quick::tests::held_draft", "held draft", &[]); }
     #[test]
     fn notes_go_under_the_time() {
         let mut d = Doc::new("# Inbox\r\n\r\nold");

@@ -49,7 +49,8 @@ pub struct Doc {
     /** Only some lines are shown. */ pub sift: Option<Sift>, /** A text file that shows its bold words. */ pub styled: bool, /** The file this was found out for. */ pub styled_for: Option<PathBuf>, /** A text file that looks like a note. Worked out before each picture. */ pub soft: bool, /** What was chosen for this file. */ pub as_note: Option<bool>, /** How its text wants to be shown. */ pub txt: lang::Txt, /** No fold is inside another, so they can be looked up fast. */ flat: bool,
 }
 
-pub fn fresh_id() -> u64 { use std::sync::atomic::*; static N: AtomicU64 = AtomicU64::new(0); let t = SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64); t * 64 + N.fetch_add(1, Ordering::Relaxed) % 64 }
+/// A number that no other tab has, however many are made at once.
+pub fn fresh_id() -> u64 { static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0); let t = SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64) * 64; let mut l = LAST.lock().unwrap(); *l = t.max(*l + 1); *l }
 
 impl Doc {
     pub fn new(text: &str) -> Doc {
