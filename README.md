@@ -26,7 +26,7 @@ Write notes, edit text and read code in one small Windows app. A *zakki* (雑記
 - **Code in colour.** About 90 languages, recognised by themselves, with folding, a document map and an outline.
 - **The tools you know.** Several carets, macros, bookmarks, sorting and cleaning lines, find and replace with regular expressions in whole folders, encodings and line endings. Choose Zakki's keys or Notepad++'s.
 - **Your tabs come back.** Every tab returns after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
-- **Recovered drafts.** If a draft loses its tab, open **Notes → Recovered drafts**. Pick a title to edit a copy. If the copy could not be kept separately, look for a “Found again” tab.
+- **Recovered drafts.** If a draft loses its tab, open **Notes → Recovered drafts**. Pick a title to edit a copy, or move the draft into a locked note from there. If the copy could not be kept separately, look for a “Found again” tab.
 - **Light.** On our test PC it is on screen in about 70 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
 
 For notes:
@@ -121,7 +121,7 @@ Zakki looks for a new version when it starts and twice a day while it is open, a
 
 Earlier versions of your files are kept only on your PC, in `%LOCALAPPDATA%` under `Zakki`. Locked notes and files meant for keys, such as `.env` and `.pem`, are left out. Settings turns this off, and “Delete all earlier versions” in the command list removes them.
 
-Recovered drafts stay in the `recovered` folder under Zakki’s local settings. Clearing earlier versions leaves them there. They are plain text. Locking an edited copy later does not lock a separate recovery file.
+Recovered drafts stay in the `recovered` folder under Zakki’s local settings. Clearing earlier versions leaves them there. They are plain text. Locking an edited copy later does not lock a separate recovery file. “Move into a locked note”, above a copy you just opened, does: Zakki makes the locked note, checks that it opens, and then deletes the readable draft for good.
 
 When something goes wrong, Zakki writes down what, when and in which part of it: fixed sentences and numbers only, never the name of a file or note, or anything you type or search for. The list stays on your PC, and entries older than 30 days are removed. Settings, under Problems, shows all of it, copies it for when you ask for help, empties it, or turns it off.
 

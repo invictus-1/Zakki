@@ -160,8 +160,11 @@ impl App {
         d.auto = false;
         d.kept = 0;
         d.set_dirty();
+        let id = d.id;
         self.add(d);
-        self.say("Opened a copy. The original stays in Recovered drafts.");
+        self.drafts.insert(id, p.into());
+        self.say("Opened a copy");
+        self.tell("draft", id, false, "This is a copy. The original stays in Recovered drafts, where any program can read it.", &[("Move into a locked note", "draft-lock")]);
     }
 
     /// Notes whose file is not there any more.

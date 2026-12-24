@@ -64,6 +64,10 @@ pub fn apart() -> std::path::PathBuf { os::home().join("locked") }
 fn free(dir: &Path, stem: &str, from: u32) -> std::path::PathBuf { (from..).map(|n| dir.join(if n == 1 { format!("{stem}.zlock") } else { format!("{stem} {n}.zlock") })).find(|p| !p.exists()).unwrap() }
 /// Said in the bar, and where the next try is typed.
 pub const WRONG: &str = "That is not the password. Try again.";
+const DRAFT_UNREAD: &str = "This draft can't be read right now. It is still in Recovered drafts.";
+const DRAFT_CHANGED: &str = "You changed this copy. Undo the changes first, or lock it as a note.";
+/// Said before the password is typed.
+pub const MOVING: [&str; 2] = ["First Zakki makes the locked note and checks that it opens.", "Then it deletes the readable draft for good, not into the Recycle Bin."];
 const DAMAGED: &str = "This file is damaged, so no password opens it. A backup or a copy on another device may still have the note.";
 impl App {
     /// A locked note is about to go, and what was written in it can't go into its own file: that has something else now, or
@@ -93,13 +97,56 @@ impl App {
         }
         false
     }
+    /// The person wants a recovered draft in a locked note. What will happen is said beside the field for the password.
+    pub fn move_draft(&mut self, id: u64) {
+        let (Some(p), Some(i)) = (self.drafts.get(&id).cloned(), self.find(id)) else { return self.say("Open the draft from Recovered drafts first") };
+        let Some(t) = store::draft_text(&p) else { return self.say(DRAFT_UNREAD) };
+        if self.tabs[i].d.buf.all() != t { return self.say(DRAFT_CHANGED); }
+        self.show(i);
+        self.hiding = Some(id);
+        self.pal(Pal::Lock(false), "");
+    }
+    /// Makes the locked note, reads it back from the disk, and only then deletes the readable draft. `wrote` is for tests.
+    fn lock_draft(&mut self, id: u64, pass: &str, dir: &Path, wrote: impl FnOnce(&Path)) {
+        let (Some(p), Some(i)) = (self.drafts.get(&id).cloned(), self.find(id)) else { return };
+        let Some(text) = store::draft_text(&p) else { return self.say(DRAFT_UNREAD) };
+        if self.tabs[i].d.buf.all() != text { return self.say(DRAFT_CHANGED); }
+        let _ = std::fs::create_dir_all(dir);
+        let to = free(dir, &store::draft_file(&text), 1);
+        let made = new(pass).and_then(|k| seal(&k, &text)).is_some_and(|b| os::write(&to, true, |w| w.write_all(&b)).is_ok());
+        if made { wrote(&to); }
+        let k = std::fs::read(&to).ok().and_then(|b| open(pass, &b)).filter(|t| made && t.1 == text).map(|t| t.0);
+        let Some(k) = k else { if made { let _ = std::fs::remove_file(&to); } return self.say("The locked note could not be made. Your draft is as it was.") };
+        // From here on the text is safe. Every readable copy that is only this text goes: the draft, the text it was made from, and the copies in tabs.
+        let gone = std::fs::remove_file(&p).is_ok() || !p.exists();
+        let same = |id: u64| store::kept_text(id).is_ok_and(|t| t == text);
+        let mut ids: Vec<u64> = store::draft_id_of(&p).into_iter().filter(|n| self.find(*n).is_none() && same(*n)).collect();
+        for t in &self.tabs { if t.d.path.is_none() && t.d.key.is_none() && !t.d.brief && if t.asleep.is_some() { same(t.d.id) } else { t.d.buf.all() == text } { ids.push(t.d.id); } }
+        ids.extend(self.closed.iter().filter(|c| store::unpack(&c.0).is_some_and(|d| d.0.path.is_none()) && same(c.1)).map(|c| c.1));
+        // The note first, so that the window is never empty.
+        let opened = self.open(&to);
+        if opened { let i = self.cur; self.fill_secret(i, Arc::new(k), &text); self.over = Over::None; self.focus = Focus::Page; let id = self.doc().id; self.hush("shut", id); self.rename(i); self.guard(); }
+        for n in &ids { if let Some(i) = self.find(*n) { self.drop_tab(i); } self.closed.retain(|c| c.1 != *n); self.drafts.remove(n); store::forget(*n); }
+        let left = ids.iter().any(|n| store::has_text(*n));
+        let mine = store::draft_id_of(&p);
+        let more = store::drafts().into_iter().filter(|d| d.1 != p && (store::draft_id_of(&d.1) == mine || store::draft_text(&d.1).is_some_and(|t| t == text))).count();
+        let more = match more { 0 => String::new(), 1 => " Another version of it is still in Recovered drafts, and can be read.".into(), n => format!(" {n} other versions of it are still in Recovered drafts, and can be read.") };
+        let id = self.doc().id;
+        self.read_notes();
+        self.after.push(After::Keep);
+        if !gone { self.tell("draft", id, true, format!("The locked note is made, but the readable draft could not be deleted: {}{more}", p.display()), &[]); }
+        else if left { self.tell("draft", id, true, format!("The locked note is made, but a readable copy could not be deleted. It is in {}{more}", os::home().join("tabs").display()), &[]); }
+        else { self.tell("draft", id, !more.is_empty(), format!("Moved. The readable draft is deleted. Without the password nobody can open this note, and Zakki cannot get it back for you. Its name can still be seen.{more}"), &[]); }
+    }
     /// The first time, the second time, or for a note that is locked already.
     pub fn password(&mut self, kind: Pal) {
         let p = std::mem::take(&mut self.fields[Focus::Pal as usize].s);
         self.fields[Focus::Pal as usize] = Field::default();
+        // The copy of the draft is not on top any more.
+        if kind != Pal::Unlock && self.hiding.take_if(|id| self.tabs[self.cur].d.id != *id).is_some() { self.pass.clear(); return; }
         match kind {
             Pal::Lock(false) => { self.pass = p; self.pal(Pal::Lock(true), ""); }
-            Pal::Lock(true) => { let first = std::mem::take(&mut self.pass); if first == p { self.lock(&p); } else { self.pal(Pal::Lock(false), ""); self.say("The two passwords are not the same. Try again."); } }
+            Pal::Lock(true) => { let first = std::mem::take(&mut self.pass); if first == p { if let Some(id) = self.hiding.take() { self.lock_draft(id, &p, os::notes(), |_| {}); } else { self.lock(&p); } } else { self.pal(Pal::Lock(false), ""); self.say("The two passwords are not the same. Try again."); } }
             _ => self.unlock(&p),
         }
     }
@@ -308,6 +355,84 @@ mod tests {
         look(os::home(), word);
     }
 
+    /// A recovered draft with these words, and its copy opened in a tab.
+    fn draft(id: u64, text: &str) -> (App, std::path::PathBuf, u64) {
+        let mut d = Doc::new(text);
+        d.id = id;
+        assert!(store::keep(&d) && store::protect_draft(id).is_ok());
+        let p = store::drafts().into_iter().map(|d| d.1).find(|p| store::draft_text(p).is_some_and(|t| t == text)).unwrap();
+        let mut a = App::new(1.0, store::Set { look: false, git: false, spell: false, ..Default::default() });
+        a.blank();
+        a.open_draft(&p);
+        a.keep(false);
+        let id = a.doc().id;
+        assert!(store::has_text(id) && a.told("draft", id));
+        (a, p, id)
+    }
+    fn type_in(a: &mut App, pass: &str) { let Over::Pal { kind, .. } = &a.over else { panic!("no field") }; let k = *kind; a.fields[Focus::Pal as usize].set(pass); a.password(k); }
+    #[test]
+    fn a_draft_moves_into_a_locked_note() {
+        let (mut a, p, id) = draft(910_001, "The river\n\nAkatsuki at the bridge");
+        // A second copy of it that was closed.
+        a.open_draft(&p);
+        let second = a.doc().id;
+        a.keep(false);
+        a.close_now(second);
+        assert!(store::has_text(second));
+        a.show(a.find(id).unwrap());
+        a.run("draft-lock");
+        // What happens is said before the password is typed.
+        let Over::Pal { rows, .. } = &a.over else { panic!("no field") };
+        assert!(MOVING.iter().all(|m| rows.iter().any(|r| r.title == *m)));
+        type_in(&mut a, "one");
+        type_in(&mut a, "one");
+        let to = a.doc().path.clone().unwrap();
+        assert!(to.file_stem().unwrap().to_string_lossy().starts_with("The river") && a.doc().key.is_some() && !a.doc().dirty());
+        assert_eq!(says(&to, "one").unwrap(), "The river\n\nAkatsuki at the bridge");
+        assert!(!p.exists() && a.find(id).is_none() && a.hiding.is_none());
+        assert!(!store::has_text(id) && !store::has_text(second) && !store::has_text(910_001));
+        a.keep(true);
+        nowhere("Akatsuki at the bridge");
+        assert!(a.notices.iter().any(|n| n.key == "draft" && n.text.starts_with("Moved.")));
+    }
+    #[test]
+    fn a_draft_stays_when_anything_goes_wrong() {
+        let text = "The lantern\n\nHotaru by the water";
+        let (mut a, p, id) = draft(910_002, text);
+        let fine = |a: &App| assert!(store::draft_text(&p).unwrap() == text && a.find(id).is_some() && store::has_text(id));
+        // The locked file can't be written.
+        let blocked = os::home().join("blocked by a file");
+        std::fs::write(&blocked, "").unwrap();
+        a.lock_draft(id, "one", &blocked, |_| {});
+        fine(&a);
+        // It isn't on the disk as it was written.
+        let dir = os::home().join("read back");
+        a.lock_draft(id, "one", &dir, |p| std::fs::write(p, seal(&new("one").unwrap(), "The lantern").unwrap()).unwrap());
+        fine(&a);
+        a.lock_draft(id, "one", &dir, |p| std::fs::write(p, "cut").unwrap());
+        fine(&a);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        // The copy was changed: neither the draft nor the changes go.
+        a.d().insert("More. ", Why::Other);
+        a.run("draft-lock");
+        assert!(a.hiding.is_none() && !matches!(a.over, Over::Pal { .. }));
+        a.lock_draft(id, "one", &dir, |_| {});
+        fine(&a);
+        assert!(a.doc().buf.all().starts_with("More. "));
+    }
+    /// The locked note is there, but another program holds the draft: that is said, with the place.
+    #[test]
+    fn a_draft_that_cannot_be_deleted_is_named() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (mut a, p, id) = draft(910_003, "The well\n\nfirst words");
+        let (_, newer, _) = draft(910_003, "The well\n\nfirst words and more");
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
+        a.lock_draft(id, "one", &os::home().join("held draft"), |_| {});
+        drop(lock);
+        let n = a.notices.iter().find(|n| n.key == "draft").unwrap();
+        assert!(n.warn && n.text.contains(&p.display().to_string()) && n.text.contains("Another version of it is still in Recovered drafts"), "{}", n.text);
+        assert!(p.exists() && newer.exists() && a.doc().key.is_some());
+    }
     /// A reminder that was put off held a line of the note, in the open, and rang after the note was locked.
     #[test]
     fn a_locked_note_leaves_no_reminders() {

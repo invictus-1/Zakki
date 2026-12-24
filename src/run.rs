@@ -349,7 +349,8 @@ impl App {
             "stick-off" => self.stick_off(),
             "stick-hue" => if let Some(s) = &mut self.stick { s.hue = s.hue % 5 + 1; s.save(); },
             "stick-open" => { self.keep(false); if let (Some(p), Ok(e)) = (self.doc().path.clone(), std::env::current_exe()) { self.call(move |_| if let Some(p) = os::start(&e, &format!("\"{}\"", p.display())) { unsafe { AllowSetForegroundWindow(p); } }); } }
-            "lock" => if self.doc().is_note() && !self.doc().shut && self.doc().key.is_none() && self.doc().buf.len() > 0 { self.pal(Pal::Lock(false), ""); } else { self.say("Write the note first"); },
+            "draft-lock" => self.move_draft(doc),
+            "lock" => if self.doc().is_note() && !self.doc().shut && self.doc().key.is_none() && self.doc().buf.len() > 0 { self.hiding = None; self.pal(Pal::Lock(false), ""); } else { self.say("Write the note first"); },
             "unlock" => if self.doc().shut { self.pal(Pal::Unlock, ""); },
             "lock-now" => self.relock(),
             "lock-off" => self.lock_off(),

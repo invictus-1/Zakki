@@ -257,7 +257,7 @@ pub fn unpack(l: &str) -> Option<(Doc, bool)> {
 /// Reads a file once more the way it was read before. If that encoding does not fit it now, the file says what it is.
 pub fn again(p: &Path, enc: Option<Enc>, hex: bool) -> io::Result<enc::Opened> { if hex { return enc::open_hex(p); } if disk(p).is_some_and(|d| d.1 <= enc::BIG) { if let (Some(e), Ok(b)) = (enc, fs::read(p)) { if !b.is_empty() && enc::outgrew(e, &b) { return enc::open(p, None); } } } let o = enc::open(p, enc)?; if o.lossy && enc.is_some() && !o.hex { enc::open(p, None) } else { Ok(o) } }
 /// The text kept for a tab. Another program may have it for a moment.
-fn kept_text(id: u64) -> io::Result<String> {
+pub fn kept_text(id: u64) -> io::Result<String> {
     let mut r = fs::read_to_string(kept(id));
     for _ in 0..8 { if !matches!(&r, Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData)) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(kept(id)); }
     r
@@ -405,6 +405,8 @@ fn draft_id(p: &Path) -> Option<u64> {
     (size > 0 && size == fs::symlink_metadata(p).ok()?.len() && sum.len() == 64 &&
         sum.bytes().all(|c| c.is_ascii_hexdigit()) && parts.next().is_none()).then_some(id)
 }
+/// The same from its name only, also when the file is gone.
+pub fn draft_id_of(p: &Path) -> Option<u64> { p.file_name()?.to_str()?.split('-').next()?.parse().ok() }
 pub fn draft_text(p: &Path) -> Option<String> {
     let id = draft_id(p)?;
     let mut b = vec![];
@@ -492,6 +494,8 @@ fn found_name(id: u64) -> String {
     let _ = fs::File::open(kept(id)).and_then(|f| f.take(400).read_to_end(&mut b));
     draft_title(&b)
 }
+/// The name of a note that is made from a draft.
+pub fn draft_file(t: &str) -> String { let n = draft_title(t.as_bytes()); file_name(n.strip_prefix("Found again: ").unwrap_or("Untitled draft")) }
 fn draft_title(b: &[u8]) -> String {
     let t = String::from_utf8_lossy(b);
     let first: String = t.lines().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).take(40).collect();
