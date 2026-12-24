@@ -221,6 +221,15 @@ fn late() -> PathBuf { os::home().join("later.txt") }
 pub fn load() -> Vec<Due> { let n = now(); let mut v = list(&file()); for d in &mut v { if let Some(a) = again(&d.line) { d.at = a.next(n); } } v.sort_by_key(|d| d.at); v }
 /// Puts one off.
 pub fn later(d: Due) { let mut v = list(&late()); v.retain(|o| o.path != d.path || o.line != d.line); v.push(d); put_list(&late(), &v); }
+/// Nothing of this note may stay in what was put off, what rang, and what still rings.
+pub fn forget(p: &Path) {
+    for f in [late(), os::home().join("rang.txt"), crate::ring::file()] {
+        let mut v = list(&f);
+        let n = v.len();
+        v.retain(|d| !crate::find::same(&d.path, p));
+        if v.len() < n { put_list(&f, &v); }
+    }
+}
 /// The note and the line of it, for a start of Zakki.
 pub fn place(d: &Due) -> String { let line = fs::read_to_string(&d.path).ok().and_then(|t| t.lines().position(|l| l.contains(&d.line))).unwrap_or(0); format!("\"{}\" -n{}", d.path.display(), line + 1) }
 pub fn put_list(p: &Path, v: &[Due]) { if v.is_empty() { let _ = fs::remove_file(p); return; } let t: String = v.iter().map(|d| format!("{}\t{}\t{}\n", d.at, d.path.display(), d.line)).collect(); if let Err(e) = os::write(p, false, |w| w.write_all(t.as_bytes())) { crate::trouble::note(crate::problem_list::Problem::Save, &e); } }

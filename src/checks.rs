@@ -289,7 +289,7 @@ fn a_text_that_cannot_be_read_now_waits() {
     assert!(a.doc().buf.len() == 0 && !a.save(i));
     a.load(i, None);
     a.keep(true);
-    assert!(fs::read_to_string(os::home().join("session.txt")).unwrap().lines().any(|l| l.starts_with(&format!("tab\t{id}\t")) && store::unpack(&l[4..]).unwrap().1));
+    assert!(a.listed().lines().any(|l| l.starts_with(&format!("tab\t{id}\t")) && store::unpack(&l[4..]).unwrap().1));
     drop(lock);
     a.run("wake");
     assert_eq!((a.doc().buf.all(), a.doc().dirty(), a.told("unread", id)), (mine.clone(), true, false));

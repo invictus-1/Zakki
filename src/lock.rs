@@ -51,9 +51,48 @@ fn parts(file: &[u8]) -> Option<([u8; 16], [u8; 12], [u8; 16], Vec<u8>)> {
 pub fn open_with(k: &Key, file: &[u8]) -> Option<String> { let (s, n, mut t, c) = parts(file)?; if s != k.salt { return None; } String::from_utf8(crypt(k, &n, &mut t, &c, false)?).ok() }
 pub fn open(pass: &str, file: &[u8]) -> Option<(Key, String)> { let k = make(pass, parts(file)?.0)?; let t = open_with(&k, file)?; Some((k, t)) }
 
+/// What a locked file holds now. A key that doesn't open it is an error, never an empty note.
+pub fn now(p: &Path, k: &Key) -> std::io::Result<String> {
+    let mut r = std::fs::read(p);
+    // Another program may have it for a moment.
+    for _ in 0..8 { if !matches!(&r, Err(e) if e.kind() != std::io::ErrorKind::NotFound) { break; } std::thread::sleep(Duration::from_millis(40)); r = std::fs::read(p); }
+    open_with(k, &r?).ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+/// Where a second locked note goes when the folder of the first can't be reached. A tab with one always comes back.
+pub fn apart() -> std::path::PathBuf { os::home().join("locked") }
+/// A name for a locked note that nothing has yet.
+fn free(dir: &Path, stem: &str, from: u32) -> std::path::PathBuf { (from..).map(|n| dir.join(if n == 1 { format!("{stem}.zlock") } else { format!("{stem} {n}.zlock") })).find(|p| !p.exists()).unwrap() }
 /// Said in the bar, and where the next try is typed.
 pub const WRONG: &str = "That is not the password. Try again.";
+const DAMAGED: &str = "This file is damaged, so no password opens it. A backup or a copy on another device may still have the note.";
 impl App {
+    /// A locked note is about to go, and what was written in it can't go into its own file: that has something else now, or
+    /// can't be written. It becomes a second locked note with the same password, beside the first one or, where that can't
+    /// be, in Zakki's own folder. Never a readable text. False if even that failed.
+    pub fn second(&mut self, i: usize) -> bool {
+        let d = &mut self.tabs[i].d;
+        let (Some(p), true) = (d.path.clone(), d.key.is_some() && d.dirty()) else { return true };
+        if !d.gone && d.disk.is_some() && store::disk(&p) == d.disk && store::save(d, &p).is_ok() { d.kept = d.rev; return true; }
+        if d.buf.len() == 0 { return true; }
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let own = apart();
+        for dir in [p.parent().unwrap_or(&own), &own] {
+            if dir == own { let _ = std::fs::create_dir_all(dir); }
+            let to = free(dir, &stem, 2);
+            if store::save(d, &to).is_err() { continue; }
+            let (id, k) = (d.id, d.key.clone().unwrap());
+            if now(&to, &k).ok().as_ref() != Some(&d.buf.all()) { d.set_dirty(); continue; }
+            (d.path, d.kept, d.own_name) = (Some(to), d.rev, false);
+            for k in ["changed", "gone", "save"] { self.hush(k, id); }
+            self.rename(i);
+            let n = self.tabs[i].d.name.clone();
+            self.say(format!("What you wrote could not go into “{stem}”. It is in “{n}” now, locked with the same password."));
+            self.read_notes();
+            self.after.push(After::Keep);
+            return true;
+        }
+        false
+    }
     /// The first time, the second time, or for a note that is locked already.
     pub fn password(&mut self, kind: Pal) {
         let p = std::mem::take(&mut self.fields[Focus::Pal as usize].s);
@@ -99,6 +138,8 @@ impl App {
         let id = d.id;
         crate::stick::drop_it(&old);
         crate::past::forget(&old);
+        // Reminders that were put off, or rang already, hold a line of the note. A locked note has none.
+        crate::day::forget(&old);
         let gone = std::fs::remove_file(&old).is_ok();
         store::forget(id);
         // Tabs of this note that were closed before have its text in their undo steps.
@@ -120,10 +161,14 @@ impl App {
         let d = &self.tabs[i].d;
         if !d.shut { return; }
         let id = d.id;
+        let disk = d.path.as_deref().and_then(store::disk);
         let Some(b) = d.path.as_ref().and_then(|p| std::fs::read(p).inspect_err(store::unread).ok()) else { return self.say("The file could not be read") };
+        if parts(&b).is_none() { return self.say(DAMAGED); }
         let Some((k, t)) = open(pass, &b) else { self.say(WRONG); return self.pal(Pal::Unlock, "") };
         self.said = None;
         self.fill_secret(i, Arc::new(k), &t);
+        // As it was before it was read, so that a change in between is seen.
+        self.tabs[i].d.disk = disk;
         self.hush("shut", id);
         self.guard();
     }
@@ -151,6 +196,7 @@ impl App {
         for i in 0..self.tabs.len() {
             if self.tabs[i].d.key.is_none() { continue; }
             self.keep_tab(i, false);
+            self.second(i);
             let d = &self.tabs[i].d;
             let Some(p) = d.path.clone().filter(|_| !d.dirty()) else { self.say("A locked note could not be saved, so it stays open"); continue };
             let Ok(mut n) = store::open(&p, None) else { continue };
@@ -173,28 +219,42 @@ impl App {
     pub fn lock_off(&mut self) {
         let i = self.cur;
         let d = &mut self.tabs[i].d;
-        let (Some(old), Some(k)) = (d.path.clone(), d.key.take()) else { return };
+        let (Some(old), Some(k)) = (d.path.clone(), d.key.clone()) else { return };
+        // The locked file goes at the end. So what is in it now has to be what this tab knows.
+        let was = d.disk;
+        if d.gone || was.is_none() || store::disk(&old) != was { self.check(i); return self.say("The note changed elsewhere, so the password stays on. Look at the change first."); }
+        if now(&old, &k).is_err() { return self.say("The locked file can't be read right now, so the password stays on. Try again."); }
+        let dirty = d.dirty();
+        d.key = None;
         let to = store::note_path(&old.file_stem().unwrap_or_default().to_string_lossy(), None);
-        if store::save(d, &to).is_err() { d.key = Some(k); return self.say("The lock could not be taken off"); }
+        let made = store::save(d, &to).is_ok();
+        // Read back from the disk, and only then is the locked one not needed any more.
+        if !made || !store::open(&to, None).is_ok_and(|n| !n.hex && !n.part && n.buf.all() == d.buf.all()) || store::disk(&old) != was {
+            if made { let _ = std::fs::remove_file(&to); }
+            (d.key, d.disk) = (Some(k), was);
+            if dirty { d.set_dirty(); }
+            return self.say("The lock could not be taken off");
+        }
         (d.path, d.kept) = (Some(to), d.rev);
         let id = d.id;
-        let _ = std::fs::remove_file(&old);
+        let gone = std::fs::remove_file(&old).is_ok();
         self.hush("shut", id);
         self.notes.retain(|n| !find::same(&n.path, &old));
         self.rename(i);
         self.read_notes();
         self.after.push(After::Keep);
-        self.say("The password is off. This is an ordinary note again.");
+        if gone { self.say("The password is off. This is an ordinary note again."); } else { self.tell("shut", id, true, format!("The password is off, but the locked file could not be deleted: {}", old.display()), &[]); }
     }
     /// A locked note that another program changed, such as one that syncs. True if that is what this tab is.
     pub fn load_secret(&mut self, i: usize) -> bool {
         let d = &mut self.tabs[i].d;
         let Some(p) = d.path.clone().filter(|p| store::secret(p)) else { return false };
-        d.disk = store::disk(&p);
-        let Some(k) = d.key.clone() else { return true };
+        // An open note only takes the new date over with the new text. Until then the file counts as changed, and is left alone.
+        let disk = store::disk(&p);
+        let Some(k) = d.key.clone() else { d.disk = disk; return true };
         let Ok(b) = std::fs::read(&p).inspect_err(store::unread) else { self.say("This note can't be read right now. Your text here is as it was."); return true };
         match open_with(&k, &b) {
-            Some(t) => { let n = d.buf.len(); if t != d.buf.all() { d.apply(vec![(0..n, t)], Then::Stay, Why::Other); } d.set_saved(); d.kept = d.rev; let id = d.id; self.hush("changed", id); }
+            Some(t) => { let n = d.buf.len(); if t != d.buf.all() { d.apply(vec![(0..n, t)], Then::Stay, Why::Other); } (d.disk, d.gone) = (disk, false); d.set_saved(); d.kept = d.rev; let id = d.id; self.hush("changed", id); }
             None => self.say("This note has another password now. Close it and open it again."),
         }
         true
@@ -227,5 +287,140 @@ mod tests {
             assert!(open_with(&k, format!("{HEAD}\r\n{}", tools::base64(&c)).as_bytes()).is_none());
         }
         assert!(open("x", b"").is_none() && open("x", b"Zakki locked note 1\r\nAAAA").is_none());
+    }
+
+    /// A window with one locked note, which is open.
+    fn locked(name: &str, pass: &str, text: &str) -> (App, std::path::PathBuf) {
+        std::fs::create_dir_all(os::notes()).unwrap();
+        let p = os::notes().join(format!("{name} {}.zlock", std::process::id()));
+        std::fs::write(&p, seal(&new(pass).unwrap(), text).unwrap()).unwrap();
+        let mut a = App::new(1.0, store::Set { look: false, git: false, spell: false, ..Default::default() });
+        assert!(a.open(&p));
+        a.unlock(pass);
+        assert!(a.doc().key.is_some() && a.doc().buf.all() == text);
+        (a, p)
+    }
+    fn says(p: &Path, pass: &str) -> Option<String> { open(pass, &std::fs::read(p).unwrap()).map(|t| t.1) }
+    fn held(p: &Path) -> std::fs::File { use std::os::windows::fs::OpenOptionsExt; std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap() }
+    /// None of these words may be readable in any file of the notes or of Zakki's own folder.
+    fn nowhere(word: &str) {
+        fn look(d: &Path, w: &str) { for f in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = f.path(); if p.is_dir() { look(&p, w); } else { assert!(!std::fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(w)), "{} has it", p.display()); } } }
+        look(os::home(), word);
+    }
+
+    /// A reminder that was put off held a line of the note, in the open, and rang after the note was locked.
+    #[test]
+    fn a_locked_note_leaves_no_reminders() {
+        std::fs::create_dir_all(os::notes()).unwrap();
+        let p = os::notes().join(format!("Reminders {}.md", std::process::id()));
+        std::fs::write(&p, "# Plans\n\n- [ ] ask Shiranui @2020-01-02 9:00\n").unwrap();
+        let other = crate::day::Due { at: 1, path: os::notes().join("another.md"), line: "- [ ] water the plants @9:00".into() };
+        let mine = crate::day::Due { at: 1, path: p.clone(), line: "- [ ] ask Shiranui @2020-01-02 9:00".into() };
+        let files = ["later.txt", "rang.txt", "ringing.txt"].map(|f| os::home().join(f));
+        for f in &files { crate::day::put_list(f, &[mine.clone(), other.clone()]); }
+        let mut a = App::new(1.0, store::Set { look: false, git: false, spell: false, ..Default::default() });
+        a.open(&p);
+        a.lock("one");
+        assert!(a.doc().key.is_some() && !p.exists());
+        for f in &files { let v = crate::day::list(f); assert!(v.iter().any(|d| d.path == other.path) && !v.iter().any(|d| d.path == p), "{}", f.display()); }
+        nowhere("Shiranui");
+        for f in &files { crate::day::put_list(f, &[]); }
+    }
+    /// Another device gave the note another password. This one's text never goes over it, and is not lost either.
+    #[test]
+    fn a_note_with_another_password_is_not_written_over() {
+        let (mut a, p) = locked("Two passwords", "one", "Tea at six");
+        let i = a.cur;
+        std::fs::write(&p, seal(&new("two").unwrap(), "Written on the other device").unwrap()).unwrap();
+        a.check(i);
+        a.d().insert("Kasumi, typed here. ", Why::Other);
+        a.keep(false);
+        assert_eq!(says(&p, "two").unwrap(), "Written on the other device");
+        // Not even when the person wants theirs in the file: it can't be read, so nobody knows what would be lost.
+        a.run("keep-mine");
+        a.keep(false);
+        assert_eq!(says(&p, "two").unwrap(), "Written on the other device");
+        // At the end it is a second locked note.
+        a.keep(true);
+        a.keep(true);
+        assert_eq!(says(&p, "two").unwrap(), "Written on the other device");
+        let second = a.doc().path.clone().unwrap();
+        assert!(second != p && second == p.with_file_name(format!("Two passwords {} 2.zlock", std::process::id())) && !p.with_file_name(format!("Two passwords {} 3.zlock", std::process::id())).exists());
+        assert_eq!(says(&second, "one").unwrap(), "Kasumi, typed here. Tea at six");
+        nowhere("Kasumi, typed here");
+    }
+    /// The file changed and can't be read at this moment: the change is still seen later.
+    #[test]
+    fn a_locked_note_that_cannot_be_read_now_is_looked_at_again() {
+        let (mut a, p) = locked("Held", "one", "Tea at six");
+        let (i, k) = (a.cur, a.doc().key.clone().unwrap());
+        std::fs::write(&p, seal(&k, "Newer, from the other device").unwrap()).unwrap();
+        let lock = held(&p);
+        a.check(i);
+        drop(lock);
+        a.d().insert("x", Why::Other);
+        a.keep(false);
+        assert_eq!(says(&p, "one").unwrap(), "Newer, from the other device");
+        a.d().undo(true);
+        a.d().set_saved();
+        a.check(i);
+        assert_eq!(a.doc().buf.all(), "Newer, from the other device");
+    }
+    /// The last words of a locked note whose file can't be written when Zakki closes.
+    #[test]
+    fn a_locked_note_that_cannot_be_saved_gets_a_second_one() {
+        let (mut a, p) = locked("Last words", "one", "Tea at six");
+        a.d().insert("Yozora. ", Why::Other);
+        let lock = held(&p);
+        a.keep(true);
+        drop(lock);
+        assert_eq!(says(&p, "one").unwrap(), "Tea at six");
+        assert_eq!(says(&a.doc().path.clone().unwrap(), "one").unwrap(), "Yozora. Tea at six");
+        nowhere("Yozora");
+    }
+    /// The folder of the note can't be reached any more. The second one is in Zakki's own folder, and its tab always comes back.
+    #[test]
+    fn a_locked_note_without_its_folder_is_not_lost() {
+        let (mut a, _) = locked("Away", "one", "Tea at six");
+        a.d().insert("Tsubame. ", Why::Other);
+        a.d().path = Some("Q:\\not there\\Away.zlock".into());
+        a.keep(true);
+        let p = a.doc().path.clone().unwrap();
+        assert!(p.starts_with(apart()));
+        assert_eq!(says(&p, "one").unwrap(), "Tsubame. Tea at six");
+        let mut b = App::new(1.0, store::Set { look: false, git: false, spell: false, back: false, ..Default::default() });
+        b.restore(&a.listed());
+        assert!(b.has(&p).is_some());
+        nowhere("Tsubame");
+    }
+    #[test]
+    fn the_password_comes_off_only_when_nothing_is_lost() {
+        // Changed on another device since: both stay.
+        let (mut a, p) = locked("Off", "one", "Tea at six");
+        let k = a.doc().key.clone().unwrap();
+        std::fs::write(&p, seal(&k, "Newer, from the other device").unwrap()).unwrap();
+        a.lock_off();
+        assert_eq!(says(&p, "one").unwrap(), "Newer, from the other device");
+        assert!(a.doc().key.is_some() && a.doc().path.as_ref() == Some(&p));
+        a.check(a.cur);
+        // It can't be read now.
+        let lock = held(&p);
+        a.lock_off();
+        drop(lock);
+        assert!(a.doc().key.is_some() && p.exists());
+        a.lock_off();
+        let to = a.doc().path.clone().unwrap();
+        assert!(a.doc().key.is_none() && !p.exists());
+        assert_eq!(std::fs::read_to_string(to).unwrap(), "Newer, from the other device");
+    }
+    #[test]
+    fn a_damaged_note_does_not_blame_the_password() {
+        let (_, p) = locked("Damaged", "one", "Tea at six");
+        let b = std::fs::read(&p).unwrap();
+        std::fs::write(&p, &b[..30]).unwrap();
+        let mut a = App::new(1.0, store::Set { look: false, git: false, spell: false, ..Default::default() });
+        a.open(&p);
+        a.unlock("one");
+        assert!(a.doc().shut && a.said.as_ref().is_some_and(|s| s.0.contains("damaged")));
     }
 }

@@ -220,6 +220,7 @@ impl App {
     pub fn close_now(&mut self, id: u64) {
         let Some(i) = self.find(id) else { return };
         self.keep_tab(i, false);
+        if self.tabs[i].d.key.is_some() { self.second(i); }
         let t = &self.tabs[i];
         if t.d.brief { if self.run.as_ref().is_some_and(|r| r.doc == id) { self.stop_run(); } self.drop_tab(i); return; }
         let own = t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty());
@@ -370,13 +371,17 @@ impl App {
         if self.quick { return crate::quick::keep(self); }
         if let Some(c) = &mut self.compare { c.due = true; }
         for i in 0..self.tabs.len() { self.git_marks(i, true); }
-        for i in 0..self.tabs.len() { self.keep_tab(i, false); if all && self.tabs[i].asleep.is_none() && !self.tabs[i].d.brief { store::keep_steps(&self.tabs[i].d); } }
+        for i in 0..self.tabs.len() { self.keep_tab(i, false); if all && self.tabs[i].d.key.is_some() { self.second(i); } if all && self.tabs[i].asleep.is_none() && !self.tabs[i].d.brief { store::keep_steps(&self.tabs[i].d); } }
+        store::save_session(&self.listed(), self.alone);
+        if !all { self.relink(); }
+    }
+    /// The list of tabs, one line each.
+    pub fn listed(&self) -> String {
         let mut o = format!("cur\t{}\n", self.tabs[..self.cur].iter().filter(|t| !t.d.brief).count());
         if let Some(s) = self.split.as_ref().filter(|s| self.compare.is_none() && self.find(s.id).is_some_and(|i| !self.tabs[i].d.brief)) { o += &format!("split\t{} {} {} {} {}\n", s.id, s.first as u8, s.down as u8, s.share, s.both as u8); }
-        for t in self.tabs.iter().filter(|t| !t.d.brief) { o += &format!("tab\t{}\n", store::pack(&t.d, t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty()))); }
+        for t in self.tabs.iter().filter(|t| !t.d.brief) { o += &format!("tab\t{}\n", store::pack(&t.d, t.asleep.unwrap_or(t.d.path.is_none() || t.d.dirty() || t.d.path.as_ref().is_some_and(|p| p.starts_with(crate::lock::apart()))))); }
         for (l, _) in &self.closed { o += &format!("closed\t{l}\n"); }
-        store::save_session(&o, self.alone);
-        if !all { self.relink(); }
+        o
     }
     /// Brings back every tab of the last time. Only the one on top is read now.
     pub fn restore(&mut self, text: &str) {
@@ -947,7 +952,7 @@ pub const MENUS: [&str; 11] = ["Notes", "File", "Edit", "Find", "Lines", "Text t
 pub const RO: &str = "This tab is read-only. The Tabs menu turns that off.";
 pub const INDENTS: [(bool, usize); 7] = [(true, 2), (true, 3), (true, 4), (true, 8), (false, 2), (false, 4), (false, 8)];
 pub fn icon(l: usize) -> &'static str { match LANGS[l].kind { Kind::Note => path::NOTE, Kind::Text => path::TEXT, _ => path::CODE } }
-pub fn why(e: &std::io::Error) -> &'static str { match e.raw_os_error() { Some(5) | Some(19) => "Windows does not allow it here", Some(32) | Some(33) => "another program is using the file", Some(39) | Some(112) => "the disk is full", Some(2) | Some(3) => "the file or its folder is not there", Some(21) | Some(53) | Some(67) => "the drive cannot be reached", _ if e.kind() == std::io::ErrorKind::PermissionDenied => "the file is read-only", _ if e.kind() == std::io::ErrorKind::UnexpectedEof => "this big file was changed by another program, so it has to be loaded again first", _ => "Windows had a problem with the disk or the file" } }
+pub fn why(e: &std::io::Error) -> &'static str { match e.raw_os_error() { Some(5) | Some(19) => "Windows does not allow it here", Some(32) | Some(33) => "another program is using the file", Some(39) | Some(112) => "the disk is full", Some(2) | Some(3) => "the file or its folder is not there", Some(21) | Some(53) | Some(67) => "the drive cannot be reached", _ if e.kind() == std::io::ErrorKind::PermissionDenied => "the file is read-only", _ if e.kind() == std::io::ErrorKind::UnexpectedEof => "this big file was changed by another program, so it has to be loaded again first", _ if e.kind() == std::io::ErrorKind::InvalidData => "the file has another password now, or is damaged", _ => "Windows had a problem with the disk or the file" } }
 /// What a file held before, and what it holds now. Undoing only touches it while that is still so.
 pub type Undone = (PathBuf, Vec<u8>, Option<[u8; 32]>);
 pub fn undoable(p: PathBuf, old: Vec<u8>) -> Undone { let now = std::fs::read(&p).ok().map(|b| os::sha256(&b)); (p, old, now) }

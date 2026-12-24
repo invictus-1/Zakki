@@ -165,6 +165,8 @@ fn put(d: &mut Doc, p: &Path) -> Result<(), Wrong> {
     if d.part { return Err(Wrong::Io(io::ErrorKind::Unsupported.into())); }
     // In UTF-16 a letter takes two bytes, so fewer letters are still as long.
     if d.key.is_none() && !d.hex { crate::past::before(p, Some(d.buf.len() as u64 * if d.enc.name().contains("16") { 2 } else { 1 })); }
+    // A locked file is only written over by the one who could read what is in it now.
+    if let Some(k) = &d.key { match crate::lock::now(p, k) { Ok(_) => {} Err(e) if e.kind() == io::ErrorKind::NotFound => {} Err(e) => return Err(Wrong::Io(e)) } }
     if d.hex || d.key.is_some() { let Some(b) = bytes(d) else { return Err(Wrong::Io(io::ErrorKind::Other.into())) }; os::write(p, true, |w| w.write_all(&b)).map_err(Wrong::Io)?; d.disk = disk(p); d.gone = false; d.set_saved(); return Ok(()); }
     // Find out first whether everything fits.
     let mut bad = None;

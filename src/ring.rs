@@ -9,7 +9,7 @@ const WM_MORE: u32 = WM_APP + 1;
 /// To Zakki's windows: a reminder rang or was answered, so their list is another.
 pub const WM_DUE: u32 = WM_APP + 6;
 const MOST: usize = 4;
-fn file() -> PathBuf { os::home().join("ringing.txt") }
+pub fn file() -> PathBuf { os::home().join("ringing.txt") }
 pub fn any() -> bool { !day::list(&file()).is_empty() }
 pub fn clear() { day::put_list(&file(), &[]); }
 /// The same line rings once, however often it came due.

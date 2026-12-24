@@ -296,7 +296,8 @@ impl App {
         let title = match &names[..] { [n] => format!("Save “{}”?", n.chars().take(40).collect::<String>()), v => format!("Save {} files?", v.len()) };
         let mut text = if names.len() > 1 { format!("{}{}\n\n", names.iter().take(6).map(|n| n.chars().take(44).collect::<String>()).collect::<Vec<_>>().join("\n"), if names.len() > 6 { format!("\nand {} more", names.len() - 6) } else { String::new() }) } else { String::new() };
         let big = lost.iter().filter_map(|id| self.find(*id)).any(|i| self.tabs[i].d.buf.len() as u64 > enc::BIG);
-        text += if big { "Your changes are not in the file yet. This is too big for Zakki to keep by itself, so without saving, the changes are gone." } else if quit { "Your changes are not in the file yet. If you don't save, Zakki still has them the next time you open it." } else { "Your changes are not in the file yet. If you don't save, Ctrl+Shift+T still brings them back." };
+        let locked = lost.iter().filter_map(|id| self.find(*id)).any(|i| self.tabs[i].d.key.is_some());
+        text += if locked { "Your changes are not in the file yet. If you don't save, Zakki keeps what you wrote in a locked note as a second locked note, with the same password." } else if big { "Your changes are not in the file yet. This is too big for Zakki to keep by itself, so without saving, the changes are gone." } else if quit { "Your changes are not in the file yet. If you don't save, Zakki still has them the next time you open it." } else { "Your changes are not in the file yet. If you don't save, Ctrl+Shift+T still brings them back." };
         let w = self.cv.px(440.0).min(self.cv.w - self.cv.px(24.0));
         let pad = self.cv.px(20.0);
         let high = self.cv.words_h(BODY, w - 2 * pad, 19.0, &text);
