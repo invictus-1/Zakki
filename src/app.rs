@@ -361,15 +361,7 @@ impl App {
         let blank = d.buf.len() < 2000 && d.buf.all().trim().is_empty();
         let title = md::title(&d.buf.slice(0..d.buf.floor(2000.min(d.buf.len()))));
         if d.hex { if !d.dirty() || store::keep(d) { d.kept = d.rev; } return; }
-        // The words of a locked note are never in a recovery file, so they go into a second locked note at once.
-        if d.key.is_some() && d.dirty() && d.disk.is_some() && d.path.as_deref().and_then(store::disk).is_some_and(|n| Some(n) != d.disk) {
-            let (id, empty) = (d.id, d.buf.len() == 0);
-            if self.both(i) { return; }
-            // With nothing in it there is nothing to lose. Anything else is tried again.
-            if empty { let d = &mut self.tabs[i].d; d.kept = d.rev; }
-            if !self.told("changed", id) { self.changed(id); }
-            return;
-        }
+        if d.key.is_some() && d.path.is_some() { return self.keep_locked(i); }
         if d.path.is_none() && d.is_note() && !blank {
             let p = store::note_path(&title, None);
             if store::save(d, &p).is_ok() { d.path = Some(p); d.own_name = true; d.kept = d.rev; self.note_changed(i); return; }
@@ -434,7 +426,7 @@ impl App {
         let id = t.d.id;
         match store::disk(&p) {
             None if self.stick.is_some() => self.stick_lost(),
-            None => if t.d.disk.is_some() && !t.d.gone { t.d.gone = true; t.d.set_dirty(); t.d.rev += 1; self.after.push(After::Keep); self.tell("gone", id, true, "This file was moved or deleted. Saving makes it again.", &[("Save", "save"), ("Close the tab", "close")]); },
+            None => if t.d.disk.is_some() && !t.d.gone { let typed = t.d.dirty(); t.d.gone = true; t.d.set_dirty(); t.d.rev += 1; if t.d.key.is_some() && !typed { t.d.kept = t.d.rev; } self.after.push(After::Keep); self.tell("gone", id, true, "This file was moved or deleted. Saving makes it again.", &[("Save", "save"), ("Close the tab", "close")]); },
             // It was away when the tab was first looked at, and nothing was written since.
             _ if t.d.gone && t.d.disk.is_none() && !t.d.dirty() && t.d.buf.len() == 0 => self.load(i, None),
             n if n == t.d.disk || t.d.disk.is_none() => {}

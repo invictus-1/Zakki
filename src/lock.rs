@@ -97,17 +97,38 @@ impl App {
         }
         false
     }
-    /// A locked note was changed here and elsewhere. What was written here becomes a second locked note now, not only when the
+    /// Keeps what was typed in a locked note. Its words are never in a recovery file: where its own file can't take them, they
+    /// go into a second locked note at once, so that a crash doesn't take them along.
+    pub fn keep_locked(&mut self, i: usize) {
+        let d = &mut self.tabs[i].d;
+        let Some(p) = d.path.clone() else { return };
+        if !d.dirty() { d.kept = d.rev; return; }
+        let (id, empty, disk) = (d.id, d.buf.len() == 0, store::disk(&p));
+        // It was only away for a moment, as while it syncs.
+        if d.gone && disk.is_some() && disk == d.disk { d.gone = false; self.hush("gone", id); }
+        let d = &mut self.tabs[i].d;
+        let changed = d.disk.is_some() && disk.is_some() && disk != d.disk;
+        if d.gone || changed {
+            if self.both(i) { return; }
+            // With nothing in it there is nothing to lose. Anything else is tried again.
+            if empty { let d = &mut self.tabs[i].d; d.kept = d.rev; }
+            if changed && !self.told("changed", id) { self.changed(id); }
+            return;
+        }
+        self.write(i, &p);
+    }
+    /// The file of a locked note has something else now, or is gone. What was written here becomes a second locked note now, not only when the
     /// tab closes. The tab goes on in that one, so more typing makes no more of them. False if this is no such note, or it failed.
     pub fn both(&mut self, i: usize) -> bool {
         let d = &self.tabs[i].d;
         if d.key.is_none() || !d.dirty() || d.buf.len() == 0 { return false; }
-        let (id, was) = (d.id, d.path.clone());
+        let (id, was, gone) = (d.id, d.path.clone(), d.gone);
         if !self.second(i) { return false; }
         if self.tabs[i].d.path != was {
             self.said = None;
             let n = self.tabs[i].d.name.clone();
-            self.tell("second", id, true, format!("This note was changed elsewhere too. What you wrote here is in “{n}” now, locked with the same password."), &[]);
+            let what = if gone { "The file of this note was moved or deleted. What you wrote here" } else { "This note was changed elsewhere too. What you wrote here" };
+            self.tell("second", id, true, format!("{what} is in “{n}” now, locked with the same password."), &[]);
         }
         true
     }
@@ -519,6 +540,48 @@ mod tests {
             assert!(a.listed().contains(&*second.to_string_lossy()));
         }
         nowhere("Minazuki");
+    }
+    /// The file was deleted elsewhere: what is typed after or before that is on the disk right then, locked.
+    #[test]
+    fn a_locked_note_deleted_elsewhere_keeps_what_is_typed() {
+        for (before, name) in [(true, "Deleted after typing"), (false, "Deleted before typing")] {
+            let (mut a, p) = locked(name, "one", "Tea at six");
+            let i = a.cur;
+            if before { a.d().insert("Hazakura, typed here. ", Why::Type); }
+            std::fs::remove_file(&p).unwrap();
+            a.check(i);
+            a.keep(false);
+            if !before {
+                // Nothing was typed, so a note that was deleted on purpose doesn't come back by itself.
+                assert_eq!(family(&p), [] as [std::path::PathBuf; 0]);
+                a.d().insert("Hazakura, typed here. ", Why::Type);
+                a.keep(false);
+            }
+            let second = p.with_file_name(format!("{name} {} 2.zlock", std::process::id()));
+            assert_eq!(family(&p), [second.clone()], "{name}");
+            assert_eq!(says(&second, "one").unwrap(), "Hazakura, typed here. Tea at six");
+            assert!(a.told("second", a.doc().id) && !a.told("gone", a.doc().id) && a.doc().path.as_ref() == Some(&second));
+            for _ in 0..3 { a.d().insert("More. ", Why::Type); a.keep(false); a.check(i); }
+            assert_eq!(family(&p), [second.clone()], "{name}");
+            assert_eq!(says(&second, "one").unwrap(), "Hazakura, typed here. More. More. More. Tea at six");
+            assert!(a.listed().contains(&*second.to_string_lossy()));
+        }
+        nowhere("Hazakura");
+    }
+    /// A program that syncs takes the file away and puts the same one back: that makes no second note.
+    #[test]
+    fn a_locked_note_away_for_a_moment_stays_one() {
+        let (mut a, p) = locked("Blink", "one", "Tea at six");
+        let (i, away) = (a.cur, p.with_extension("away"));
+        std::fs::rename(&p, &away).unwrap();
+        a.check(i);
+        a.keep(false);
+        std::fs::rename(&away, &p).unwrap();
+        a.d().insert("Suzukaze. ", Why::Type);
+        a.keep(false);
+        assert_eq!(family(&p), [p.clone()]);
+        assert_eq!(says(&p, "one").unwrap(), "Suzukaze. Tea at six");
+        nowhere("Suzukaze");
     }
     /// The file changed and can't be read at this moment: the change is still seen later.
     #[test]
