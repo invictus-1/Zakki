@@ -302,7 +302,7 @@ impl App {
         };
         if store::disk(&p).is_some_and(|n| Some(n) != d.disk) {
             let id = d.id;
-            if d.dirty() || d.gone || d.disk.is_none() { self.tell("changed", id, true, "Another program changed this file after it was opened here.", &[("Load the file", "load"), ("Save mine over it", "save-over")]); return false; }
+            if d.dirty() || d.gone || d.disk.is_none() { if self.both(i) { return false; } self.tell("changed", id, true, "Another program changed this file after it was opened here.", &[("Load the file", "load"), ("Save mine over it", "save-over")]); return false; }
             // Nothing was changed here, so the newer file is the right one.
             self.load(i, None);
             self.say("The file was newer, so it was loaded");
@@ -361,12 +361,21 @@ impl App {
         let blank = d.buf.len() < 2000 && d.buf.all().trim().is_empty();
         let title = md::title(&d.buf.slice(0..d.buf.floor(2000.min(d.buf.len()))));
         if d.hex { if !d.dirty() || store::keep(d) { d.kept = d.rev; } return; }
+        // The words of a locked note are never in a recovery file, so they go into a second locked note at once.
+        if d.key.is_some() && d.dirty() && d.disk.is_some() && d.path.as_deref().and_then(store::disk).is_some_and(|n| Some(n) != d.disk) {
+            let (id, empty) = (d.id, d.buf.len() == 0);
+            if self.both(i) { return; }
+            // With nothing in it there is nothing to lose. Anything else is tried again.
+            if empty { let d = &mut self.tabs[i].d; d.kept = d.rev; }
+            if !self.told("changed", id) { self.changed(id); }
+            return;
+        }
         if d.path.is_none() && d.is_note() && !blank {
             let p = store::note_path(&title, None);
             if store::save(d, &p).is_ok() { d.path = Some(p); d.own_name = true; d.kept = d.rev; self.note_changed(i); return; }
         } else if let Some(p) = d.path.clone().filter(|p| store::in_notes(p) && (any || d.enc.e == encoding_rs::UTF_8) && !d.gone) {
             if !d.dirty() { d.kept = d.rev; return; }
-            if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; if store::keep(d) || d.key.is_some() || d.buf.len() as u64 > enc::BIG { d.kept = d.rev; } if !self.told("changed", id) { self.changed(id); } return; }
+            if d.disk.is_some() && store::disk(&p).is_some_and(|n| Some(n) != d.disk) { let id = d.id; if store::keep(d) || d.buf.len() as u64 > enc::BIG { d.kept = d.rev; } if !self.told("changed", id) { self.changed(id); } return; }
             // An emptied note leaves no file behind.
             if d.own_name && blank { crate::past::deleted(&p); let _ = std::fs::remove_file(&p); (d.path, d.disk, d.kept) = (None, None, d.rev); self.notes.retain(|n| !find::same(&n.path, &p)); return; }
             let mut to = p.clone();
@@ -429,7 +438,7 @@ impl App {
             // It was away when the tab was first looked at, and nothing was written since.
             _ if t.d.gone && t.d.disk.is_none() && !t.d.dirty() && t.d.buf.len() == 0 => self.load(i, None),
             n if n == t.d.disk || t.d.disk.is_none() => {}
-            _ if t.d.dirty() => if !self.told("changed", id) { self.changed(id); },
+            _ if t.d.dirty() => if !self.both(i) && !self.told("changed", id) { self.changed(id); },
             _ => self.load(i, None),
         }
     }

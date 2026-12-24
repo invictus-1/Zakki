@@ -97,6 +97,20 @@ impl App {
         }
         false
     }
+    /// A locked note was changed here and elsewhere. What was written here becomes a second locked note now, not only when the
+    /// tab closes. The tab goes on in that one, so more typing makes no more of them. False if this is no such note, or it failed.
+    pub fn both(&mut self, i: usize) -> bool {
+        let d = &self.tabs[i].d;
+        if d.key.is_none() || !d.dirty() || d.buf.len() == 0 { return false; }
+        let (id, was) = (d.id, d.path.clone());
+        if !self.second(i) { return false; }
+        if self.tabs[i].d.path != was {
+            self.said = None;
+            let n = self.tabs[i].d.name.clone();
+            self.tell("second", id, true, format!("This note was changed elsewhere too. What you wrote here is in “{n}” now, locked with the same password."), &[]);
+        }
+        true
+    }
     /// The person wants a recovered draft in a locked note. What will happen is said beside the field for the password.
     pub fn move_draft(&mut self, id: u64) {
         let (Some(p), Some(i)) = (self.drafts.get(&id).cloned(), self.find(id)) else { return self.say("Open the draft from Recovered drafts first") };
@@ -474,6 +488,38 @@ mod tests {
         assert_eq!(says(&second, "one").unwrap(), "Kasumi, typed here. Tea at six");
         nowhere("Kasumi, typed here");
     }
+    /// Every locked note whose name starts like this one's.
+    fn family(p: &Path) -> Vec<std::path::PathBuf> {
+        let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+        let mut v: Vec<_> = std::fs::read_dir(p.parent().unwrap()).unwrap().flatten().map(|f| f.path()).filter(|f| f.file_name().unwrap().to_string_lossy().starts_with(&stem)).collect();
+        v.sort();
+        v
+    }
+    /// Changed here and elsewhere at once: what was typed is on the disk right then, locked, and not only when the tab closes.
+    #[test]
+    fn a_locked_note_changed_in_two_places_is_kept_twice_at_once() {
+        // Noticed when it is kept, when the window looks at the file, and when the person saves.
+        for (way, name) in ["Clash kept", "Clash looked at", "Clash saved"].into_iter().enumerate() {
+            let (mut a, p) = locked(name, "one", "Tea at six");
+            let (i, k) = (a.cur, a.doc().key.clone().unwrap());
+            a.d().insert("Minazuki, typed here. ", Why::Type);
+            std::fs::write(&p, seal(&k, "Newer, from the other device").unwrap()).unwrap();
+            match way { 0 => a.keep(false), 1 => a.check(i), _ => assert!(!a.save(i)) }
+            let second = p.with_file_name(format!("{name} {} 2.zlock", std::process::id()));
+            assert_eq!(family(&p), [second.clone(), p.clone()], "{name}");
+            assert_eq!(says(&second, "one").unwrap(), "Minazuki, typed here. Tea at six");
+            assert_eq!(says(&p, "one").unwrap(), "Newer, from the other device");
+            assert!(a.told("second", a.doc().id) && !a.told("changed", a.doc().id) && a.doc().path.as_ref() == Some(&second));
+            // More typing goes into the same one.
+            for _ in 0..5 { a.d().insert("More. ", Why::Type); a.keep(false); a.check(i); }
+            assert_eq!(family(&p), [second.clone(), p.clone()], "{name}");
+            assert_eq!(says(&second, "one").unwrap(), format!("Minazuki, typed here. {}Tea at six", "More. ".repeat(5)));
+            assert_eq!(says(&p, "one").unwrap(), "Newer, from the other device");
+            // After a crash the list of tabs has the second one.
+            assert!(a.listed().contains(&*second.to_string_lossy()));
+        }
+        nowhere("Minazuki");
+    }
     /// The file changed and can't be read at this moment: the change is still seen later.
     #[test]
     fn a_locked_note_that_cannot_be_read_now_is_looked_at_again() {
@@ -482,12 +528,9 @@ mod tests {
         std::fs::write(&p, seal(&k, "Newer, from the other device").unwrap()).unwrap();
         let lock = held(&p);
         a.check(i);
-        drop(lock);
-        a.d().insert("x", Why::Other);
         a.keep(false);
+        drop(lock);
         assert_eq!(says(&p, "one").unwrap(), "Newer, from the other device");
-        a.d().undo(true);
-        a.d().set_saved();
         a.check(i);
         assert_eq!(a.doc().buf.all(), "Newer, from the other device");
     }
