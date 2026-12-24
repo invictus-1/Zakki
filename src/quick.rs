@@ -81,7 +81,7 @@ pub fn place(w: i32, h: i32) -> [i32; 4] {
         [(r.left + r.right - w) / 2, r.top + (r.bottom - r.top - h) / 3, w, h]
     }
 }
-pub fn open() { unsafe { let h = FindWindowW(CLASS, null()); if !h.is_null() { SetForegroundWindow(h); return; } } if let Ok(e) = std::env::current_exe() { if let Some(p) = os::start(&e, "--quick") { unsafe { AllowSetForegroundWindow(p); } } } }
+pub fn open() { unsafe { let h = FindWindowW(CLASS, null()); if !h.is_null() { if IsWindowVisible(h) == 0 { ShowWindow(h, SW_SHOW); } SetForegroundWindow(h); return; } } if let Ok(e) = std::env::current_exe() { if let Some(p) = os::start(&e, "--quick") { unsafe { AllowSetForegroundWindow(p); } } } }
 
 // ---- the helper ----
 

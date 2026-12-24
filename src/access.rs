@@ -139,6 +139,8 @@ fn lib() -> Option<&'static Lib> {
 pub unsafe fn ask(h: HWND, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if lp as i32 != UiaRootObjectId { return None; }
     let l = lib()?;
+    // Without it Windows gives a screen reader nothing.
+    crate::os::com();
     WINDOW.store(h as isize, SeqCst);
     let e: IRawElementProviderSimple = El(1).into();
     Some((l.give)(h, wp, lp, e.as_raw()))

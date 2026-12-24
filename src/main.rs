@@ -364,7 +364,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             let s = String::from_utf16_lossy(&u);
             if d.dwData == OPEN { TAKEN.set(Some(GetTickCount())); }
             let ok = with(h, |a| if d.dwData == INBOX { quick::add(a, &s) } else { open_all(a, &s); true }) == Some(true);
-            if d.dwData == OPEN { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } os::front(h, None); }
+            if d.dwData == OPEN { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } else if IsWindowVisible(h) == 0 { ShowWindow(h, SW_SHOW); } os::front(h, None); }
             redraw(h);
             return ok as LRESULT;
         }
