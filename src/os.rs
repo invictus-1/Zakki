@@ -159,6 +159,8 @@ pub fn notes() -> &'static Path {
     // Another program may hold the file for a moment. If it still can't be read, the first folder is used, and the window says so.
     let mut r = fs::read_to_string(home().join(WHERE));
     for _ in 0..8 { if !matches!(&r, Err(e) if e.kind() != io::ErrorKind::NotFound) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(home().join(WHERE)); }
+    // Zeros, as a power cut can leave them, say nothing.
+    if r.as_ref().is_ok_and(|t| t.contains('\0')) { r = Err(io::ErrorKind::InvalidData.into()); }
     if let Err(e) = &r { if e.kind() != io::ErrorKind::NotFound { trouble::note(Problem::SettingsRead, e); } }
     WHERE_UNREAD.store(matches!(&r, Err(e) if e.kind() != io::ErrorKind::NotFound), std::sync::atomic::Ordering::Relaxed);
     let p = r.ok().map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute()).unwrap_or_else(first_notes);
@@ -174,7 +176,7 @@ pub fn notes_unread() -> bool { WHERE_UNREAD.load(std::sync::atomic::Ordering::R
 const WHERE: &str = "notes-folder.txt";
 /// Where the notes are unless the person chose another folder.
 pub fn first_notes() -> PathBuf { if cfg!(test) { return home().join("notes"); } std::env::var_os("ZAKKI_NOTES").map(|p| std::path::absolute(&p).unwrap_or(p.into())).unwrap_or_else(|| documents().join("Zakki")) }
-pub fn set_notes(p: &Path) -> io::Result<()> { write(&home().join(WHERE), false, |w| w.write_all(p.to_string_lossy().as_bytes()))?; notes_again(); Ok(()) }
+pub fn set_notes(p: &Path) -> io::Result<()> { write(&home().join(WHERE), true, |w| w.write_all(p.to_string_lossy().as_bytes()))?; notes_again(); Ok(()) }
 /// Another window may have moved them.
 pub fn notes_again() { *NOTES.write().unwrap() = None; }
 pub fn run(h: HWND, verb: &str, file: &str, args: &str) -> bool { com(); let a = wide(args); unsafe { ShellExecuteW(h, wide(verb).as_ptr(), wide(file).as_ptr(), if args.is_empty() { null() } else { a.as_ptr() }, null(), SW_SHOWNORMAL) as isize > 32 || { unopened(&io::Error::last_os_error()); false } } }
@@ -245,6 +247,20 @@ pub fn begin(exe: &Path, args: &str, flags: u32) -> Option<(HANDLE, u32)> {
     }
 }
 pub fn alive(pid: u32) -> bool { unsafe { let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid); if h.is_null() { return GetLastError() == ERROR_ACCESS_DENIED; } let a = WaitForSingleObject(h, 0) != 0; CloseHandle(h); a } }
+/// Whether a window of Zakki with this process number is open. Windows gives the number of one that crashed to other programs.
+pub fn alive_here(pid: u32) -> bool {
+    if !alive(pid) { return false; }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        // One that can't be asked may be a Zakki.
+        if h.is_null() { return true; }
+        let (mut b, mut n) = ([0u16; 1024], 1024);
+        let ok = QueryFullProcessImageNameW(h, 0, b.as_mut_ptr(), &mut n);
+        CloseHandle(h);
+        let name = PathBuf::from(text(&b)).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        ok == 0 || name.starts_with("zakki") || std::env::current_exe().is_ok_and(|e| e.file_name().is_some_and(|e| e.to_string_lossy().to_lowercase() == name))
+    }
+}
 /// Whether a process runs as administrator. One that cannot be asked counts as another kind than ours.
 pub fn elevated(pid: Option<u32>) -> Option<bool> {
     unsafe {

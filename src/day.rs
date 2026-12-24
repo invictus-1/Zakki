@@ -232,7 +232,7 @@ pub fn forget(p: &Path) {
 }
 /// The note and the line of it, for a start of Zakki.
 pub fn place(d: &Due) -> String { let line = fs::read_to_string(&d.path).ok().and_then(|t| t.lines().position(|l| l.contains(&d.line))).unwrap_or(0); format!("\"{}\" -n{}", d.path.display(), line + 1) }
-pub fn put_list(p: &Path, v: &[Due]) { if v.is_empty() { let _ = fs::remove_file(p); return; } let t: String = v.iter().map(|d| format!("{}\t{}\t{}\n", d.at, d.path.display(), d.line)).collect(); if let Err(e) = os::write(p, false, |w| w.write_all(t.as_bytes())) { crate::trouble::note(crate::problem_list::Problem::Save, &e); } }
+pub fn put_list(p: &Path, v: &[Due]) { if v.is_empty() { let _ = fs::remove_file(p); return; } let t: String = v.iter().map(|d| format!("{}\t{}\t{}\n", d.at, d.path.display(), d.line)).collect(); if let Err(e) = os::write(p, true, |w| w.write_all(t.as_bytes())) { crate::trouble::note(crate::problem_list::Problem::Save, &e); } }
 pub fn list(p: &Path) -> Vec<Due> { fs::read_to_string(p).unwrap_or_default().lines().filter_map(|l| { let mut f = l.splitn(3, '\t'); Some(Due { at: f.next()?.parse().ok()?, path: f.next()?.into(), line: f.next()?.into() }) }).collect() }
 /// The reminders of one note. One that was there before keeps its time, so "tomorrow" stays the day that was meant.
 pub fn settle(old: &[Due], path: &Path, lines: &[String], now: i64) -> Vec<Due> {
@@ -265,7 +265,7 @@ pub fn put(notes: &[(&Path, &Scan)], all: bool) -> Vec<Due> {
     v.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.path.cmp(&b.path)));
     if v == was { return vec![]; }
     let t: String = v.iter().map(|d| format!("{}\t{}\t{}\n", d.at, d.path.display(), d.line)).collect();
-    if let Err(e) = os::write(&file(), false, |w| w.write_all(t.as_bytes())) { crate::trouble::note(crate::problem_list::Problem::Save, &e); }
+    if let Err(e) = os::write(&file(), true, |w| w.write_all(t.as_bytes())) { crate::trouble::note(crate::problem_list::Problem::Save, &e); }
     crate::quick::poke();
     v.into_iter().filter(|d| d.at >= now && !old.iter().any(|o| o.path == d.path && o.at == d.at)).collect()
 }

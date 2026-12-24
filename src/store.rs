@@ -56,6 +56,8 @@ impl Set {
         theme::load();
         let mut r = fs::read_to_string(Set::file());
         for _ in 0..8 { if !matches!(&r, Err(e) if e.kind() != io::ErrorKind::NotFound && e.kind() != io::ErrorKind::InvalidData) { break; } std::thread::sleep(std::time::Duration::from_millis(40)); r = fs::read_to_string(Set::file()); }
+        // Zeros, as a power cut can leave them, are no settings.
+        if r.as_ref().is_ok_and(|t| t.contains('\0')) { r = Err(io::ErrorKind::InvalidData.into()); }
         match r {
             Ok(t) => { UNREAD.store(false, Relaxed); let mut s = Set::read(&t); s.theme = s.suits(); s }
             Err(e) => { let lost = e.kind() != io::ErrorKind::NotFound; UNREAD.store(lost, Relaxed); if lost { trouble::note(Problem::SettingsRead, &e); } Set { theme: theme::by_id(os::looks()).unwrap_or(0), ..Set::default() } }
@@ -115,7 +117,7 @@ impl Set {
             UNREAD.store(false, Relaxed);
         }
         let t = self.text();
-        if let Err(e) = os::write(&Set::file(), false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::SettingsSave, &e); }
+        if let Err(e) = os::write(&Set::file(), true, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::SettingsSave, &e); }
     }
 }
 
@@ -363,7 +365,7 @@ pub fn session() -> String {
     let mut merged = vec![];
     for (p, pid) in extras() {
         // Asked before the list is read: what a window writes while it closes is read too.
-        let open = os::alive(pid);
+        let open = os::alive_here(pid);
         let Ok(b) = read_list(&p, true) else { if !open { hurt = hurt.or(Some(Detail::None)); } continue };
         let (v, fine) = whole(&b);
         // A window that is open has its texts itself.
@@ -556,6 +558,44 @@ pub fn notes(old: &[Note]) -> Vec<Note> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Not a test by itself: `zeros_are_not_settings` starts it.
+    #[test]
+    #[ignore]
+    fn zeros() {
+        if std::env::var_os("ZAKKI_TEST_HOME").is_none() { return; }
+        crate::trouble::start(true);
+        let home = os::home();
+        // What a power cut can leave: the right length, and nothing in it.
+        for f in ["settings.txt", "notes-folder.txt"] { fs::write(home.join(f), [0; 60]).unwrap(); }
+        let s = Set::load();
+        assert!(Set::unread());
+        s.save();
+        assert_eq!(fs::read(home.join("settings (unread).txt")).unwrap(), [0; 60]);
+        os::notes_again();
+        assert!(os::notes() == os::first_notes() && os::notes_unread());
+        // A record of a sticky note that says nothing doesn't keep every note from being locked. One that can't be read still does.
+        fs::create_dir_all(home.join("sticks")).unwrap();
+        fs::write(home.join("sticks/a.txt"), [0; 60]).unwrap();
+        let p = os::notes().join("Plans.md");
+        assert!(crate::stick::finish_before_lock(&p, false).is_some());
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(home.join("sticks/a.txt")).unwrap();
+        assert!(crate::stick::finish_before_lock(&p, false).is_none());
+        drop(held);
+        // Another program has the number of a second window that crashed. What that window left is still found.
+        let mut other = std::process::Command::new(os::windows("System32\\PING.EXE")).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut d = Doc::new("left by the second window");
+        d.name = "second".into();
+        assert!(keep(&d));
+        fs::write(home.join(format!("extra-{}.txt", other.id())), format!("cur\t0\ntab\t{}\n", pack(&d, true))).unwrap();
+        let t = session();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(t.contains(&d.id.to_string()), "{t}");
+        os::did_it();
+    }
+    #[test]
+    fn zeros_are_not_settings() { os::again("store::tests::zeros", "zeros in files", &[]); }
     #[test]
     fn a_title_with_tabs_keeps_the_unsaved_text() {
         let text = "# River\t夜\t🌙\nA change that is only in the tab.";

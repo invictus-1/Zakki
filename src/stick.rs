@@ -44,7 +44,9 @@ pub fn finish_before_lock(p: &Path, editor_dirty: bool) -> Option<Closing> {
     for entry in entries {
         let file = entry.ok()?.path();
         if file.extension().is_none_or(|e| e != "txt") { continue; }
-        let s = Stick::load(&file)?;
+        // One that can't be read may be this note. One that names no note is none.
+        if fs::read(&file).is_err() { return None; }
+        let Some(s) = Stick::load(&file) else { continue };
         if !find::same(&s.path, p) || !s.open() { continue; }
         let mut h = null_mut();
         loop {
@@ -78,7 +80,7 @@ impl Stick {
         let r = self.rect.map_or(String::new(), |r| format!("rect={},{},{},{}\n", r[0], r[1], r[2], r[3]));
         let t = format!("path={}\nhue={}\ntop={}\n{r}", self.path.display(), self.hue, self.top as u8);
         let _ = fs::create_dir_all(dir());
-        if let Err(e) = os::write(&self.file, false, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::Save, &e); }
+        if let Err(e) = os::write(&self.file, true, |w| w.write_all(t.as_bytes())) { trouble::note(Problem::Save, &e); }
     }
     pub fn ours(&self) -> bool { self.file.parent().is_some_and(|d| find::same(d, &dir())) && store::in_notes(&self.path) }
     fn mutex(&self) -> Vec<u16> { os::wide(&format!("Local\\ZakkiStick {}", self.file.file_stem().unwrap_or_default().to_string_lossy())) }

@@ -85,6 +85,10 @@ thread_local! { static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell:
 thread_local! { static TAKEN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
 thread_local! { static ASKED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
 thread_local! { static AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+// Since when something waits to be written down.
+thread_local! { static WRITING: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) }; }
+/// A pause in the typing writes it down. Somebody who types without one doesn't put it off any more after five seconds.
+fn overdue(first: u32, now: u32) -> bool { now.wrapping_sub(first) >= 5000 }
 /// Whether the start came at the same time as the close or after it. Counted back from now, as the clock starts over after 49 days.
 fn overtook(taken: Option<u32>, asked: u32, now: u32) -> bool { taken.is_some_and(|t| now.wrapping_sub(t) <= now.wrapping_sub(asked)) }
 
@@ -101,7 +105,7 @@ fn afterwards(h: HWND, after: Vec<After>) {
             match a {
                 After::Command(c) => { PostMessageW(h, WM_SYSCOMMAND, c as usize, 0); }
                 After::Frame => frame_colors(h),
-                After::Keep => { SetTimer(h, KEEP, 700, None); if with(h, |a| a.follow.is_some()) == Some(true) { SetTimer(h, FOLLOW, 1000, None); } }
+                After::Keep => { let now = GetTickCount(); let first = WRITING.get().unwrap_or(now); WRITING.set(Some(first)); if !overdue(first, now) { SetTimer(h, KEEP, 700, None); } if with(h, |a| a.follow.is_some()) == Some(true) { SetTimer(h, FOLLOW, 1000, None); } }
                 After::Top(on) => { SetWindowPos(h, if on { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
                 After::Full(on) => full(h, on),
                 After::Quit => { ASKED.set(Some(GetMessageTime() as u32)); PostMessageW(h, WM_CLOSE, 0, 0); }
@@ -321,7 +325,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             match wp {
                 // After a while without a key the caret stays lit, and nothing runs at all.
                 BLINK => { let n = BLINKS.fetch_add(1, Relaxed); let on = with(h, |a| { a.lit = !a.lit || n > 18; a.active }) == Some(true); if n > 18 || !on { KillTimer(h, BLINK); } if let Some(v) = with(h, |a| a.view.carets.clone()) { for r in v.iter().take(50) { InvalidateRect(h, &RECT { left: r.x - 1, top: r.y - 1, right: r.right() + 1, bottom: r.bottom() + 1 }, 0); } } }
-                KEEP => { KillTimer(h, KEEP); with(h, |a| if a.drag == Drag::None { a.keep(false) } else { a.after.push(After::Keep) }); redraw(h); }
+                KEEP => { KillTimer(h, KEEP); WRITING.set(None); with(h, |a| if a.drag == Drag::None { a.keep(false) } else { a.after.push(After::Keep) }); redraw(h); }
                 TIP => { KillTimer(h, TIP); with(h, |a| { a.tip_on = true; a.peek_up(); }); redraw(h); }
                 PULL => { if with(h, |a| { let p = a.pulling(); if p { let (x, y) = a.hover; a.mouse_move(x, y); } p }) != Some(true) { KillTimer(h, PULL); } redraw(h); }
                 FOLLOW => { if with(h, |a| { let i = a.follow.and_then(|f| a.find(f)); if let Some(i) = i { a.check(i); } i.is_some() }) != Some(true) { KillTimer(h, FOLLOW); } redraw(h); }
@@ -558,6 +562,17 @@ fn one_start_at_a_time() {
     { let n = name.clone(); std::thread::spawn(move || std::mem::forget(Turn::take(&n, 0).unwrap())).join().unwrap(); }
     assert!(other(0), "a start that ended on the way keeps nobody waiting");
     assert_ne!(turn_name(Some(true)), turn_name(Some(false)), "an administrator's has its own");
+}
+
+/// Somebody types without a pause: it is written down after five seconds all the same, also while Windows' clock starts over.
+#[test]
+fn typing_without_a_pause_is_written_down() {
+    for start in [0u32, 1000, u32::MAX - 2000] {
+        // A letter every 100 ms, and each puts it off by 700 ms unless it is overdue.
+        let (mut at, mut t) = (start.wrapping_add(700), start);
+        while t.wrapping_sub(start) < 60_000 && at.wrapping_sub(t) as i32 > 0 { t = t.wrapping_add(100); if !overdue(start, t) { at = t.wrapping_add(700); } }
+        assert!((5000..=5700).contains(&t.wrapping_sub(start)), "{}", t.wrapping_sub(start));
+    }
 }
 
 /// How much of a rectangle lies on an area.
