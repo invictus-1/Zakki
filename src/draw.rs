@@ -1,6 +1,6 @@
 //! Draws the whole window, and notes where everything is for the mouse, the Tab key and screen readers.
 use crate::words::{self, tr, Lang};
-use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, store, trouble::{self, Keeper}, update, theme, view::Paper};
+use crate::{access::{self, Node, Role, Tree}, app::*, cmds, gfx::*, lang::{Kind, LANGS}, os, path, read::Page, store, trouble::{self, Keeper}, update, theme, view::Paper};
 use std::path::{Path, PathBuf};
 
 pub const TITLE_H: f32 = 40.0;
@@ -320,7 +320,7 @@ impl App {
         let k = top.lead(self.cv.px(36.0));
         self.cv.text(Font { px: 14.0, ..DISPLAY }, k, t.accent_ink, "雑記");
         self.cv.text(CAPTION, top, t.ink_muted, tr("Quick note"));
-        let o = crate::view::Opts { map: false, numbers: false, ..self.opts() };
+        let o = self.page_opts();
         self.view.draw(&mut self.cv, &mut self.tabs[i].d, all, &o, None, self.lit, self.hover);
         self.put(all, Act::Page, Role::Edit, tr("Quick note"));
         let d = self.doc();
@@ -363,7 +363,7 @@ impl App {
         self.cv.text(CAP_STRONG, top, t.ink, &name);
         let said = self.said.as_ref().filter(|s| s.1.elapsed().as_secs() < 5).map(|s| s.0.clone());
         if let Some(s) = &said { let h = self.cv.words_h(CAPTION, all.w - self.cv.px(20.0), 16.0, s) + self.cv.px(10.0); let f = all.foot(h); self.cv.fill(f, t.surface_raised); self.cv.words(CAPTION, f.inset(self.cv.px(5.0)), t.ink, 16.0, s); }
-        let o = crate::view::Opts { map: false, numbers: false, paper: Paper::Plain, note_size: self.set.note_size * 0.9, ..self.opts() };
+        let o = self.page_opts();
         self.view.draw(&mut self.cv, &mut self.tabs[i].d, all, &o, None, self.lit, self.hover);
         self.put(all, Act::Page, Role::Edit, &name);
         let d = self.doc();
@@ -1510,13 +1510,19 @@ impl App {
 
     // ---- for screen readers ----
 
+    /// How the page of this window is drawn, which a small window does more plainly.
+    pub fn page_opts(&self) -> crate::view::Opts {
+        let o = self.opts();
+        if self.quick && self.stick.is_some() { crate::view::Opts { map: false, numbers: false, paper: Paper::Plain, note_size: self.set.note_size * 0.9, ..o } }
+        else if self.quick { crate::view::Opts { map: false, numbers: false, ..o } } else { o }
+    }
     pub fn describe(&self) -> Option<Tree> {
         let mut t = Tree::new(&format!("{} - Zakki", self.doc().name), self.cv.full());
         let focus = match (&self.ring, &self.over) { (Some(a), _) => Some(access::id(a)), (_, Over::Menu { sel: Some(s), .. }) => Some(access::id(Act::Pick(*s))), (_, Over::Pal { sel, .. }) => Some(access::id(Act::Pick(*sel))), _ if self.focus == Focus::Page => Some(access::id(Act::Page)), _ => Some(access::id(Act::Field(self.focus))) };
-        for n in &self.nodes { let up = n.of.and_then(|g| t.at(g)).unwrap_or(0); let i = t.add(up, n.clone()); if Some(n.id) == focus { t.focus = i; } }
+        for n in &self.nodes { let up = n.of.and_then(|g| t.at(g)).unwrap_or(0); let i = t.add(up, n.clone()); if n.id == access::id(Act::Page) { t.nodes[i].page = Page::new(self.doc()).map(std::sync::Arc::new); } if Some(n.id) == focus { t.focus = i; } }
         t.news = self.said.as_ref().filter(|s| s.1.elapsed().as_secs() < 5).map_or(String::new(), |s| s.0.clone());
-        // Moving to another line reads it.
-        if self.focus == Focus::Page && matches!(self.over, Over::None) && t.news.is_empty() { let d = self.doc(); t.news = d.buf.line(d.buf.line_of(d.main().h)).chars().take(500).collect(); t.quiet = !self.moved; }
+        // Moving to another line reads it. Where the screen reader has the page's words, it does that by itself.
+        if self.focus == Focus::Page && matches!(self.over, Over::None) && t.news.is_empty() { let d = self.doc(); t.news = d.buf.line(d.buf.line_of(d.main().h)).chars().take(500).collect(); t.quiet = !self.moved || t.nodes.iter().any(|n| n.page.is_some()); }
         Some(t)
     }
 }

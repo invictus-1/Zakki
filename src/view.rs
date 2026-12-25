@@ -367,6 +367,35 @@ impl View {
         if !end && y < 1.0 { return d.home(p); }
         if end && row.text.at(row.pos(q - start)).1 > y { d.prev(q) } else { q }
     }
+    /// The row that a place is on, as it is on screen. The last one of a line has the line ending too.
+    pub fn row_range(&mut self, cv: &mut Canvas, d: &mut Doc, p: usize, o: &Opts) -> Range<usize> {
+        let at = block(d, p);
+        let r = bounds(d, at);
+        let end = if at.1 + 1 < parts(d, at.0) { r.end } else if at.0 + 1 < d.buf.lines() { d.buf.line_start(at.0 + 1) } else { d.buf.len() };
+        let (start, row) = self.row(cv, d, at, o);
+        if row.text.rows <= 1 { return r.start..end; }
+        let n = row.map.len() as u32;
+        let (_, y, h) = row.text.at(row.pos(p.saturating_sub(start)));
+        // Letters go down the rows in their order, also where they run from right to left.
+        let first = |below: f32| { let (mut a, mut b) = (0, n); while a < b { let m = (a + b) / 2; if row.text.at(m).1 < below { a = m + 1; } else { b = m; } } a };
+        let (a, b) = (first(y - h / 2.0), first(y + h / 2.0));
+        (if a == 0 { r.start } else { start + row.byte(a) })..if b >= n { end } else { start + row.byte(b) }
+    }
+    /// The boxes around a stretch of text, as far as they are in sight.
+    pub fn boxes(&self, r: Range<usize>) -> Vec<R> {
+        let mut out = vec![];
+        for s in &self.seen {
+            let (a, b) = (r.start.max(s.start), r.end.min(s.start + s.row.len));
+            if a >= b { continue; }
+            for (x, y, w, h) in s.row.text.boxes(s.row.pos(a - s.start)..s.row.pos(b - s.start)) {
+                let q = R::new((self.area.x as f32 + s.row.x - self.left + x) as i32, (s.y + s.row.pad + y) as i32, w.ceil() as i32, h.ceil() as i32).and(self.area);
+                if q.w > 0 && q.h > 0 { out.push(q); }
+            }
+        }
+        out
+    }
+    /// What is in sight, from its first letter to its last.
+    pub fn seen_range(&self) -> Option<Range<usize>> { let l = self.seen.last()?; Some(self.seen.first()?.start..l.start + l.row.len) }
     pub fn rows_on_page(&self, cv: &Canvas, d: &Doc, o: &Opts) -> i32 { (self.area.h as f32 / self.line_h(cv, self.leaf(d), o)) as i32 }
     /// The place in the text under a point, and what else is there.
     pub fn hit(&self, d: &Doc, x: i32, y: i32) -> (usize, On) {

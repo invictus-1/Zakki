@@ -39,6 +39,7 @@ mod pic;
 mod place;
 mod print;
 mod problem_list;
+mod read;
 #[macro_use]
 #[allow(clippy::all)]
 mod problems;
@@ -317,6 +318,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_SETFOCUS => { CreateCaret(h, null_mut(), 1, 20); access::front(); }
         WM_KILLFOCUS => { DestroyCaret(); }
         WM_GETOBJECT => if let Some(r) = access::ask(h, wp, lp) { redraw(h); return r; },
+        access::WM_ACCESS if wp == access::PAGE => {
+            if let Some((doc, q)) = access::asked(lp) { let show = matches!(q, access::Ask::Show(_)); access::answered(lp, with(h, |a| a.page_says(doc, q)).flatten()); if show { redraw(h); } }
+            return 0;
+        }
         access::WM_ACCESS => {
             if wp != access::LOOK { with(h, |a| if let Some((r, x)) = a.hits.iter().find(|x| access::id(&x.1) == lp as u64).cloned() { match x { Act::Field(f) if wp == access::WRITE => { a.focus = f; a.fields[f as usize].set(&access::text()); a.field_changed(); } _ if wp == access::SHOW => {}
                 // Only the keyboard goes there. What is selected stays as it is.

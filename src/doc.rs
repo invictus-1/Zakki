@@ -296,41 +296,11 @@ impl Doc {
 
     // ---- moving ----
 
-    /// The text around a place, for finding where characters and words begin.
-    fn near(&self, p: usize) -> (usize, String) {
-        let l = self.buf.line_of(p);
-        let (a, b) = (self.buf.line_start(l), self.buf.line_end(l));
-        let a = if p - a > 600 { self.buf.floor(p - 600) } else { a };
-        let b = if b.saturating_sub(p) > 600 { self.buf.floor(p + 600) } else { b.max(a) };
-        (a, self.buf.slice(a..b))
-    }
-    /// One whole visible character on: never inside an emoji, an accent or a line ending.
-    pub fn next(&self, p: usize) -> usize {
-        let (a, s) = self.near(p);
-        let i = p - a;
-        if i >= s.len() { let l = self.buf.line_of(p); return if l + 1 < self.buf.lines() { self.buf.line_start(l + 1) } else { self.buf.len() }; }
-        a + s.grapheme_indices(true).map(|g| g.0 + g.1.len()).find(|e| *e > i).unwrap_or(s.len())
-    }
-    pub fn prev(&self, p: usize) -> usize {
-        let (a, s) = self.near(p);
-        let i = (p - a).min(s.len());
-        if i == 0 { let l = self.buf.line_of(p); return if l > 0 && p == self.buf.line_start(l) { self.buf.line_end(l - 1) } else { p.saturating_sub((p > 0) as usize) }; }
-        a + s.grapheme_indices(true).map(|g| g.0).take_while(|b| *b < i).last().unwrap_or(0)
-    }
-    pub fn next_word(&self, p: usize) -> usize {
-        let (a, s) = self.near(p);
-        let t = &s[(p - a).min(s.len())..];
-        if t.is_empty() { return self.next(p); }
-        let k = class(t.chars().next().unwrap());
-        let e = if k == 0 { 0 } else { t.find(|c| class(c) != k).unwrap_or(t.len()) };
-        p + e + t[e..].find(|c| class(c) != 0).unwrap_or(t.len() - e)
-    }
-    pub fn prev_word(&self, p: usize) -> usize {
-        let (a, s) = self.near(p);
-        let t = s[..(p - a).min(s.len())].trim_end();
-        let Some(c) = t.chars().next_back() else { return if p > a { a } else { self.prev(p) } };
-        a + t.rfind(|x| class(x) != class(c)).map_or(0, |i| i + t[i..].chars().next().unwrap().len_utf8())
-    }
+    fn near(&self, p: usize) -> (usize, String) { self.buf.near(p) }
+    pub fn next(&self, p: usize) -> usize { self.buf.on(p) }
+    pub fn prev(&self, p: usize) -> usize { self.buf.back(p) }
+    pub fn next_word(&self, p: usize) -> usize { self.buf.word_on(p) }
+    pub fn prev_word(&self, p: usize) -> usize { self.buf.word_back(p) }
     pub fn word(&self, p: usize) -> Range<usize> {
         let (a, s) = self.near(p);
         let i = (p - a).min(s.len());
@@ -812,6 +782,44 @@ impl Doc {
 }
 fn num(b: &mut &[u8]) -> Option<usize> { let (a, r) = b.split_first_chunk::<8>()?; *b = r; usize::try_from(u64::from_le_bytes(*a)).ok().filter(|n| *n < 1 << 40) }
 
+/// Where letters and words begin, for the keys and for screen readers.
+impl Buf {
+    /// The text around a place, for finding where characters and words begin.
+    fn near(&self, p: usize) -> (usize, String) {
+        let l = self.line_of(p);
+        let (a, b) = (self.line_start(l), self.line_end(l));
+        let a = if p - a > 600 { self.floor(p - 600) } else { a };
+        let b = if b.saturating_sub(p) > 600 { self.floor(p + 600) } else { b.max(a) };
+        (a, self.slice(a..b))
+    }
+    /// One whole visible character on: never inside an emoji, an accent or a line ending.
+    pub fn on(&self, p: usize) -> usize {
+        let (a, s) = self.near(p);
+        let i = p - a;
+        if i >= s.len() { let l = self.line_of(p); return if l + 1 < self.lines() { self.line_start(l + 1) } else { self.len() }; }
+        a + s.grapheme_indices(true).map(|g| g.0 + g.1.len()).find(|e| *e > i).unwrap_or(s.len())
+    }
+    pub fn back(&self, p: usize) -> usize {
+        let (a, s) = self.near(p);
+        let i = (p - a).min(s.len());
+        if i == 0 { let l = self.line_of(p); return if l > 0 && p == self.line_start(l) { self.line_end(l - 1) } else { p.saturating_sub((p > 0) as usize) }; }
+        a + s.grapheme_indices(true).map(|g| g.0).take_while(|b| *b < i).last().unwrap_or(0)
+    }
+    pub fn word_on(&self, p: usize) -> usize {
+        let (a, s) = self.near(p);
+        let t = &s[(p - a).min(s.len())..];
+        if t.is_empty() { return self.on(p); }
+        let k = class(t.chars().next().unwrap());
+        let e = if k == 0 { 0 } else { t.find(|c| class(c) != k).unwrap_or(t.len()) };
+        p + e + t[e..].find(|c| class(c) != 0).unwrap_or(t.len() - e)
+    }
+    pub fn word_back(&self, p: usize) -> usize {
+        let (a, s) = self.near(p);
+        let t = s[..(p - a).min(s.len())].trim_end();
+        let Some(c) = t.chars().next_back() else { return if p > a { a } else { self.back(p) } };
+        a + t.rfind(|x| class(x) != class(c)).map_or(0, |i| i + t[i..].chars().next().unwrap().len_utf8())
+    }
+}
 /// Kinds of letters that make a word together. Japanese changes kind from word to word.
 fn class(c: char) -> u8 {
     match c { _ if c.is_whitespace() => 0, '\u{3041}'..='\u{309f}' => 2, '\u{30a0}'..='\u{30ff}' => 3, '\u{3400}'..='\u{9fff}' | '々' => 4, _ if c.is_alphanumeric() || c == '_' || c == '\u{200d}' || c == '\u{fe0f}' => 1, '\u{300}'..='\u{36f}' => 1, _ => 5 }

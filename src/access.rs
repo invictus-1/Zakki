@@ -5,20 +5,21 @@
 //! Questions arrive on threads of Windows' own, so they read a shared copy. Whatever they want done
 //! goes to the window as a message, and does exactly what a click would.
 #![allow(non_upper_case_globals)] // Windows' own names, in patterns
-use crate::gfx::R;
+use crate::{gfx::R, read::{self, Page, Unit}};
 use std::{
     collections::HashMap,
     ffi::c_void,
     hash::{Hash, Hasher},
+    ops::Range,
     ptr::null_mut,
     sync::{atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst}, Arc, Mutex, OnceLock},
 };
 use windows_core::IUnknownImpl;
 use windows::{
-    core::{implement, Error, IUnknown, Interface, Result, BOOL, BSTR, HRESULT, PCWSTR},
+    core::{implement, Error, IUnknown, Interface, Ref, Result, BOOL, BSTR, HRESULT, PCWSTR},
     Win32::{
-        Foundation::E_FAIL,
-        System::{Com::SAFEARRAY, Ole::{SafeArrayCreateVector, SafeArrayPutElement}, Variant::{VARIANT, VT_I4, VT_UNKNOWN}},
+        Foundation::{E_FAIL, E_INVALIDARG},
+        System::{Com::SAFEARRAY, Ole::{SafeArrayCreateVector, SafeArrayPutElement}, Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4, VT_R8, VT_UNKNOWN}},
         UI::Accessibility::*,
     },
 };
@@ -43,6 +44,14 @@ pub const FOCUS: usize = 3;
 pub const SHOW: usize = 4;
 /// Take the text from `text()`.
 pub const WRITE: usize = 5;
+/// Answer a question about the page, see `asked()`.
+pub const PAGE: usize = 6;
+
+/// What only the window knows about its page.
+#[derive(Debug, Clone)]
+pub enum Ask { Row(usize), Point(i32, i32), Boxes(Range<usize>), Seen, Show(usize) }
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said { Text(Range<usize>), Boxes(Vec<R>) }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Role { Window, Dialog, Button, Switch, Edit, List, Row, Menu, Item, Tabs, Tab, Text, Heading, Bar, Panel, Head, Column, /** Choices of which one holds. */ Group, Choice }
@@ -65,12 +74,13 @@ pub struct Node {
     /// Which one of how many, and how deep.
     pub place: (i32, i32, i32),
     /** The number of the group it is a choice of. */ pub of: Option<u64>,
+    /** The words of the page, for reading them bit by bit. */ pub page: Option<Arc<Page>>,
     pub up: usize,
     pub kids: Vec<usize>,
 }
 impl Node {
     pub fn new(id: u64, role: Role, name: impl Into<String>, r: R) -> Node {
-        Node { id, role, name: name.into(), help: String::new(), value: None, r, on: None, chosen: None, open: None, dead: false, press: false, key: "", place: (0, 0, 0), of: None, up: 0, kids: vec![] }
+        Node { id, role, name: name.into(), help: String::new(), value: None, r, on: None, chosen: None, open: None, dead: false, press: false, key: "", place: (0, 0, 0), of: None, page: None, up: 0, kids: vec![] }
     }
 }
 pub fn id(of: impl Hash) -> u64 { let mut h = std::collections::hash_map::DefaultHasher::new(); of.hash(&mut h); h.finish().max(2) }
@@ -102,6 +112,10 @@ impl Tree {
 
 static TREE: Mutex<Option<Arc<Tree>>> = Mutex::new(None);
 static TEXT: Mutex<String> = Mutex::new(String::new());
+/// One question at a time, with its number: an answer that comes too late is for nobody.
+static ONE: Mutex<isize> = Mutex::new(0);
+static ASKED: Mutex<Option<(isize, u64, Ask)>> = Mutex::new(None);
+static SAID: Mutex<Option<(isize, Said)>> = Mutex::new(None);
 static STALE: AtomicBool = AtomicBool::new(true);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
@@ -109,6 +123,17 @@ fn window() -> HWND { WINDOW.load(SeqCst) as HWND }
 pub fn text() -> String { std::mem::take(&mut *TEXT.lock().unwrap_or_else(|e| e.into_inner())) }
 fn put(t: Tree) -> (Option<Arc<Tree>>, Arc<Tree>) { let t = Arc::new(t); (TREE.lock().unwrap_or_else(|e| e.into_inner()).replace(t.clone()), t) }
 fn send(what: usize, id: u64) -> bool { let mut out = 0; unsafe { SendMessageTimeoutW(window(), WM_ACCESS, what, id as LPARAM, SMTO_ABORTIFHUNG, 500, &mut out) != 0 } }
+/// The window's side of a question: which page it is about, and what is asked.
+pub fn asked(n: isize) -> Option<(u64, Ask)> { ASKED.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|a| a.0 == n).map(|a| (a.1, a.2)) }
+pub fn answered(n: isize, s: Option<Said>) { *SAID.lock().unwrap_or_else(|e| e.into_inner()) = s.map(|s| (n, s)); }
+fn question(doc: u64, a: Ask) -> Option<Said> {
+    let mut n = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    *n += 1;
+    *SAID.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((*n, doc, a));
+    if !send(PAGE, *n as u64) { return None; }
+    SAID.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|s| s.0 == *n).map(|s| s.1)
+}
 /// The newest description. The window makes a new one only if it has been drawn since the last.
 fn tree() -> Arc<Tree> {
     let none = TREE.lock().unwrap_or_else(|e| e.into_inner()).is_none();
@@ -126,6 +151,7 @@ struct Lib {
     event: unsafe extern "system" fn(*mut c_void, i32) -> i32,
     changed: unsafe extern "system" fn(*mut c_void, i32, *const VARIANT, *const VARIANT) -> i32,
     layout: unsafe extern "system" fn(*mut c_void, i32, *mut i32, i32) -> i32,
+    /** Windows' own sign for "not known here". */ unknown: unsafe extern "system" fn(*mut *mut c_void) -> i32,
     notify: unsafe extern "system" fn(*mut c_void, i32, i32, *const c_void, *const c_void) -> i32,
 }
 static LIB: OnceLock<Option<Lib>> = OnceLock::new();
@@ -134,7 +160,7 @@ fn lib() -> Option<&'static Lib> {
         let m = LoadLibraryExW(windows_sys::w!("UIAutomationCore.dll"), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if m.is_null() { return None; }
         macro_rules! get { ($n:literal) => { std::mem::transmute(GetProcAddress(m, $n.as_ptr() as *const u8)?) } }
-        Some(Lib { give: get!(c"UiaReturnRawElementProvider"), host: get!(c"UiaHostProviderFromHwnd"), listening: get!(c"UiaClientsAreListening"), event: get!(c"UiaRaiseAutomationEvent"), changed: get!(c"UiaRaiseAutomationPropertyChangedEvent"), layout: get!(c"UiaRaiseStructureChangedEvent"), notify: get!(c"UiaRaiseNotificationEvent") })
+        Some(Lib { give: get!(c"UiaReturnRawElementProvider"), host: get!(c"UiaHostProviderFromHwnd"), listening: get!(c"UiaClientsAreListening"), event: get!(c"UiaRaiseAutomationEvent"), changed: get!(c"UiaRaiseAutomationPropertyChangedEvent"), layout: get!(c"UiaRaiseStructureChangedEvent"), unknown: get!(c"UiaGetReservedNotSupportedValue"), notify: get!(c"UiaRaiseNotificationEvent") })
     }).as_ref()
 }
 
@@ -160,7 +186,8 @@ pub unsafe fn drawn(t: impl FnOnce() -> Option<Tree>) {
     if WINDOW.load(SeqCst) == 0 { return; }
     STALE.store(true, SeqCst);
     let Some(l) = lib() else { return };
-    if (l.listening)() == 0 { return; }
+    // Nobody listens any more: nothing of the page stays here either.
+    if (l.listening)() == 0 { *TREE.lock().unwrap_or_else(|e| e.into_inner()) = None; return; }
     let Some(t) = t() else { return };
     let (old, new) = put(t);
     STALE.store(false, SeqCst);
@@ -177,6 +204,12 @@ pub unsafe fn drawn(t: impl FnOnce() -> Option<Tree>) {
         let state = |on: Option<bool>| VARIANT::from(on.map_or(0, |o| o as i32));
         if a.on != b.on { raise(b.id, &|e| { (l.changed)(e, UIA_ToggleToggleStatePropertyId.0, &state(a.on), &state(b.on)); }); }
         if a.open != b.open { raise(b.id, &|e| { (l.changed)(e, UIA_ExpandCollapseExpandCollapseStatePropertyId.0, &state(a.open), &state(b.open)); }); }
+    }
+    // The caret went somewhere, or the words are others: the screen reader looks, and reads what it wants.
+    let page = |t: &Tree| t.nodes.iter().find_map(|n| n.page.as_ref().map(|p| (n.id, p.doc, p.rev, p.at)));
+    if let (Some(a), Some(b)) = (page(&old), page(&new)) {
+        if (a.1, a.2) != (b.1, b.2) { raise(b.0, &|e| { (l.event)(e, UIA_Text_TextChangedEventId.0); }); }
+        if (a.1, a.3) != (b.1, b.3) { raise(b.0, &|e| { (l.event)(e, UIA_Text_TextSelectionChangedEventId.0); }); }
     }
     if old.news != new.news && !new.news.is_empty() && !new.quiet {
         let (say, what) = (BSTR::from(new.news.as_str()), BSTR::from("zakki"));
@@ -195,7 +228,7 @@ pub unsafe fn front() {
 
 // ---- the answers ----
 
-#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IInvokeProvider, IToggleProvider, IValueProvider, ISelectionProvider, ISelectionItemProvider, IExpandCollapseProvider, IScrollItemProvider)]
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot, IInvokeProvider, IToggleProvider, IValueProvider, ISelectionProvider, ISelectionItemProvider, IExpandCollapseProvider, IScrollItemProvider, ITextProvider2)]
 struct El(u64);
 
 fn gone() -> Error { Error::from_hresult(HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32)) }
@@ -228,6 +261,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
             UIA_SelectionItemPatternId => n.chosen.is_some(),
             UIA_ExpandCollapsePatternId => n.open.is_some(),
             UIA_ScrollItemPatternId => n.role == Role::Row,
+            UIA_TextPatternId | UIA_TextPattern2Id => n.page.is_some(),
             _ => false,
         })?;
         if has { Ok(self.to_interface()) } else { none() }
@@ -347,3 +381,101 @@ impl IExpandCollapseProvider_Impl for El_Impl {
     fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> { self.with(|n| if n.open == Some(true) { ExpandCollapseState_Expanded } else { ExpandCollapseState_Collapsed }) }
 }
 impl IScrollItemProvider_Impl for El_Impl { fn ScrollIntoView(&self) -> Result<()> { self.tell(SHOW) } }
+
+// ---- the words of the page ----
+
+fn refused<T>() -> Result<T> { Err(Error::from_hresult(HRESULT(UIA_E_INVALIDOPERATION as i32))) }
+fn ranges(v: Vec<ITextRangeProvider>) -> Result<*mut SAFEARRAY> {
+    unsafe {
+        let a = SafeArrayCreateVector(VT_UNKNOWN, 0, v.len() as u32);
+        if a.is_null() { return Err(E_FAIL.into()); }
+        for (i, r) in v.into_iter().enumerate() { SafeArrayPutElement(a, &(i as i32), r.as_raw())?; }
+        Ok(a)
+    }
+}
+impl El {
+    fn page(&self) -> Result<Arc<Page>> { self.with(|n| n.page.clone())?.ok_or_else(gone) }
+    fn span(&self, p: &Page, r: Range<usize>) -> ITextRangeProvider { Span { el: self.0, doc: p.doc, at: Mutex::new(p.fit(r)) }.into() }
+}
+impl ITextProvider_Impl for El_Impl {
+    fn GetSelection(&self) -> Result<*mut SAFEARRAY> { let p = self.page()?; let (a, h) = p.at; ranges(vec![self.span(&p, a.min(h)..a.max(h))]) }
+    fn GetVisibleRanges(&self) -> Result<*mut SAFEARRAY> { let p = self.page()?; ranges(match question(p.doc, Ask::Seen) { Some(Said::Text(r)) => vec![self.span(&p, r)], _ => vec![] }) }
+    fn RangeFromChild(&self, _: Ref<IRawElementProviderSimple>) -> Result<ITextRangeProvider> { Err(E_INVALIDARG.into()) }
+    fn RangeFromPoint(&self, at: &UiaPoint) -> Result<ITextRangeProvider> {
+        let p = self.page()?;
+        let mut q = POINT { x: at.x as i32, y: at.y as i32 };
+        unsafe { ScreenToClient(window(), &mut q); }
+        match question(p.doc, Ask::Point(q.x, q.y)) { Some(Said::Text(r)) => Ok(self.span(&p, r)), _ => refused() }
+    }
+    fn DocumentRange(&self) -> Result<ITextRangeProvider> { let p = self.page()?; Ok(self.span(&p, 0..p.len())) }
+    fn SupportedTextSelection(&self) -> Result<SupportedTextSelection> { Ok(SupportedTextSelection_Single) }
+}
+impl ITextProvider2_Impl for El_Impl {
+    fn RangeFromAnnotation(&self, _: Ref<IRawElementProviderSimple>) -> Result<ITextRangeProvider> { Err(E_INVALIDARG.into()) }
+    fn GetCaretRange(&self, active: *mut BOOL) -> Result<ITextRangeProvider> {
+        let (t, i) = self.find()?;
+        if !active.is_null() { unsafe { *active = (i == t.focus && GetForegroundWindow() == window()).into(); } }
+        let p = t.nodes[i].page.clone().ok_or_else(gone)?;
+        Ok(self.span(&p, p.at.1..p.at.1))
+    }
+}
+
+/// A stretch of the page's text. It can be read and moved about, and changes nothing.
+#[implement(ITextRangeProvider)]
+struct Span { el: u64, doc: u64, at: Mutex<Range<usize>> }
+impl Span {
+    /// The page as it is now, and the stretch inside it. Another page, or one that is locked now, says nothing.
+    fn now(&self) -> Result<(Arc<Page>, Range<usize>)> { let p = El(self.el).page()?; if p.doc != self.doc { return Err(gone()); } let r = p.fit(self.range()); Ok((p, r)) }
+    fn range(&self) -> Range<usize> { self.at.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    fn put(&self, r: Range<usize>) { *self.at.lock().unwrap_or_else(|e| e.into_inner()) = r; }
+    fn row(&self, p: usize) -> Option<Range<usize>> { match question(self.doc, Ask::Row(p))? { Said::Text(r) => Some(r), _ => None } }
+}
+fn unit(u: TextUnit) -> Unit { match u { TextUnit_Character => Unit::Letter, TextUnit_Format | TextUnit_Word => Unit::Word, TextUnit_Line => Unit::Row, TextUnit_Paragraph => Unit::Line, _ => Unit::All } }
+fn other(r: &Ref<ITextRangeProvider>, doc: u64) -> Result<Range<usize>> { let o = r.ok()?.cast_object_ref::<Span>()?; if o.doc == doc { Ok(o.range()) } else { Err(E_INVALIDARG.into()) } }
+fn edge(r: &Range<usize>, e: TextPatternRangeEndpoint) -> usize { if e == TextPatternRangeEndpoint_End { r.end } else { r.start } }
+impl ITextRangeProvider_Impl for Span_Impl {
+    fn Clone(&self) -> Result<ITextRangeProvider> { Ok(Span { el: self.el, doc: self.doc, at: Mutex::new(self.range()) }.into()) }
+    fn Compare(&self, o: Ref<ITextRangeProvider>) -> Result<BOOL> { Ok(other(&o, self.doc).is_ok_and(|o| o == self.range()).into()) }
+    fn CompareEndpoints(&self, e: TextPatternRangeEndpoint, o: Ref<ITextRangeProvider>, f: TextPatternRangeEndpoint) -> Result<i32> { Ok(edge(&self.range(), e).cmp(&edge(&other(&o, self.doc)?, f)) as i32) }
+    fn ExpandToEnclosingUnit(&self, u: TextUnit) -> Result<()> { let (p, r) = self.now()?; self.put(p.whole(unit(u), r.start, &|p| self.row(p))); Ok(()) }
+    fn FindAttribute(&self, _: UIA_TEXTATTRIBUTE_ID, _: &VARIANT, _: BOOL) -> Result<ITextRangeProvider> { none() }
+    fn FindText(&self, s: &BSTR, back: BOOL, any_case: BOOL) -> Result<ITextRangeProvider> {
+        let (p, r) = self.now()?;
+        match p.find(r, &s.to_string(), back.as_bool(), any_case.as_bool()) { Some(r) => Ok(El(self.el).span(&p, r)), None => none() }
+    }
+    fn GetAttributeValue(&self, a: UIA_TEXTATTRIBUTE_ID) -> Result<VARIANT> {
+        let (p, _) = self.now()?;
+        if a == UIA_IsReadOnlyAttributeId { return Ok(p.ro.into()); }
+        let l = lib().ok_or_else(gone)?;
+        unsafe {
+            let mut u = null_mut();
+            if (l.unknown)(&mut u) < 0 || u.is_null() { return Err(E_FAIL.into()); }
+            let u = std::mem::ManuallyDrop::new(Some(IUnknown::from_raw(u)));
+            Ok(VARIANT { Anonymous: VARIANT_0 { Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 { vt: VT_UNKNOWN, Anonymous: VARIANT_0_0_0 { punkVal: u }, ..Default::default() }) } })
+        }
+    }
+    fn GetBoundingRectangles(&self) -> Result<*mut SAFEARRAY> {
+        let (_, r) = self.now()?;
+        let v = match question(self.doc, Ask::Boxes(r)) { Some(Said::Boxes(v)) => v, _ => vec![] };
+        let mut by = POINT { x: 0, y: 0 };
+        unsafe {
+            ClientToScreen(window(), &mut by);
+            let v = read::flat(&v, (by.x, by.y));
+            let a = SafeArrayCreateVector(VT_R8, 0, v.len() as u32);
+            if a.is_null() { return Err(E_FAIL.into()); }
+            for (i, v) in v.iter().enumerate() { SafeArrayPutElement(a, &(i as i32), v as *const f64 as *const c_void)?; }
+            Ok(a)
+        }
+    }
+    fn GetEnclosingElement(&self) -> Result<IRawElementProviderSimple> { Ok(El(self.el).into()) }
+    fn GetText(&self, most: i32) -> Result<BSTR> { let (p, r) = self.now()?; Ok(BSTR::from(p.text(r, most))) }
+    fn Move(&self, u: TextUnit, n: i32) -> Result<i32> { let (p, r) = self.now()?; let (r, n) = p.moved(unit(u), r, n, &|p| self.row(p)); self.put(r); Ok(n) }
+    fn MoveEndpointByUnit(&self, e: TextPatternRangeEndpoint, u: TextUnit, n: i32) -> Result<i32> { let (p, r) = self.now()?; let (r, n) = p.end_moved(unit(u), r, e == TextPatternRangeEndpoint_End, n, &|p| self.row(p)); self.put(r); Ok(n) }
+    fn MoveEndpointByRange(&self, e: TextPatternRangeEndpoint, o: Ref<ITextRangeProvider>, f: TextPatternRangeEndpoint) -> Result<()> { let p = edge(&other(&o, self.doc)?, f); self.put(read::put_end(self.range(), e == TextPatternRangeEndpoint_End, p)); Ok(()) }
+    // The caret and what is selected are the person's own.
+    fn Select(&self) -> Result<()> { refused() }
+    fn AddToSelection(&self) -> Result<()> { refused() }
+    fn RemoveFromSelection(&self) -> Result<()> { refused() }
+    fn ScrollIntoView(&self, _: BOOL) -> Result<()> { let (_, r) = self.now()?; question(self.doc, Ask::Show(r.start)); Ok(()) }
+    fn GetChildren(&self) -> Result<*mut SAFEARRAY> { ranges(vec![]) }
+}
