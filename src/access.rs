@@ -49,7 +49,7 @@ pub const PAGE: usize = 6;
 
 /// What only the window knows about its page.
 #[derive(Debug, Clone)]
-pub enum Ask { Row(usize), Point(i32, i32), Boxes(Range<usize>), Seen, Show(usize) }
+pub enum Ask { Row(usize), Point(i32, i32), Boxes(Range<usize>), Seen, Show(usize), /** Put the caret there, or select it: what a reader does while it reads on. */ Select(Range<usize>) }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Said { Text(Range<usize>), Boxes(Vec<R>) }
 
@@ -71,6 +71,8 @@ pub struct Node {
     pub dead: bool,
     pub press: bool,
     pub key: &'static str,
+    /// A field for a password: no reader says what is typed.
+    pub secret: bool,
     /// Which one of how many, and how deep.
     pub place: (i32, i32, i32),
     /** The number of the group it is a choice of. */ pub of: Option<u64>,
@@ -80,16 +82,16 @@ pub struct Node {
 }
 impl Node {
     pub fn new(id: u64, role: Role, name: impl Into<String>, r: R) -> Node {
-        Node { id, role, name: name.into(), help: String::new(), value: None, r, on: None, chosen: None, open: None, dead: false, press: false, key: "", place: (0, 0, 0), of: None, page: None, up: 0, kids: vec![] }
+        Node { id, role, name: name.into(), help: String::new(), value: None, r, on: None, chosen: None, open: None, dead: false, press: false, key: "", secret: false, place: (0, 0, 0), of: None, page: None, up: 0, kids: vec![] }
     }
 }
 pub fn id(of: impl Hash) -> u64 { let mut h = std::collections::hash_map::DefaultHasher::new(); of.hash(&mut h); h.finish().max(2) }
 
 /// The window in words. The first node is the window itself.
 #[derive(Debug)]
-pub struct Tree { pub nodes: Vec<Node>, pub focus: usize, /** Said aloud when it changes, unless `quiet`. */ pub news: String, pub quiet: bool, by: HashMap<u64, usize> }
+pub struct Tree { pub nodes: Vec<Node>, pub focus: usize, /** Said aloud when it changes, unless `quiet`. */ pub news: String, pub quiet: bool, /** Bars above the page: said once, when one comes. */ pub bars: Vec<(u64, String)>, by: HashMap<u64, usize> }
 impl Tree {
-    pub fn new(name: &str, r: R) -> Tree { Tree { nodes: vec![Node::new(1, Role::Window, name, r)], focus: 0, news: String::new(), quiet: false, by: HashMap::from([(1, 0)]) } }
+    pub fn new(name: &str, r: R) -> Tree { Tree { nodes: vec![Node::new(1, Role::Window, name, r)], focus: 0, news: String::new(), quiet: false, bars: vec![], by: HashMap::from([(1, 0)]) } }
     pub fn add(&mut self, up: usize, mut n: Node) -> usize {
         let i = self.nodes.len();
         // Two alike, such as lines of text: each still needs a number of its own.
@@ -202,6 +204,8 @@ pub unsafe fn drawn(t: impl FnOnce() -> Option<Tree>) {
         if b.chosen == Some(true) { raise(b.id, &|e| { (l.event)(e, UIA_SelectionItem_ElementSelectedEventId.0); }); }
     } else {
         let state = |on: Option<bool>| VARIANT::from(on.map_or(0, |o| o as i32));
+        // The same field asks for something else now, such as the password once more.
+        if b.role == Role::Edit && b.page.is_none() && a.name != b.name { raise(b.id, &|e| { (l.changed)(e, UIA_NamePropertyId.0, &VARIANT::from(a.name.as_str()), &VARIANT::from(b.name.as_str())); }); }
         if a.on != b.on { raise(b.id, &|e| { (l.changed)(e, UIA_ToggleToggleStatePropertyId.0, &state(a.on), &state(b.on)); }); }
         if a.open != b.open { raise(b.id, &|e| { (l.changed)(e, UIA_ExpandCollapseExpandCollapseStatePropertyId.0, &state(a.open), &state(b.open)); }); }
     }
@@ -211,9 +215,11 @@ pub unsafe fn drawn(t: impl FnOnce() -> Option<Tree>) {
         if (a.1, a.2) != (b.1, b.2) { raise(b.0, &|e| { (l.event)(e, UIA_Text_TextChangedEventId.0); }); }
         if (a.1, a.3) != (b.1, b.3) { raise(b.0, &|e| { (l.event)(e, UIA_Text_TextSelectionChangedEventId.0); }); }
     }
-    if old.news != new.news && !new.news.is_empty() && !new.quiet {
-        let (say, what) = (BSTR::from(new.news.as_str()), BSTR::from("zakki"));
-        raise(1, &|e| { (l.notify)(e, NotificationKind_Other.0, NotificationProcessing_MostRecent.0, *(&say as *const BSTR as *const *const c_void), *(&what as *const BSTR as *const *const c_void)); });
+    let mut say: Vec<(&str, NotificationProcessing)> = new.bars.iter().filter(|b| !old.bars.iter().any(|o| o.0 == b.0)).map(|b| (b.1.as_str(), NotificationProcessing_All)).collect();
+    if old.news != new.news && !new.news.is_empty() && !new.quiet { say.push((new.news.as_str(), NotificationProcessing_MostRecent)); }
+    for (say, how) in say {
+        let (say, what) = (BSTR::from(say), BSTR::from("zakki"));
+        raise(1, &|e| { (l.notify)(e, NotificationKind_Other.0, how.0, *(&say as *const BSTR as *const *const c_void), *(&what as *const BSTR as *const *const c_void)); });
     }
 }
 /// The window came to the front or left it: say where the keyboard is.
@@ -285,6 +291,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
             UIA_HasKeyboardFocusPropertyId => (i == t.focus && unsafe { GetForegroundWindow() } == window()).into(),
             UIA_IsOffscreenPropertyId => (n.r.w <= 0 || n.r.h <= 0).into(),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
+            UIA_IsPasswordPropertyId => n.secret.into(),
             UIA_IsDialogPropertyId => (n.role == Role::Dialog).into(),
             UIA_HeadingLevelPropertyId if n.role == Role::Heading => HeadingLevel2.0.into(),
             UIA_PositionInSetPropertyId if n.place.0 > 0 => n.place.0.into(),
@@ -420,7 +427,7 @@ impl ITextProvider2_Impl for El_Impl {
     }
 }
 
-/// A stretch of the page's text. It can be read and moved about, and changes nothing.
+/// A stretch of the page's text. It can be read and moved about, and never changes the text.
 #[implement(ITextRangeProvider)]
 struct Span { el: u64, doc: u64, at: Mutex<Range<usize>> }
 impl Span {
@@ -472,8 +479,8 @@ impl ITextRangeProvider_Impl for Span_Impl {
     fn Move(&self, u: TextUnit, n: i32) -> Result<i32> { let (p, r) = self.now()?; let (r, n) = p.moved(unit(u), r, n, &|p| self.row(p)); self.put(r); Ok(n) }
     fn MoveEndpointByUnit(&self, e: TextPatternRangeEndpoint, u: TextUnit, n: i32) -> Result<i32> { let (p, r) = self.now()?; let (r, n) = p.end_moved(unit(u), r, e == TextPatternRangeEndpoint_End, n, &|p| self.row(p)); self.put(r); Ok(n) }
     fn MoveEndpointByRange(&self, e: TextPatternRangeEndpoint, o: Ref<ITextRangeProvider>, f: TextPatternRangeEndpoint) -> Result<()> { let p = edge(&other(&o, self.doc)?, f); self.put(read::put_end(self.range(), e == TextPatternRangeEndpoint_End, p)); Ok(()) }
-    // The caret and what is selected are the person's own.
-    fn Select(&self) -> Result<()> { refused() }
+    /// Reading on takes the caret along, so that it is there when the reading stops.
+    fn Select(&self) -> Result<()> { let (_, r) = self.now()?; if question(self.doc, Ask::Select(r)).is_some() { Ok(()) } else { refused() } }
     fn AddToSelection(&self) -> Result<()> { refused() }
     fn RemoveFromSelection(&self) -> Result<()> { refused() }
     fn ScrollIntoView(&self, _: BOOL) -> Result<()> { let (_, r) = self.now()?; question(self.doc, Ask::Show(r.start)); Ok(()) }

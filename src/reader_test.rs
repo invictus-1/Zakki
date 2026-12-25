@@ -230,3 +230,64 @@ fn a_locked_note_gives_no_text() {
     assert!(told(&a).nodes.iter().all(|n| n.page.is_none()));
     for q in [Ask::Row(0), Ask::Point(300, 100), Ask::Boxes(0..5), Ask::Seen, Ask::Show(0)] { assert_eq!(a.page_says(doc, q), None); }
 }
+/// A reader that reads on takes the caret along. The text stays as it is.
+#[test]
+fn the_caret_goes_along_with_the_reading() {
+    let mut a = shots::app(0, 1.0);
+    a.blank();
+    a.d().insert(&"line\n".repeat(500), crate::doc::Why::Other);
+    a.render();
+    let (doc, rev) = (a.doc().id, a.doc().rev);
+    assert_eq!(a.page_says(doc, Ask::Select(1000..1000)), Some(Said::Text(1000..1000)));
+    a.render();
+    assert_eq!((a.doc().main(), a.doc().rev), (Sel::at(1000), rev));
+    assert!(a.view.seen.iter().any(|s| s.start == 1000), "it is in sight");
+    a.page_says(doc, Ask::Select(5..9_999_999));
+    assert_eq!((a.doc().main().a, a.doc().main().h), (5, a.doc().buf.len()));
+}
+/// In the list of commands the keyboard is in the field, and the row that Enter takes is read. A password is never told.
+#[test]
+fn the_list_of_commands_and_passwords() {
+    let mut a = shots::app(0, 1.0);
+    a.pal(Pal::Go, ">");
+    a.render();
+    let t = told(&a);
+    assert_eq!((t.nodes[t.focus].role, t.nodes[t.focus].secret), (Role::Edit, false));
+    let first = t.news.clone();
+    assert!(first.contains("1/") && !t.quiet, "{first}");
+    a.key(0x28, false, false, false);
+    a.render();
+    assert!(told(&a).news.contains("2/"));
+    for c in "sort".chars() { a.typed(c); }
+    a.render();
+    assert!(told(&a).news.to_lowercase().contains("sort"), "{}", told(&a).news);
+    a.pal(Pal::Unlock, "");
+    a.render();
+    let t = told(&a);
+    assert!(t.nodes[t.focus].secret && t.nodes[t.focus].name == "The password of this note", "{:?}", t.nodes[t.focus]);
+    assert!(t.news.contains("Type the password"));
+    for c in "fox7hill".chars() { a.typed(c); }
+    a.render();
+    assert!(!format!("{:?}", told(&a)).contains("fox"));
+}
+/// A bar above the page is read once, and a locked note says that it is locked.
+#[test]
+fn bars_and_locked_notes_are_told() {
+    let mut a = shots::app(0, 1.0);
+    a.blank();
+    a.tell("gone", a.doc().id, true, "The file is gone", &[]);
+    a.d().shut = true;
+    a.render();
+    let t = told(&a);
+    assert_eq!(t.bars.iter().map(|b| b.1.as_str()).collect::<Vec<_>>(), ["The file is gone"]);
+    assert_eq!(t.nodes.iter().find(|n| n.id == crate::access::id(Act::Page)).unwrap().help, "Locked");
+}
+/// The settings open on the page they show.
+#[test]
+fn the_settings_open_on_their_page() {
+    let mut a = shots::app(0, 1.0);
+    a.over = Over::Settings;
+    a.render();
+    let t = told(&a);
+    assert_eq!((t.nodes[t.focus].role, t.nodes[t.focus].name.as_str(), t.nodes[t.focus].chosen), (Role::Tab, "Appearance", Some(true)));
+}

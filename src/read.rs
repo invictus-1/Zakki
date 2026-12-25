@@ -1,6 +1,6 @@
 //! The words of a page for screen readers: by letter, word, row and line. It only reads. A stretch of text is two places
 //! in it; every question looks at the page as it is now, so text that was changed meanwhile only shortens a stretch.
-use crate::{access::{Ask, Said}, app::App, buf::Buf, doc::Doc, gfx::R, view};
+use crate::{access::{Ask, Said}, app::App, buf::Buf, doc::{Doc, Sel}, gfx::R, view};
 use std::{ops::Range, sync::Mutex};
 
 /// More than this in one answer would only keep both programs busy.
@@ -107,6 +107,12 @@ impl App {
             Ask::Point(x, y) => { let p = v.hit(d, x, y).0; Some(Said::Text(p..p)) }
             Ask::Boxes(r) => Some(Said::Boxes(v.boxes(r))),
             Ask::Seen => v.seen_range().map(Said::Text),
+            Ask::Select(r) => {
+                let r = d.buf.floor(r.start)..d.buf.floor(r.end);
+                d.sels = vec![Sel::new(r.start, r.end)];
+                self.reveal(false);
+                Some(Said::Text(r))
+            }
             Ask::Show(p) => {
                 let at = view::block(d, d.buf.floor(p));
                 if !v.seen.iter().any(|s| s.at == at) && d.hidden(at.0).is_none() { (d.top, d.top_part, d.off) = (at.0, at.1, 0.0); v.scroll(&mut self.cv, d, 0.0, &o); }

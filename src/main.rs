@@ -319,7 +319,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_KILLFOCUS => { DestroyCaret(); }
         WM_GETOBJECT => if let Some(r) = access::ask(h, wp, lp) { redraw(h); return r; },
         access::WM_ACCESS if wp == access::PAGE => {
-            if let Some((doc, q)) = access::asked(lp) { let show = matches!(q, access::Ask::Show(_)); access::answered(lp, with(h, |a| a.page_says(doc, q)).flatten()); if show { redraw(h); } }
+            if let Some((doc, q)) = access::asked(lp) { let show = matches!(q, access::Ask::Show(_) | access::Ask::Select(_)); access::answered(lp, with(h, |a| a.page_says(doc, q)).flatten()); if show { redraw(h); } }
             return 0;
         }
         access::WM_ACCESS => {

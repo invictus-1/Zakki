@@ -1065,7 +1065,9 @@ impl App {
         let hint = match kind { Pal::When => tr("When? Such as: 5 min, 1h30, 18:30 or every monday 9:00"), Pal::Day(_, 0) => tr("A quick note for this day"), Pal::Day(_, 1) => tr("What is there to do?"), Pal::Day(..) => tr("What, and when? Such as: Dentist 14:30"), Pal::Go => tr("Open a note or file, or type > for commands"), Pal::Lang => tr("Choose a language"), Pal::Enc => tr("Save in which encoding?"), Pal::EncOpen => tr("Read again in which encoding?"), Pal::Eol => tr("Line endings"), Pal::Indent => tr("Indent||the heading of a list: spaces or tabs"), Pal::Theme => tr("Choose a theme"), Pal::Speak => tr("Which language should Zakki speak?"), Pal::Clips => tr("Paste something copied earlier"), Pal::Links => tr("Notes that link here"), Pal::Compare => tr("Compare this text with what?"), Pal::Run => tr("Run a command on this file"), Pal::Macros => tr("Play a macro"), Pal::MacroDrop => tr("Delete a macro"), Pal::MacroName => tr("A name for the macro"), Pal::LangName => tr("A name for the language"), Pal::Column => tr("Text or numbers for this column"), Pal::Chars => tr("Find a character by name or code"), Pal::Color => tr("A colour for this tab"), Pal::SetName => tr("A name for this set of tabs"), Pal::Sets(0) => tr("Open which tabs?"), Pal::Sets(1) => tr("Open which tabs instead of these?"), Pal::Sets(_) => tr("Delete which set? Its files stay"), Pal::Folders => tr("Take which folder off the list?"), Pal::Tags => tr("Notes with which tag?"), Pal::Past => tr("How it was. Pick one to see it beside your text."), Pal::Drafts => tr("Recovered drafts. Open a copy"), Pal::Lost => tr("Bring which note back?"), Pal::Snips => tr("Insert which snippet?"), Pal::Regex => tr("Write a pattern, such as \\d+"), Pal::Templates => tr("A new note from which template?"), Pal::TemplateName => tr("A name for the template"), Pal::Rename => tr("A new name"), Pal::Lock(false) => tr("A password for this note"), Pal::Lock(true) => tr("The same password once more"), Pal::Unlock => tr("The password of this note") };
         self.put(f, Act::Field(Focus::Pal), Role::Edit, hint);
         let v = self.fields[Focus::Pal as usize].s.clone();
-        self.last().value = Some(if self.secret { String::new() } else { v.clone() });
+        let secret = self.secret;
+        let l = self.last();
+        (l.value, l.secret) = (Some(if secret { String::new() } else { v.clone() }), secret);
         let r = self.cv.ch().r;
         self.cv.boxed(f, r, t.surface_sunken, t.focus, 1.5);
         let x = f.inset(self.cv.px(3.0));
@@ -1518,9 +1520,16 @@ impl App {
     }
     pub fn describe(&self) -> Option<Tree> {
         let mut t = Tree::new(&format!("{} - Zakki", self.doc().name), self.cv.full());
-        let focus = match (&self.ring, &self.over) { (Some(a), _) => Some(access::id(a)), (_, Over::Menu { sel: Some(s), .. }) => Some(access::id(Act::Pick(*s))), (_, Over::Pal { sel, .. }) => Some(access::id(Act::Pick(*sel))), _ if self.focus == Focus::Page => Some(access::id(Act::Page)), _ => Some(access::id(Act::Field(self.focus))) };
-        for n in &self.nodes { let up = n.of.and_then(|g| t.at(g)).unwrap_or(0); let i = t.add(up, n.clone()); if n.id == access::id(Act::Page) { t.nodes[i].page = Page::new(self.doc()).map(std::sync::Arc::new); } if Some(n.id) == focus { t.focus = i; } }
+        let focus = match (&self.ring, &self.over) { (Some(a), _) => Some(access::id(a)), (_, Over::Menu { sel: Some(s), .. }) => Some(access::id(Act::Pick(*s))), (_, Over::Pal { .. }) => Some(access::id(Act::Field(Focus::Pal))), (_, Over::Settings) => Some(access::id(Act::Chapter(self.chapter as u8))), _ if self.focus == Focus::Page => Some(access::id(Act::Page)), _ => Some(access::id(Act::Field(self.focus))) };
+        for n in &self.nodes { let up = n.of.and_then(|g| t.at(g)).unwrap_or(0); let i = t.add(up, n.clone()); if n.id == access::id(Act::Page) { t.nodes[i].page = Page::new(self.doc()).map(std::sync::Arc::new); if self.doc().shut { t.nodes[i].help = tr("Locked").into(); } } if Some(n.id) == focus { t.focus = i; } }
         t.news = self.said.as_ref().filter(|s| s.1.elapsed().as_secs() < 5).map_or(String::new(), |s| s.0.clone());
+        t.bars = self.nodes.iter().filter(|n| self.notices.iter().any(|x| n.id == access::id((x.n, "notice")))).map(|n| (n.id, n.name.clone())).collect();
+        // The keyboard stays in the field above the list. Typing and the arrows change what Enter takes: that row is read.
+        if let Over::Pal { rows, sel, .. } = &self.over { if let Some(r) = rows.get(*sel) {
+            let row = [r.title.as_str(), r.note.as_str(), r.key.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+            t.news = [t.news.as_str(), row.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ");
+            if rows.len() > 1 { t.news += &format!(", {}/{}", sel + 1, rows.len()); }
+        } }
         // Moving to another line reads it. Where the screen reader has the page's words, it does that by itself.
         if self.focus == Focus::Page && matches!(self.over, Over::None) && t.news.is_empty() { let d = self.doc(); t.news = d.buf.line(d.buf.line_of(d.main().h)).chars().take(500).collect(); t.quiet = !self.moved || t.nodes.iter().any(|n| n.page.is_some()); }
         Some(t)
