@@ -28,6 +28,7 @@ Write notes, edit text and read code in one small Windows app. A *zakki* (雑記
 - **Your tabs come back.** Every tab returns after a restart, saved or not, with its undo steps. Alt+Shift+Z shows earlier versions of a file, and deleted notes can be brought back for 90 days.
 - **Recovered drafts.** If a draft loses its tab, open **Notes → Recovered drafts**. Pick a title to edit a copy, or move the draft into a locked note from there. If the copy could not be kept separately, look for a “Found again” tab.
 - **Light.** On our test PC it is on screen in about 70 ms once it has run before, uses about 30 MB with ten tabs, and opens a 1 GB log in about 0.2 seconds.
+- **In your language.** English, Deutsch, Español, Русский, 中文, 日本語 and 한국어, like Windows, or the one you choose in Settings.
 
 For notes:
 
