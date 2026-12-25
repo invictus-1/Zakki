@@ -1086,7 +1086,7 @@
  "The file of this note can't be written right now. What you wrote here is in “{n}” now, locked with the same password.": "这篇笔记的文件现在无法写入。你在这里写的内容现在保存在“{n}”里，用同一个密码锁定。",
  "The file of this note was moved or deleted. What you wrote here is in “{n}” now, locked with the same password.": "这篇笔记的文件被移动或删除了。你在这里写的内容现在保存在“{n}”里，用同一个密码锁定。",
  "The file that says where your notes are couldn't be read, so Zakki uses {path} for now. Close Zakki and open it again.": "无法读取记录笔记位置的文件，所以 Zakki 暂时使用 {path}。请关闭 Zakki 再重新打开。",
- "The file was newer, so it was loaded": "文件更新，所以已加载它",
+ "The file was newer, so it was loaded": "文件比这里的内容新，所以已加载它",
  "The first folder": "第一个文件夹",
  "The folder of your notes": "你的笔记文件夹",
  "The folder to compare it with": "用来比较的文件夹",
