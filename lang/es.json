@@ -429,6 +429,7 @@
  "In {name}": "En {name}",
  "Inbox not saved. Try again.": "No se guardó en Inbox. Inténtalo de nuevo.",
  "Indent": "Aumentar la sangría",
+ "Indent||the heading of a list: spaces or tabs": "Sangría",
  "Indent less": "Reducir la sangría",
  "Infinity": "Infinito",
  "Insert a byte (hex)": "Insertar un byte (hex)",
@@ -917,6 +918,7 @@
   "Guardado. {n} fragmentos propios."
  ],
  "Saving": "Guardando",
+ "Saving||at the bottom, while a note is being written": "Guardando",
  "Saving your settings": "Guardar tus ajustes",
  "Scissors": "Tijeras",
  "Scroll both halves together": "Desplazar las dos mitades juntas",

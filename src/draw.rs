@@ -112,9 +112,12 @@ impl App {
         let (rad, e) = (self.cv.ch().r, self.cv.ch().edge);
         self.cv.boxed(r, rad, t.surface_sunken, t.line, e);
         let mut q = r.inset(self.cv.px(2.0));
-        let w = q.w / parts.len() as i32;
-        for (icon, name, act, on) in parts {
-            let b = q.lead(w);
+        // All the same width, unless one needs more.
+        let need: Vec<i32> = parts.iter().map(|p| if p.0.is_empty() { self.cv.width(CAP_STRONG, p.1) + self.cv.px(8.0) } else { 0 }).collect();
+        let (w, spare) = (q.w / parts.len() as i32, q.w - need.iter().sum::<i32>());
+        let even = spare < 0 || need.iter().all(|n| *n <= w);
+        for ((icon, name, act, on), need) in parts.iter().zip(need) {
+            let b = q.lead(if even { w } else { need + spare / parts.len() as i32 });
             let hot = self.put(b, act.clone(), Role::Tab, name);
             self.last().chosen = Some(*on);
             if *on { self.cv.round(b, (rad - 1.0).max(0.0), t.surface_raised); }
@@ -789,8 +792,11 @@ impl App {
     }
     fn draw_find(&mut self, pane: R) {
         let t = self.cv.th();
-        let w = self.cv.px(440.0).min(pane.w - self.cv.px(28.0));
         let (row, gap) = (self.cv.px(28.0), self.cv.px(6.0));
+        // Wider where a language needs it. Never by what was just found, or it would jump about.
+        let said = [tr("No matches"), tr("Counting"), tr("Not a pattern")].map(|s| self.cv.width(CAPTION, s)).into_iter().max().unwrap_or(0).max(self.cv.px(70.0)) + self.cv.px(8.0);
+        let below = if self.search.replace { self.cv.px(24.0 + 16.0 + 48.0) + 2 * gap + self.button_w(tr("Replace all")) + self.cv.px(44.0) + self.button_w(tr("Replace")) + self.cv.width(BODY, tr("Replace with")) } else { 0 };
+        let w = (self.cv.px(440.0 - 78.0) + said).max(below).min(pane.w - self.cv.px(28.0));
         let rows = 2 + self.search.replace as i32;
         let b = R::new(pane.right() - w - self.cv.px(16.0), pane.y + self.cv.px(8.0), w, rows * (row + gap) + gap + self.cv.px(4.0));
         self.put(b, Act::No, Role::Text, "");
@@ -804,7 +810,7 @@ impl App {
         let at = self.search.hits.binary_search_by_key(&m.start, |r| r.start).ok().filter(|i| self.search.hits[*i] == m);
         let count = if self.query().is_empty() { String::new() } else if self.search.bad { tr("Not a pattern").into() } else if self.search.busy { tr("Counting").into() } else if hits == 0 { tr("No matches").into() } else { fill!("{n} of {all}||which match, such as: 3 of 12", n = at.map_or("–".into(), |a| (a + 1).to_string()), all = if hits >= crate::find::MOST { format!("{hits}+") } else { hits.to_string() }) };
         for (icon, name, act, dead) in [(path::CLOSE, tr("Close (Esc)"), "find-off", false), (path::DOWN, tr("Next (F3)"), "next", hits == 0), (path::UP, tr("Previous (Shift+F3)"), "prev", hits == 0)] { let x = r.tail(row); self.icon_btn(x.inset(1), icon, 15.0, name, Act::Do(act), false, dead); }
-        let c = r.tail(self.cv.px(78.0));
+        let c = r.tail(said);
         self.cv.text_r(CAPTION, R::new(c.x, c.y, c.w - self.cv.px(4.0), c.h), if hits == 0 { t.warn } else { t.ink_muted }, &count);
         let o = self.search.opt;
         for (s, name, k, on) in [(".*", tr("Regular expression"), 2, o.regex), ("“ab”", tr("Whole word"), 1, o.word), ("Aa", tr("Match case"), 0, o.case)] { let x = r.tail(self.cv.px(if k == 1 { 34.0 } else { 28.0 })); self.text_btn(x.inset(1), s, name, Act::Opt(k), on); }
@@ -868,7 +874,7 @@ impl App {
         self.field(r, Focus::With, tr("Replace with"), path::REPLACE);
         q.top(gap);
         let mut r = q.top(row);
-        if self.every.scope > 0 { let x = r.tail(self.cv.px(200.0).min(r.w / 3)); self.field(x, Focus::Mask, tr("Only files like *.rs"), ""); r.tail(gap); }
+        if self.every.scope > 0 { let s = tr("Only files like *.rs"); let w = self.cv.width(BODY, s) + self.cv.px(18.0); let x = r.tail(self.cv.px(200.0).max(w).min(r.w / 3)); self.field(x, Focus::Mask, s, ""); r.tail(gap); }
         self.scopes(r);
         q.top(gap);
         let c = q.top(self.cv.px(24.0));
@@ -948,7 +954,7 @@ impl App {
         let d = self.doc();
         let code = !d.is_note();
         let m = d.main();
-        let saved = if d.shut { tr("Locked") } else if d.ro { tr("Read-only") } else if d.locked && (!d.hex || d.part) { tr("Shown only") } else if d.gone && d.disk.is_none() { tr("A new file") } else if d.path.is_none() { if d.buf.len() == 0 { "" } else if code { tr("Kept, not saved to a file") } else { tr("Saving") } } else if d.dirty() { if code || !d.path.as_ref().is_some_and(|p| store::in_notes(p)) { tr("Kept, not saved to its file") } else { tr("Saving") } } else { tr("Saved") };
+        let saved = if d.shut { tr("Locked") } else if d.ro { tr("Read-only") } else if d.locked && (!d.hex || d.part) { tr("Shown only") } else if d.gone && d.disk.is_none() { tr("A new file") } else if d.path.is_none() { if d.buf.len() == 0 { "" } else if code { tr("Kept, not saved to a file") } else { tr("Saving||at the bottom, while a note is being written") } } else if d.dirty() { if code || !d.path.as_ref().is_some_and(|p| store::in_notes(p)) { tr("Kept, not saved to its file") } else { tr("Saving||at the bottom, while a note is being written") } } else { tr("Saved") };
         let l = d.buf.line_of(m.h);
         let sel: usize = d.sels.iter().map(|s| s.range().len()).sum();
         let place = if sel > 0 { let n = if sel < 1 << 20 { d.sels.iter().map(|s| d.buf.slice(s.range()).chars().filter(|c| *c != '\r').count()).sum() } else { sel }; if d.sels.len() > 1 { count!("{chars} selected, {n} carets", d.sels.len(), chars = n) } else { fill!("{n} selected||characters", n = n) } } else if d.sels.len() > 1 { count!("{n} carets", d.sels.len()) } else if code { let a = d.buf.line_start(l); let col = if m.h - a > 100_000 { m.h - a } else { d.buf.slice(a..m.h).chars().count() }; fill!("Ln {line}, Col {col}||line and column, short", line = l + 1, col = col + 1) } else { if self.counted.0 != (d.id, d.rev) { self.counted = ((d.id, d.rev), counted(&self.tabs[self.cur].d)); } self.counted.1.clone() };
@@ -999,7 +1005,7 @@ impl App {
         let (rad, e) = (self.cv.ch().rm, self.cv.ch().edge);
         self.cv.shadow(b);
         self.cv.boxed(b, rad, t.surface_raised, t.line_strong, e);
-        self.put(b, Act::No, Role::Menu, name);
+        self.put(b, Act::No, Role::Menu, if sub { tr(name) } else { name });
         let mut q = b.inset(pad);
         let r = self.cv.ch().r;
         if sub {
@@ -1008,7 +1014,7 @@ impl App {
             if hot { self.cv.round(c, r, t.line_current); }
             let n = self.cv.px(14.0);
             self.cv.icon(path::LEFT, c.x + self.cv.px(6.0), c.y + (h - n) / 2, n, t.ink_muted);
-            self.cv.text(STRONG, R::new(c.x + self.cv.px(28.0), c.y, c.w, c.h), t.ink, name);
+            self.cv.text(STRONG, R::new(c.x + self.cv.px(28.0), c.y, c.w - self.cv.px(28.0), c.h), t.ink, tr(name));
             q.top(self.cv.px(5.0));
             self.cv.fill(R::new(q.x, q.y - self.cv.px(3.0), q.w, 1), t.line);
         }
@@ -1044,7 +1050,7 @@ impl App {
         self.put(b, Act::No, Role::Dialog, tr("Go to anything"));
         let mut q = b.inset(pad);
         let f = q.top(self.cv.px(38.0));
-        let hint = match kind { Pal::When => tr("When? Such as: 5 min, 1h30, 18:30 or every monday 9:00"), Pal::Day(_, 0) => tr("A quick note for this day"), Pal::Day(_, 1) => tr("What is there to do?"), Pal::Day(..) => tr("What, and when? Such as: Dentist 14:30"), Pal::Go => tr("Open a note or file, or type > for commands"), Pal::Lang => tr("Choose a language"), Pal::Enc => tr("Save in which encoding?"), Pal::EncOpen => tr("Read again in which encoding?"), Pal::Eol => tr("Line endings"), Pal::Indent => tr("Indent"), Pal::Theme => tr("Choose a theme"), Pal::Speak => tr("Which language should Zakki speak?"), Pal::Clips => tr("Paste something copied earlier"), Pal::Links => tr("Notes that link here"), Pal::Compare => tr("Compare this text with what?"), Pal::Run => tr("Run a command on this file"), Pal::Macros => tr("Play a macro"), Pal::MacroDrop => tr("Delete a macro"), Pal::MacroName => tr("A name for the macro"), Pal::LangName => tr("A name for the language"), Pal::Column => tr("Text or numbers for this column"), Pal::Chars => tr("Find a character by name or code"), Pal::Color => tr("A colour for this tab"), Pal::SetName => tr("A name for this set of tabs"), Pal::Sets(0) => tr("Open which tabs?"), Pal::Sets(1) => tr("Open which tabs instead of these?"), Pal::Sets(_) => tr("Delete which set? Its files stay"), Pal::Folders => tr("Take which folder off the list?"), Pal::Tags => tr("Notes with which tag?"), Pal::Past => tr("How it was. Pick one to see it beside your text."), Pal::Drafts => tr("Recovered drafts. Open a copy"), Pal::Lost => tr("Bring which note back?"), Pal::Snips => tr("Insert which snippet?"), Pal::Regex => tr("Write a pattern, such as \\d+"), Pal::Templates => tr("A new note from which template?"), Pal::TemplateName => tr("A name for the template"), Pal::Rename => tr("A new name"), Pal::Lock(false) => tr("A password for this note"), Pal::Lock(true) => tr("The same password once more"), Pal::Unlock => tr("The password of this note") };
+        let hint = match kind { Pal::When => tr("When? Such as: 5 min, 1h30, 18:30 or every monday 9:00"), Pal::Day(_, 0) => tr("A quick note for this day"), Pal::Day(_, 1) => tr("What is there to do?"), Pal::Day(..) => tr("What, and when? Such as: Dentist 14:30"), Pal::Go => tr("Open a note or file, or type > for commands"), Pal::Lang => tr("Choose a language"), Pal::Enc => tr("Save in which encoding?"), Pal::EncOpen => tr("Read again in which encoding?"), Pal::Eol => tr("Line endings"), Pal::Indent => tr("Indent||the heading of a list: spaces or tabs"), Pal::Theme => tr("Choose a theme"), Pal::Speak => tr("Which language should Zakki speak?"), Pal::Clips => tr("Paste something copied earlier"), Pal::Links => tr("Notes that link here"), Pal::Compare => tr("Compare this text with what?"), Pal::Run => tr("Run a command on this file"), Pal::Macros => tr("Play a macro"), Pal::MacroDrop => tr("Delete a macro"), Pal::MacroName => tr("A name for the macro"), Pal::LangName => tr("A name for the language"), Pal::Column => tr("Text or numbers for this column"), Pal::Chars => tr("Find a character by name or code"), Pal::Color => tr("A colour for this tab"), Pal::SetName => tr("A name for this set of tabs"), Pal::Sets(0) => tr("Open which tabs?"), Pal::Sets(1) => tr("Open which tabs instead of these?"), Pal::Sets(_) => tr("Delete which set? Its files stay"), Pal::Folders => tr("Take which folder off the list?"), Pal::Tags => tr("Notes with which tag?"), Pal::Past => tr("How it was. Pick one to see it beside your text."), Pal::Drafts => tr("Recovered drafts. Open a copy"), Pal::Lost => tr("Bring which note back?"), Pal::Snips => tr("Insert which snippet?"), Pal::Regex => tr("Write a pattern, such as \\d+"), Pal::Templates => tr("A new note from which template?"), Pal::TemplateName => tr("A name for the template"), Pal::Rename => tr("A new name"), Pal::Lock(false) => tr("A password for this note"), Pal::Lock(true) => tr("The same password once more"), Pal::Unlock => tr("The password of this note") };
         self.put(f, Act::Field(Focus::Pal), Role::Edit, hint);
         let v = self.fields[Focus::Pal as usize].s.clone();
         self.last().value = Some(if self.secret { String::new() } else { v.clone() });
@@ -1085,7 +1091,9 @@ impl App {
         let t = self.cv.th();
         let (w, pad) = (self.cv.px(340.0).min(pane.w - 20), self.cv.px(14.0));
         let news: Vec<String> = rel.news.iter().take(3).cloned().collect();
-        let mut tall = self.cv.px(40.0 + 14.0 + 30.0) + 2 * pad;
+        let s = match (&self.up, self.set.by_itself) { (Up::Getting(p), _) if self.eager => fill!("Getting it: {p}%", p = p), (_, true) => tr("Later installs it when Zakki closes.").into(), _ => fill!("The download is {size}.", size = size(rel.size)) };
+        let head = (self.cv.words_h(CAPTION, w - 2 * pad - self.cv.px(48.0), 17.0, &s) + self.cv.px(20.0)).max(self.cv.px(40.0));
+        let mut tall = head + self.cv.px(14.0 + 30.0) + 2 * pad;
         for n in &news { tall += self.cv.words_h(BODY, w - 2 * pad - self.cv.px(14.0), 18.0, n) + self.cv.px(4.0); }
         let m = self.cv.px(16.0);
         let b = R::new(pane.right() - w - m, pane.bottom() - tall - m, w, tall);
@@ -1094,14 +1102,13 @@ impl App {
         self.cv.boxed(b, rad, t.surface_raised, t.line_strong, e);
         self.put(b, Act::No, Role::Dialog, tr("Update available"));
         let mut q = b.inset(pad);
-        let mut h = q.top(self.cv.px(40.0));
+        let mut h = q.top(head);
         let k = h.lead(self.cv.px(36.0));
         self.tile(R::new(k.x, k.y, k.w, k.w));
         h.lead(self.cv.px(12.0));
         let one = h.top(self.cv.px(20.0));
         self.cv.text(TITLE, one, t.ink, &fill!("Zakki {version} is out", version = rel.version));
-        let s = match (&self.up, self.set.by_itself) { (Up::Getting(p), _) if self.eager => fill!("Getting it: {p}%", p = p), (_, true) => tr("Later installs it when Zakki closes.").into(), _ => fill!("The download is {size}.", size = size(rel.size)) };
-        self.cv.text(CAPTION, h, t.ink_muted, &s);
+        self.cv.words(CAPTION, h, t.ink_muted, 17.0, &s);
         q.top(self.cv.px(4.0));
         for n in &news { let d = self.cv.px(4.0); self.cv.fill(R::new(q.x + 2, q.y + self.cv.px(8.0), d, d), t.accent); let u = self.cv.words(BODY, R::new(q.x + self.cv.px(14.0), q.y, q.w - self.cv.px(14.0), q.h), t.ink, 18.0, n); q.top(u + self.cv.px(4.0)); }
         let mut r = q.foot(self.cv.px(30.0));
@@ -1211,12 +1218,12 @@ impl App {
             let k = Font { px: 26.0, ..DISPLAY };
             self.cv.text_r(k, R::new(x.x, x.y, x.w, self.cv.px(34.0)), th.accent_ink, ch.kanji);
             let one = x.top(self.cv.px(22.0));
-            self.cv.text(STRONG, R::new(one.x, one.y, one.w - self.cv.px(30.0), one.h), th.ink, tr(th.name));
-            x.top(self.cv.px(14.0));
+            let two = x.top(self.cv.px(14.0));
+            self.cv.text_or_two(STRONG, R::new(one.x, one.y, one.w - self.cv.px(30.0), one.h + two.h), one.h, th.ink, 17.0, tr(th.name));
             let mut c = x.top(self.cv.px(18.0));
             for (s, col) in [("let\u{a0}", th.syn_keyword), ("idea\u{a0}=\u{a0}", th.ink), ("\"tea\"", th.syn_string)] { let w = self.cv.text(SMALL_CODE, c, col, s); c.lead(w); }
             x.top(self.cv.px(6.0));
-            self.cv.text(CAPTION, x, th.ink_muted, tr(ch.line));
+            self.cv.text_or_two(CAPTION, x, x.h, th.ink_muted, 15.0, tr(ch.line));
             if i == self.set.theme { self.cv.ring(r.inset(-self.cv.px(2.0)), ch.rm + 2.0, t.accent, 2.0); }
             self.ringed(r.inset(-self.cv.px(3.0)), &a);
         }
@@ -1293,18 +1300,23 @@ impl App {
     /// Something that buttons do, with its words.
     fn offer_line(&mut self, q: &mut R, label: &str, about: &str, buttons: &[(&str, &'static str)]) {
         let t = self.cv.th();
-        let mut r = self.line_set(q, "");
-        for (b, act) in buttons.iter().rev() {
-            let w = self.button_w(b);
-            let x = r.tail(w);
-            self.button(x.mid(w, self.cv.px(30.0)), b, Act::Do(act), Plain, false);
-            r.tail(self.cv.px(8.0));
+        // Words that are too long for one line take more, and get the whole width if the buttons leave too little of it.
+        let beside: i32 = buttons.iter().map(|b| self.button_w(b.0) + self.cv.px(8.0)).sum();
+        let under = q.w - beside < self.cv.px(180.0);
+        let w = if under { q.w } else { q.w - beside };
+        let (one, two) = (self.cv.words_h(STRONG, w, 20.0, label), self.cv.words_h(CAPTION, w, 17.0, about));
+        let high = one + two + self.cv.px(13.0);
+        let mut r = q.top(high.max(self.cv.px(50.0)) + if under { self.cv.px(34.0) } else { 0 });
+        self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
+        let mut b = if under { let mut f = r.foot(self.cv.px(38.0)); f.foot(self.cv.px(6.0)); f } else { r };
+        for (s, act) in buttons.iter().rev() {
+            let w = self.button_w(s);
+            let x = b.tail(w);
+            self.button(x.mid(w, self.cv.px(30.0)), s, Act::Do(act), Plain, false);
+            b.tail(self.cv.px(8.0));
         }
-        r.top(self.cv.px(6.0));
-        let one = r.top(self.cv.px(20.0));
-        self.cv.text(STRONG, one, t.ink, label);
-        let two = r.top(self.cv.px(17.0));
-        self.cv.text(CAPTION, two, t.ink_muted, about);
+        self.cv.words(STRONG, R::new(r.x, r.y + self.cv.px(6.0), w, one), t.ink, 20.0, label);
+        self.cv.words(CAPTION, R::new(r.x, r.y + self.cv.px(6.0) + one, w, two), t.ink_muted, 17.0, about);
     }
     fn set_updates(&mut self, q: &mut R) {
         let t = self.cv.th();
@@ -1317,7 +1329,12 @@ impl App {
         };
         let news: Vec<String> = if matches!(self.up, Up::Out | Up::Getting(_) | Up::Ready(_)) { self.release.as_ref().map_or(vec![], |r| r.news.clone()) } else { vec![] };
         let pad = self.cv.px(14.0);
-        let mut h = self.cv.px(40.0) + 2 * pad;
+        let (s, act, look, dead) = match &self.up { Up::Out => (tr("Update now"), "update-now", Main, false), Up::Ready(_) => (tr("Restart Zakki"), "update-now", Main, false), Up::Getting(_) if self.eager => (tr("Update now"), "update-now", Main, true), Up::Getting(_) => (tr("Update now"), "update-now", Main, false), u => (tr("Check for updates"), "update", Plain, *u == Up::Looking) };
+        let bw = self.button_w(s);
+        let tw = q.w - 2 * pad - self.cv.px(40.0 + 12.0 + 8.0) - bw;
+        let (one_h, two_h) = (self.cv.words_h(TITLE, tw, 22.0, &one), self.cv.words_h(CAPTION, tw, 17.0, &two));
+        let head = (one_h + two_h).max(self.cv.px(40.0));
+        let mut h = head + 2 * pad;
         if let Up::Getting(_) = self.up { h += self.cv.px(26.0); }
         for n in &news { h += self.cv.words_h(BODY, q.w - 2 * pad - self.cv.px(14.0), 18.0, n) + self.cv.px(4.0); }
         if !news.is_empty() { h += self.cv.px(10.0); }
@@ -1326,18 +1343,16 @@ impl App {
         let (rad, e) = (self.cv.ch().rm, self.cv.ch().edge);
         self.cv.boxed(b, rad, t.surface_raised, t.line, e);
         let mut x = b.inset(pad);
-        let mut top = x.top(self.cv.px(40.0));
+        let mut top = x.top(head);
         let k = top.lead(self.cv.px(40.0));
-        self.tile(k);
+        self.tile(R::new(k.x, k.y, k.w, k.w));
         top.lead(self.cv.px(12.0));
-        let (s, act, look, dead) = match &self.up { Up::Out => (tr("Update now"), "update-now", Main, false), Up::Ready(_) => (tr("Restart Zakki"), "update-now", Main, false), Up::Getting(_) if self.eager => (tr("Update now"), "update-now", Main, true), Up::Getting(_) => (tr("Update now"), "update-now", Main, false), u => (tr("Check for updates"), "update", Plain, *u == Up::Looking) };
-        let w = self.button_w(s);
-        let y = top.tail(w);
-        self.button(y.mid(w, self.cv.px(30.0)), s, Act::Do(act), look, dead);
+        let y = top.tail(bw);
+        self.button(y.mid(bw, self.cv.px(30.0)), s, Act::Do(act), look, dead);
         top.tail(self.cv.px(8.0));
-        let a = top.top(self.cv.px(22.0));
-        self.cv.text(TITLE, a, t.ink, &one);
-        self.cv.text(CAPTION, top, t.ink_muted, &two);
+        let a = top.top(one_h);
+        self.cv.words(TITLE, a, t.ink, 22.0, &one);
+        self.cv.words(CAPTION, top, t.ink_muted, 17.0, &two);
         if let Up::Getting(p) = self.up { x.top(self.cv.px(10.0)); let c = x.top(self.cv.px(16.0)); self.cells(c, p as f32 / 100.0); }
         if !news.is_empty() { x.top(self.cv.px(10.0)); }
         for n in &news { let d = self.cv.px(4.0); self.cv.fill(R::new(x.x + 2, x.y + self.cv.px(8.0), d, d), t.accent); let u = self.cv.words(BODY, R::new(x.x + self.cv.px(14.0), x.y, x.w - self.cv.px(14.0), x.h), t.ink, 18.0, n); x.top(u + self.cv.px(4.0)); }
@@ -1364,8 +1379,10 @@ impl App {
         let (w, h) = (self.cv.px(220.0), self.cv.px(28.0));
         let n = self.set.npp;
         self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", "Zakki", Act::Preset(false), !n), ("", tr("Notepad++"), Act::Preset(true), n)]);
-        let c = q.top(self.cv.px(30.0));
-        self.cv.text(CAPTION, c, t.ink_muted, tr("Click a command, then press its new keys. Backspace leaves it without any."));
+        let s = tr("Click a command, then press its new keys. Backspace leaves it without any.");
+        let h = self.cv.words_h(CAPTION, q.w, 17.0, s);
+        let c = q.top(h + self.cv.px(13.0));
+        self.cv.words(CAPTION, R::new(c.x, c.y + self.cv.px(7.0), c.w, h), t.ink_muted, 17.0, s);
         let mut all: Vec<(&'static str, String, String)> = cmds::CMDS.iter().map(|c| (c.id, tr(c.title).to_string(), crate::words::keys(cmds::key_of(c, &self.set.keys, n)))).collect();
         for (m, _) in &self.macros { let id = format!("macro:{m}"); if let Some(s) = cmds::own(&id) { all.push((s, cmds::title(s), self.set.keys.iter().find(|k| k.0 == id).map_or(String::new(), |k| k.1.clone()))); } }
         for (id, title, key) in all {
@@ -1421,12 +1438,12 @@ impl App {
             self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
             r.top(pad);
             let x = r.top(one);
-            self.cv.text(STRONG, x, t.ink, e.place);
+            self.cv.text(STRONG, x, t.ink, tr(e.place));
             let x = r.top(two);
             self.cv.text(CAPTION, x, t.ink_muted, &when);
             let x = r.top(a + gap);
-            self.cv.words(BODY, x, t.ink, 18.0, e.what);
-            self.cv.words(CAPTION, r, t.ink_muted, 17.0, e.fix);
+            self.cv.words(BODY, x, t.ink, 18.0, tr(e.what));
+            self.cv.words(CAPTION, r, t.ink_muted, 17.0, tr(e.fix));
         }
         q.top(self.cv.px(14.0));
         self.part(q, seen, 2, STRONG, t.ink, tr("The report"));

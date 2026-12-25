@@ -63,6 +63,7 @@ pub struct Canvas {
     faces: Vec<(IDWriteFontFace, bool)>, shapes: HashMap<(u32, u16, u32, u8), Rc<Shape>>, weight: usize,
     said: HashMap<u64, Rc<Text>>, curves: HashMap<u32, Rc<[[u8; 256]; 3]>>,
     _keep: IDWriteInMemoryFontFileLoader,
+    /** Texts that had no room: what, how wide, and how much there was. */ #[cfg(test)] pub cut: Vec<(String, i32, i32)>,
 }
 
 pub fn blend(a: u32, b: u32, t: u32) -> u32 { // t 0..=255, share of a
@@ -163,7 +164,7 @@ impl Canvas {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &mut on as *mut _ as *mut _, 0);
             SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &mut kind as *mut _ as *mut _, 0);
-            Canvas { w: 0, h: 0, dc, bmp: null_mut(), bits: null_mut(), scale, theme, th: theme::of(theme).0, ch: theme::of(theme).1, clip: R::default(), gaps: vec![], icons: HashMap::new(), dw, own, mono, sub: on != 0 && kind == 2, faces: vec![], shapes: HashMap::new(), weight: 0, said: HashMap::new(), curves: HashMap::new(), _keep: load }
+            Canvas { w: 0, h: 0, dc, bmp: null_mut(), bits: null_mut(), scale, theme, th: theme::of(theme).0, ch: theme::of(theme).1, clip: R::default(), gaps: vec![], icons: HashMap::new(), dw, own, mono, sub: on != 0 && kind == 2, faces: vec![], shapes: HashMap::new(), weight: 0, said: HashMap::new(), curves: HashMap::new(), _keep: load, #[cfg(test)] cut: vec![] }
         }
     }
     pub fn set_scale(&mut self, s: f32) { if s != self.scale { self.scale = s; self.forget(); } }
@@ -416,6 +417,8 @@ impl Canvas {
         if s.is_empty() || r.w <= 0 { return 0; }
         let line = font.px * 1.4;
         let mut t = self.say(font, s, None, line);
+        #[cfg(test)]
+        if t.w.ceil() as i32 > r.w || r.x + t.w.ceil() as i32 > self.w { self.cut.push((s.into(), t.w.ceil() as i32, r.w.min(self.w - r.x))); }
         if t.w.ceil() as i32 > r.w {
             let room = r.w as f32 - self.say(font, "…", None, line).w;
             let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
@@ -432,6 +435,12 @@ impl Canvas {
     }
     pub fn text_r(&mut self, font: Font, r: R, c: u32, s: &str) -> i32 { let w = self.width(font, s).min(r.w); self.text(font, R::new(r.right() - w, r.y, w, r.h), c, s) }
     pub fn text_c(&mut self, font: Font, r: R, c: u32, s: &str) { let w = self.width(font, s).min(r.w); self.text(font, R::new(r.x + (r.w - w) / 2, r.y, w + 1, r.h), c, s); }
+    /// One line in the middle of `one`, the upper part of `r`. If that is too short, more lines in all of `r`.
+    pub fn text_or_two(&mut self, font: Font, r: R, one: i32, c: u32, line: f32, s: &str) {
+        if self.width(font, s) <= r.w { self.text(font, R::new(r.x, r.y, r.w, one), c, s); return; }
+        let h = self.words_h(font, r.w, line, s);
+        self.words(font, R::new(r.x, r.y + ((r.h - h) / 2).max(0), r.w, h), c, line, s);
+    }
     /// Several lines, each `line` points high. Returns the height used.
     pub fn words(&mut self, font: Font, r: R, c: u32, line: f32, s: &str) -> i32 { let t = self.say(font, s, Some(r.w as f32 / self.scale), line); self.draw(&t, r.x as f32, r.y as f32, |_| c); t.h.round() as i32 }
     pub fn words_h(&mut self, font: Font, w: i32, line: f32, s: &str) -> i32 { let k = self.scale; self.say(font, s, Some(w as f32 / k), line).h.round() as i32 }

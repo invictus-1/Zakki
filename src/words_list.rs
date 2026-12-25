@@ -34,7 +34,7 @@ fn calls(code: &str, mut found: impl FnMut(String, bool)) {
 }
 /// The source files without their tests.
 fn sources() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")).map(|f| (f.file_name().into_string().unwrap(), std::fs::read_to_string(f.path()).unwrap().replace("\r\n", "\n"))).filter(|f| !matches!(f.0.as_str(), "words.rs" | "words_list.rs" | "shots.rs" | "checks.rs" | "problems_test.rs")).collect();
+    let mut v: Vec<(String, String)> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")).map(|f| (f.file_name().into_string().unwrap(), std::fs::read_to_string(f.path()).unwrap().replace("\r\n", "\n"))).filter(|f| !matches!(f.0.as_str(), "words.rs" | "words_list.rs" | "words_room.rs" | "shots.rs" | "checks.rs" | "problems_test.rs")).collect();
     for f in &mut v { if let Some(n) = f.1.find("#[cfg(test)]\nmod tests") { f.1.truncate(n); } }
     v.sort();
     v

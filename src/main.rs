@@ -5,6 +5,8 @@ include!(concat!(env!("OUT_DIR"), "/themes.rs"));
 mod words;
 #[cfg(test)]
 mod words_list;
+#[cfg(test)]
+mod words_room;
 mod access;
 mod app;
 mod bar;

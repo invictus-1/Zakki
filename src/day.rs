@@ -317,6 +317,20 @@ mod tests {
         assert_eq!((weekday(number(2026, 12, 7)), length(2024, 2), length(2026, 2), length(2026, 12)), (0, 29, 28, 31));
         assert!(now() > number(2026, 1, 1) * DAY);
     }
+    /// Windows writes a letter it doesn't know as it is, so a wrong pattern would stand in the calendar.
+    #[test]
+    fn dates_are_written_in_each_language() {
+        let day = number(2026, 12, 7);
+        for l in crate::words::Lang::ALL {
+            crate::words::set(l);
+            for (p, month) in [("MMMM yyyy||a date as Windows writes it: month and year", true), ("d MMM yyyy||a date as Windows writes it: day, short month, year", false), ("d MMM||a date as Windows writes it: day and short month", false)] {
+                let s = said(day, tr(p)).to_lowercase();
+                assert!(!["ll", "mm", "yy", "dd"].iter().any(|b| s.contains(b)) && (s.contains("12") || ["dec", "dez", "dic", "дек"].iter().any(|m| s.contains(m))), "{l:?} {s}");
+                if month { assert!(s.contains("2026"), "{l:?} {s}"); }
+            }
+        }
+        crate::words::set(crate::words::Lang::En);
+    }
     #[test]
     fn what_rang_is_gone_from_the_list() {
         let t = number(2026, 12, 7) * DAY + 600;

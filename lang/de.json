@@ -428,7 +428,8 @@
  "In colours of the theme. Code and crossed-out words have their own too.": "In Farben des Designs. Auch Code und durchgestrichene Wörter haben eigene.",
  "In {name}": "In {name}",
  "Inbox not saved. Try again.": "Inbox nicht gespeichert. Noch einmal versuchen.",
- "Indent": "Einzug",
+ "Indent": "Einrücken",
+ "Indent||the heading of a list: spaces or tabs": "Einzug",
  "Indent less": "Weniger einrücken",
  "Infinity": "Unendlich",
  "Insert a byte (hex)": "Byte einfügen (hex)",
@@ -917,6 +918,7 @@
   "Gespeichert. {n} eigene Bausteine."
  ],
  "Saving": "Speichern",
+ "Saving||at the bottom, while a note is being written": "Wird gespeichert",
  "Saving your settings": "Deine Einstellungen speichern",
  "Scissors": "Schere",
  "Scroll both halves together": "Beide Hälften gemeinsam scrollen",

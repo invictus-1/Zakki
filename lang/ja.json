@@ -429,6 +429,7 @@
  "In {name}": "{name} の中",
  "Inbox not saved. Try again.": "Inbox に保存できませんでした。もう一度試してください。",
  "Indent": "インデントを増やす",
+ "Indent||the heading of a list: spaces or tabs": "インデント",
  "Indent less": "インデントを減らす",
  "Infinity": "無限大",
  "Insert a byte (hex)": "バイトを挿入 (hex)",
@@ -907,6 +908,7 @@
   "保存しました。自分のスニペットは {n} 個です。"
  ],
  "Saving": "保存しています",
+ "Saving||at the bottom, while a note is being written": "保存しています",
  "Saving your settings": "設定を保存しています",
  "Scissors": "はさみ",
  "Scroll both halves together": "両側を一緒にスクロールする",

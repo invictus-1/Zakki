@@ -16,7 +16,7 @@ const MOST: u64 = 100 << 20;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release { pub version: String, sha256: String, pub size: u64, pub news: Vec<String>, pub page: String }
-impl Release { fn url(&self) -> String { format!("https://github.com/{REPO}/releases/download/v{}/{SETUP}", self.version) } }
+impl Release { fn url(&self) -> String { format!("https://github.com/{REPO}/releases/download/v{}/{SETUP}", self.version) } #[cfg(test)] pub fn made_up() -> Release { Release { version: "9.9.9".into(), sha256: String::new(), size: 5 << 20, news: vec!["Something new.".into()], page: String::new() } } }
 pub enum News { Newest, Out(Release), /** In percent. */ Part(u32), Ready(PathBuf), Failed(String) }
 
 fn number(v: &str) -> Option<(u32, u32, u32)> { let mut n = v.trim_start_matches('v').split('.').map(|p| p.parse().ok()); let v = (n.next()??, n.next()??, n.next()??); n.next().is_none().then_some(v) }

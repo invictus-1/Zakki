@@ -182,7 +182,11 @@ impl Setup {
             (Screen::Done, Mode::Install) => tr("Ready to write"), (Screen::Done, Mode::Update) => tr("Zakki is up to date"), (Screen::Done, _) => tr("Zakki is removed"),
             (Screen::Failed, _) => if gone { tr("Not removed") } else { tr("Not finished") },
         };
-        self.line(0, 40.0, 40.0, |s, r| { s.told.push(title.into()); s.cv.text(Font { fam: Fam::Display, px: 28.0, bold: true, italic: false }, r, t.ink, title); });
+        self.line(0, 40.0, 40.0, |s, r| { s.told.push(title.into());
+            // One that is too long for the line gets smaller letters.
+            let f = Font { fam: Fam::Display, px: 28.0, bold: true, italic: false };
+            let w = s.cv.width(f, title);
+            s.cv.text(if w > r.w { Font { px: (27.0 * r.w as f32 / w as f32).floor(), ..f } } else { f }, r, t.ink, title); });
         let say: String = match (self.screen, self.mode) {
             (Screen::Hello, Mode::Remove) => tr("Your notes in Documents\\Zakki stay where they are. So does text that was never saved.").into(),
             (Screen::Hello, _) => if self.had { fill!("Version {version}. Every open tab is kept.", version = VERSION) } else { tr("One light editor for notes, text and code.").into() },
@@ -420,6 +424,43 @@ pub mod tests {
         s.tick(0.01);
         assert!(s.screen == Screen::Failed && s.said == "no");
     }
+    /// No language is cut in the setup window, runs into what is below, or needs more buttons' room than there is.
+    #[test]
+    fn every_language_has_room_in_the_setup() {
+        use crate::words::{self, Lang};
+        let mut wrong = vec![];
+        for l in Lang::ALL.into_iter().chain([Lang::Long]) {
+            words::set(l);
+            for mode in [Mode::Install, Mode::Update, Mode::Remove] {
+                for had in [false, true] {
+                    let mut s = Setup::new(mode, 1.0, 1);
+                    (s.had, s.now, s.motion) = (had, 9.0, false);
+                    let failed = [tr("Zakki was copied, but Windows did not add it to Installed apps. Try again."), tr("Nothing changed: Windows did not get an administrator's OK to give Notepad its place back.")];
+                    for (screen, said) in [(Screen::Hello, ""), (Screen::Work, ""), (Screen::Done, ""), (Screen::Failed, failed[0]), (Screen::Failed, failed[1])] {
+                        s.go(screen);
+                        (s.said, s.shown) = (said, 0.5);
+                        s.cv.cut.clear();
+                        s.render();
+                        for c in std::mem::take(&mut s.cv.cut) { wrong.push(format!("{} {mode:?} {screen:?}: {c:?}", l.tag())); }
+                        let w = (W - SIDE - 24.0) as i32;
+                        // The sentence below the title ends above the first switch, or above the buttons.
+                        if let Some(t) = s.told.get(1).filter(|_| screen != Screen::Work) { let (h, most) = (s.cv.words_h(BODY, w, 19.0, t), if screen == Screen::Hello && mode != Mode::Remove { 57 } else { 230 }); if h > most { wrong.push(format!("{} {mode:?} {screen:?}: {t:?} is {h} high", l.tag())); } }
+                        if s.hits.iter().any(|h| h.1 != A::Min && h.1 != A::Close && h.0.x < SIDE as i32 - 1) || s.hits.iter().any(|h| h.0.y > 300 && h.0.x < SIDE as i32 - 1) { wrong.push(format!("{} {mode:?} {screen:?}: the buttons", l.tag())); }
+                    }
+                    if s.cv.words_h(CAPTION, w_of(), 17.0, tr("Windows lets only you choose that. Its page opens when you are done here.")) > 51 { wrong.push(format!("{}: the second switch", l.tag())); }
+                }
+            }
+        }
+        words::set(Lang::En);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+    pub fn speaking(dir: &std::path::Path, l: &str) {
+        let mut s = Setup::new(Mode::Install, 1.0, 1);
+        (s.now, s.motion) = (9.0, false);
+        s.render();
+        s.cv.png(&dir.join(format!("zakki {l} setup.png")));
+    }
+    fn w_of() -> i32 { (W - SIDE - 24.0 - 46.0) as i32 }
     pub fn shots(dir: &std::path::Path) {
         let t0 = Instant::now();
         let mut n = 0;

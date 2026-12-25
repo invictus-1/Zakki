@@ -172,6 +172,37 @@ fn mine() {
     a.render();
     a.cv.png(Path::new("shots/mine.png"));
 }
+/// The main pages in one language: ZAKKI_LANG=de ZAKKI_SHOTS=folder cargo test speaking_pages -- --ignored
+#[test]
+#[ignore]
+fn speaking_pages() {
+    let dir = std::env::var_os("ZAKKI_SHOTS").map_or("shots".into(), PathBuf::from);
+    std::fs::create_dir_all(&dir).unwrap();
+    for l in std::env::var("ZAKKI_LANG").unwrap_or("de,es,ru,zh,ja,ko".into()).split(',') {
+        crate::words::set(crate::words::Lang::from_tag(l).unwrap());
+        let mut a = app(1, 1.0);
+        a.set.lang = crate::words::Lang::from_tag(l);
+        let snap = |a: &mut App, n: &str| { a.render(); a.render(); a.cv.png(&dir.join(format!("zakki {l} {n}.png"))); };
+        a.run("find");
+        a.run("replace");
+        a.fields[0].set("the");
+        a.asked();
+        snap(&mut a, "note and find");
+        a.run("find-off");
+        a.menu("Edit", 700, 38);
+        snap(&mut a, "menu");
+        a.act(Act::Away);
+        a.over = Over::Settings;
+        for c in 0..5 { a.act(Act::Chapter(c)); snap(&mut a, &format!("settings {c}")); }
+        a.act(Act::Chapter(0));
+        a.rolls[2].top = 300;
+        snap(&mut a, "settings 0 below");
+        a.act(Act::Chapter(5));
+        a.problems = Some(wrong(Keeper::Here, true));
+        snap(&mut a, "problems");
+        crate::scene::tests::speaking(&dir, l);
+    }
+}
 #[test]
 #[ignore]
 fn shots() {

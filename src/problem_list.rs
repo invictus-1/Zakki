@@ -14,7 +14,7 @@ pub const FILES: &[&str] = &[
     "more.rs", "notes.rs", "npp.rs", "os.rs", "pane.rs", "past.rs", "path.rs", "peek.rs", "pic.rs", "place.rs", "print.rs",
     "problem_list.rs", "problems.rs", "problems_test.rs", "quick.rs", "rich.rs", "ring.rs", "run.rs", "scene.rs", "setup.rs", "shots.rs",
     "snip.rs", "spell.rs", "stick.rs", "store.rs", "sums.rs", "theme.rs", "tools.rs", "tree.rs", "trouble.rs", "update.rs", "view.rs",
-    "word.rs", "words.rs", "words_list.rs", "zip.rs",
+    "word.rs", "words.rs", "words_list.rs", "words_room.rs", "zip.rs",
 ];
 #[cfg(test)]
 pub const SOURCES: &[&str] = &["src"];
