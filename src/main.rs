@@ -51,6 +51,8 @@ mod setup;
 mod shots;
 #[cfg(test)]
 mod checks;
+#[cfg(test)]
+mod reader_test;
 mod snip;
 mod spell;
 mod stick;

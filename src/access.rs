@@ -45,7 +45,7 @@ pub const SHOW: usize = 4;
 pub const WRITE: usize = 5;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Role { Window, Dialog, Button, Switch, Edit, List, Row, Menu, Item, Tabs, Tab, Text, Heading, Bar, Panel, Head, Column }
+pub enum Role { Window, Dialog, Button, Switch, Edit, List, Row, Menu, Item, Tabs, Tab, Text, Heading, Bar, Panel, Head, Column, /** Choices of which one holds. */ Group, Choice }
 
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -64,12 +64,13 @@ pub struct Node {
     pub key: &'static str,
     /// Which one of how many, and how deep.
     pub place: (i32, i32, i32),
+    /** The number of the group it is a choice of. */ pub of: Option<u64>,
     pub up: usize,
     pub kids: Vec<usize>,
 }
 impl Node {
     pub fn new(id: u64, role: Role, name: impl Into<String>, r: R) -> Node {
-        Node { id, role, name: name.into(), help: String::new(), value: None, r, on: None, chosen: None, open: None, dead: false, press: false, key: "", place: (0, 0, 0), up: 0, kids: vec![] }
+        Node { id, role, name: name.into(), help: String::new(), value: None, r, on: None, chosen: None, open: None, dead: false, press: false, key: "", place: (0, 0, 0), of: None, up: 0, kids: vec![] }
     }
 }
 pub fn id(of: impl Hash) -> u64 { let mut h = std::collections::hash_map::DefaultHasher::new(); of.hash(&mut h); h.finish().max(2) }
@@ -89,6 +90,8 @@ impl Tree {
         self.nodes[up].kids.push(i);
         i
     }
+    /// The place of a node by its number.
+    pub fn at(&self, id: u64) -> Option<usize> { self.by.get(&id).copied() }
     pub fn text(&mut self, up: usize, role: Role, s: impl Into<String>, r: R) {
         let s = s.into();
         if s.is_empty() { return; }
@@ -221,7 +224,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
             UIA_InvokePatternId => n.press && n.on.is_none() && n.chosen.is_none(),
             UIA_TogglePatternId => n.on.is_some(),
             UIA_ValuePatternId => n.value.is_some(),
-            UIA_SelectionPatternId => matches!(n.role, Role::List | Role::Tabs),
+            UIA_SelectionPatternId => matches!(n.role, Role::List | Role::Tabs | Role::Group),
             UIA_SelectionItemPatternId => n.chosen.is_some(),
             UIA_ExpandCollapsePatternId => n.open.is_some(),
             UIA_ScrollItemPatternId => n.role == Role::Row,
@@ -237,6 +240,7 @@ impl IRawElementProviderSimple_Impl for El_Impl {
                 Role::Window | Role::Panel => if i == 0 { UIA_WindowControlTypeId } else { UIA_GroupControlTypeId }, Role::Dialog => UIA_WindowControlTypeId, Role::Button => UIA_ButtonControlTypeId, Role::Switch => UIA_CheckBoxControlTypeId, Role::Edit => UIA_EditControlTypeId,
                 Role::List => UIA_ListControlTypeId, Role::Row => UIA_ListItemControlTypeId, Role::Menu => UIA_MenuControlTypeId, Role::Item => UIA_MenuItemControlTypeId, Role::Tabs => UIA_TabControlTypeId, Role::Tab => UIA_TabItemControlTypeId,
                 Role::Text | Role::Heading => UIA_TextControlTypeId, Role::Bar => UIA_ToolBarControlTypeId, Role::Head => UIA_HeaderControlTypeId, Role::Column => UIA_HeaderItemControlTypeId,
+                Role::Group => UIA_GroupControlTypeId, Role::Choice => UIA_RadioButtonControlTypeId,
             }.0.into(),
             UIA_NamePropertyId => n.name.as_str().into(),
             UIA_HelpTextPropertyId if !n.help.is_empty() => n.help.as_str().into(),
@@ -298,7 +302,7 @@ impl IRawElementProviderFragmentRoot_Impl for El_Impl {
         let mut p = POINT { x: x as i32, y: y as i32 };
         unsafe { ScreenToClient(window(), &mut p); }
         // Children come after their parents, so the last is the innermost. Lines in the side panel all claim its whole area.
-        let at = t.nodes.iter().rposition(|n| n.r.has(p.x, p.y) && !matches!(n.role, Role::Text | Role::Heading)).unwrap_or(0);
+        let at = t.nodes.iter().rposition(|n| n.r.has(p.x, p.y) && !matches!(n.role, Role::Text | Role::Heading | Role::Group)).unwrap_or(0);
         Ok(El(t.nodes[at].id).into())
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> { let t = tree(); if t.focus == 0 { none() } else { Ok(El(t.nodes[t.focus].id).into()) } }

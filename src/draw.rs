@@ -21,11 +21,22 @@ impl App {
     /// Notes that something is here. True if the mouse is on it.
     pub fn put(&mut self, r: R, a: Act, role: Role, name: &str) -> bool {
         let hot = r.has(self.hover.0, self.hover.1) && matches!(self.drag, Drag::None);
-        if role != Role::Text { let mut n = Node::new(access::id(&a), role, name, r); n.press = matches!(role, Role::Button | Role::Item | Role::Row | Role::Tab); self.nodes.push(n); }
+        if role != Role::Text { let mut n = Node::new(access::id(&a), role, name, r); n.press = matches!(role, Role::Button | Role::Item | Role::Row | Role::Tab | Role::Choice); self.nodes.push(n); }
         self.hits.push((r, a));
         hot
     }
     fn last(&mut self) -> &mut Node { self.nodes.last_mut().unwrap() }
+    /// Words that are drawn, for whoever has the window read out.
+    fn spoken(&mut self, r: R, role: Role, s: &str) { if !s.is_empty() { self.nodes.push(Node::new(access::id((self.chapter, "words", s)), role, s, r)); } }
+    /// The last thing noted is one that only looks unavailable: said as well, but there is nothing to press.
+    fn told_dead(&mut self, r: R, a: &Act, role: Role, s: &str) { let mut n = Node::new(access::id(a), role, s, r); n.dead = true; self.nodes.push(n); }
+    /// Everything noted from `at` on is a choice of this group.
+    fn grouped(&mut self, at: usize, r: R, name: &str) {
+        let g = Node::new(access::id(("group", name)), Role::Group, name, r);
+        let n = (self.nodes.len() - at) as i32;
+        for (i, k) in self.nodes[at..].iter_mut().enumerate() { (k.role, k.of, k.place) = (Role::Choice, Some(g.id), (i as i32 + 1, n, 0)); }
+        self.nodes.insert(at, g);
+    }
     fn ringed(&mut self, r: R, a: &Act) { if self.ring.as_ref() == Some(a) && self.active { let t = self.cv.th(); let rad = self.cv.ch().r; self.cv.ring(r.inset(-1), rad, t.focus, 2.0); } }
     pub fn icon_btn(&mut self, r: R, icon: &'static str, size: f32, name: &str, act: Act, on: bool, dead: bool) {
         let t = self.cv.th();
@@ -51,6 +62,7 @@ impl App {
     pub fn button_w(&mut self, s: &str) -> i32 { self.cv.width(STRONG, s) + self.cv.px(26.0) }
     pub fn button(&mut self, r: R, s: &str, act: Act, look: Look2, dead: bool) {
         let t = self.cv.th();
+        if dead { self.told_dead(r, &act, Role::Button, s); }
         let hot = !dead && self.put(r, act.clone(), Role::Button, s);
         let (rad, edge) = (self.cv.ch().r, self.cv.ch().edge);
         match look { Main => self.cv.boxed(r, rad, if dead { t.surface_raised } else if hot { blend(t.ink, t.accent, 28) } else { t.accent }, if dead { t.line } else { t.accent }, 1.0), Plain => self.cv.boxed(r, rad, if hot { t.surface_raised } else { t.surface }, if dead { t.line } else { t.line_strong }, edge), Ghost => if hot { self.cv.round(r, rad, t.surface_raised); } }
@@ -1127,7 +1139,9 @@ impl App {
         let h = self.cv.px(20.0) + if about.is_empty() { 0 } else { self.cv.words_h(CAPTION, w, 17.0, about) } + self.cv.px(20.0);
         let r = q.top(h);
         self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
-        if !dead { self.put(r, act.clone(), Role::Switch, label); let l = self.last(); l.on = Some(on); l.help = about.into(); }
+        if dead { self.told_dead(r, &act, Role::Switch, label); } else { self.put(r, act.clone(), Role::Switch, label); }
+        let l = self.last();
+        (l.on, l.help) = (Some(on), about.into());
         let (x, y) = (r.x, r.y + self.cv.px(10.0));
         self.cv.text(STRONG, R::new(x, y, w, self.cv.px(20.0)), if dead { t.ink_faint } else { t.ink }, label);
         if !about.is_empty() { self.cv.words(CAPTION, R::new(x, y + self.cv.px(20.0), w, h), t.ink_muted, 17.0, about); }
@@ -1138,7 +1152,7 @@ impl App {
         self.cv.round(R::new(if on { s.right() - n - self.cv.px(4.0) } else { s.x + self.cv.px(4.0) }, s.y + self.cv.px(4.0), n, n), rad, if dead { t.line_strong } else if on { t.on_accent } else { t.ink_muted });
         self.ringed(s.inset(-2), &act);
     }
-    fn line_set(&mut self, q: &mut R, label: &str) -> R { let t = self.cv.th(); let r = q.top(self.cv.px(50.0)); self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line); self.cv.text(STRONG, r, t.ink, label); r }
+    fn line_set(&mut self, q: &mut R, label: &str) -> R { let t = self.cv.th(); let r = q.top(self.cv.px(50.0)); self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line); self.cv.text(STRONG, r, t.ink, label); self.spoken(r, Role::Text, label); r }
     fn draw_settings(&mut self) {
         self.cover(true);
         let t = self.cv.th();
@@ -1176,7 +1190,9 @@ impl App {
         let mut top = q.top(self.cv.px(32.0));
         let x = top.tail(self.cv.px(30.0));
         self.icon_btn(x.mid(x.w, x.w), path::CLOSE, 15.0, tr("Close (Esc)"), Act::Away, false, false);
-        self.cv.text(TITLE, top, t.ink, [tr("Appearance"), tr("Typing"), tr("Windows"), tr("Updates"), tr("Keys"), tr("Problems")][self.chapter as usize]);
+        let title = [tr("Appearance"), tr("Typing"), tr("Windows"), tr("Updates"), tr("Keys"), tr("Problems")][self.chapter as usize];
+        self.cv.text(TITLE, top, t.ink, title);
+        self.spoken(top, Role::Heading, title);
         q.top(self.cv.px(6.0));
         if self.chapter == 5 {
             if self.problems.is_none() { self.problems = Some(trouble::page()); }
@@ -1190,12 +1206,13 @@ impl App {
         }
         let y = self.roll(2, q, self.rolls[2].all);
         let old = self.cv.clip(q);
-        let at = self.hits.len();
+        let (at, words) = (self.hits.len(), self.nodes.len());
         let mut r = R::new(q.x, y, q.w - self.cv.px(14.0), 1 << 20);
         match self.chapter { 0 => self.set_look(&mut r), 1 => self.set_typing(&mut r), 2 => self.set_windows(&mut r), 3 => self.set_updates(&mut r), 5 => self.set_problems(&mut r, q), _ => self.set_keys(&mut r, q) }
         self.rolls[2].all = r.y - y + self.cv.px(10.0);
         // What is scrolled out of sight cannot be clicked.
         for h in &mut self.hits[at..] { h.0 = h.0.and(q); }
+        for n in &mut self.nodes[words..] { if matches!(n.role, Role::Text | Role::Heading | Role::Group) { n.r = n.r.and(q); } }
         self.cv.unclip(old);
         self.roll(2, q, self.rolls[2].all);
         self.roll_bar(2);
@@ -1207,12 +1224,15 @@ impl App {
         let w = (q.w - (n - 1) * gap) / n;
         let h = self.cv.px(112.0);
         let many = theme::count();
+        let at = self.nodes.len();
         for i in 0..many {
             let (th, ch) = theme::of(i);
             let r = R::new(q.x + (i as i32 % n) * (w + gap), q.y + (i as i32 / n) * (h + gap) + self.cv.px(3.0), w, h);
             let a = Act::Theme(i);
-            let hot = self.put(r, a.clone(), Role::Tab, tr(th.name));
-            self.last().chosen = Some(i == self.set.theme);
+            let hot = self.put(r, a.clone(), Role::Choice, tr(th.name));
+            let on = i == self.set.theme;
+            let l = self.last();
+            (l.chosen, l.help) = (Some(on), tr(ch.line).into());
             self.cv.boxed(r, ch.rm, th.page, if hot { t.line_strong } else { th.line }, 1.0);
             let mut x = r.inset(self.cv.px(10.0));
             let k = Font { px: 26.0, ..DISPLAY };
@@ -1227,7 +1247,8 @@ impl App {
             if i == self.set.theme { self.cv.ring(r.inset(-self.cv.px(2.0)), ch.rm + 2.0, t.accent, 2.0); }
             self.ringed(r.inset(-self.cv.px(3.0)), &a);
         }
-        q.top(((many as i32 + n - 1) / n) * (h + gap) + self.cv.px(6.0));
+        let all = q.top(((many as i32 + n - 1) / n) * (h + gap) + self.cv.px(6.0));
+        self.grouped(at, all, tr("Change the theme"));
         // Whoever chose a language they can't read still finds this row by its English name.
         let label = if words::lang() == Lang::En { tr("Language").to_string() } else { format!("{} (Language)", tr("Language")) };
         let now = self.set.lang.map_or(tr("Same as Windows"), Lang::name);
@@ -1238,16 +1259,22 @@ impl App {
         let r = self.line_set(q, tr("Note paper"));
         let p = self.set.paper;
         let (w, h) = (self.cv.px(220.0), self.cv.px(28.0));
+        let at = self.nodes.len();
         self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", tr("Plain"), Act::Paper(0), p == Paper::Plain), ("", tr("Ruled"), Act::Paper(1), p == Paper::Ruled), ("", tr("Grid"), Act::Paper(2), p == Paper::Grid)]);
+        self.grouped(at, r, tr("Note paper"));
         for (label, note, v) in [(tr("Size of text in notes"), true, self.set.note_size), (tr("Size of code"), false, self.set.size)] {
             let mut r = self.line_set(q, label);
             let b = self.cv.px(28.0);
+            // Each button is there twice, so it says of what, and how big that is now.
+            let of = |a: &mut App, s: &str| { let l = a.last(); (l.name, l.help) = (format!("{label}: {s}"), format!("{v}")); };
             let x = r.tail(b);
             self.icon_btn(x.mid(b, b), path::PLUS, 14.0, tr("Bigger"), Act::Size(note, 1), false, false);
+            of(self, tr("Bigger"));
             let x = r.tail(self.cv.px(36.0));
             self.cv.text_c(STRONG, x, t.ink, &format!("{v}"));
             let x = r.tail(b);
             self.icon_btn(x.mid(b, b), path::MIN, 14.0, tr("Smaller"), Act::Size(note, -1), false, false);
+            of(self, tr("Smaller"));
         }
         let s = self.set.clone();
         self.toggle(q, tr("Bar with bold, lists and more"), tr("Above notes and text files."), Act::Set("bar"), s.bar, false);
@@ -1301,6 +1328,7 @@ impl App {
         q.top(self.cv.px(8.0));
         let r = q.top(h);
         self.cv.words(CAPTION, r, t.ink_muted, 17.0, text);
+        self.spoken(r, Role::Text, text);
     }
     /// Something that buttons do, with its words.
     fn offer_line(&mut self, q: &mut R, label: &str, about: &str, buttons: &[(&str, &'static str)]) {
@@ -1314,10 +1342,13 @@ impl App {
         let mut r = q.top(high.max(self.cv.px(50.0)) + if under { self.cv.px(34.0) } else { 0 });
         self.cv.fill(R::new(r.x, r.bottom() - 1, r.w, 1), t.line);
         let mut b = if under { let mut f = r.foot(self.cv.px(38.0)); f.foot(self.cv.px(6.0)); f } else { r };
+        self.spoken(R::new(r.x, r.y, w, high), Role::Text, label);
+        self.spoken(R::new(r.x, r.y, w, high), Role::Text, about);
         for (s, act) in buttons.iter().rev() {
             let w = self.button_w(s);
             let x = b.tail(w);
             self.button(x.mid(w, self.cv.px(30.0)), s, Act::Do(act), Plain, false);
+            self.last().name = format!("{label}: {s}");
             b.tail(self.cv.px(8.0));
         }
         self.cv.words(STRONG, R::new(r.x, r.y + self.cv.px(6.0), w, one), t.ink, 20.0, label);
@@ -1353,6 +1384,8 @@ impl App {
         self.tile(R::new(k.x, k.y, k.w, k.w));
         top.lead(self.cv.px(12.0));
         let y = top.tail(bw);
+        self.spoken(top, Role::Text, &one);
+        self.spoken(top, Role::Text, &two);
         self.button(y.mid(bw, self.cv.px(30.0)), s, Act::Do(act), look, dead);
         top.tail(self.cv.px(8.0));
         let a = top.top(one_h);
@@ -1360,7 +1393,7 @@ impl App {
         self.cv.words(CAPTION, top, t.ink_muted, 17.0, &two);
         if let Up::Getting(p) = self.up { x.top(self.cv.px(10.0)); let c = x.top(self.cv.px(16.0)); self.cells(c, p as f32 / 100.0); }
         if !news.is_empty() { x.top(self.cv.px(10.0)); }
-        for n in &news { let d = self.cv.px(4.0); self.cv.fill(R::new(x.x + 2, x.y + self.cv.px(8.0), d, d), t.accent); let u = self.cv.words(BODY, R::new(x.x + self.cv.px(14.0), x.y, x.w - self.cv.px(14.0), x.h), t.ink, 18.0, n); x.top(u + self.cv.px(4.0)); }
+        for n in &news { let d = self.cv.px(4.0); self.cv.fill(R::new(x.x + 2, x.y + self.cv.px(8.0), d, d), t.accent); let u = self.cv.words(BODY, R::new(x.x + self.cv.px(14.0), x.y, x.w - self.cv.px(14.0), x.h), t.ink, 18.0, n); let r = x.top(u + self.cv.px(4.0)); self.spoken(r, Role::Text, n); }
         q.top(self.cv.px(8.0));
         let s = self.set.clone();
         self.toggle(q, tr("Check every time Zakki starts"), tr("After the window is open, so it never slows the start. While open, it looks twice a day."), Act::Set("look"), s.look, false);
@@ -1374,7 +1407,8 @@ impl App {
         q.top(self.cv.px(6.0));
         let c = tr("Zakki is free, under the GPLv3 with additional terms. If you paid someone for it, the money didn't go to the people who made it.");
         let h = self.cv.words(CAPTION, *q, t.ink_muted, 16.0, c);
-        q.top(h);
+        let r = q.top(h);
+        self.spoken(r, Role::Text, c);
     }
     /// Progress as squares of manuscript paper, filled one by one.
     fn cells(&mut self, r: R, v: f32) { let t = self.cv.th(); let (n, g) = (28, self.cv.px(3.0)); let w = ((r.w - (n - 1) * g) / n).min(r.h); for i in 0..n { let c = R::new(r.x + i * (w + g), r.y, w, w); if i < (v * n as f32).round() as i32 { self.cv.round(c, 2.0, t.accent); } else { self.cv.boxed(c, 2.0, t.surface_sunken, t.line_strong, 1.0); } } }
@@ -1383,11 +1417,14 @@ impl App {
         let r = self.line_set(q, tr("Keys like"));
         let (w, h) = (self.cv.px(220.0), self.cv.px(28.0));
         let n = self.set.npp;
+        let at = self.nodes.len();
         self.seg(R::new(r.right() - w, r.y + (r.h - h) / 2, w, h), &[("", "Zakki", Act::Preset(false), !n), ("", tr("Notepad++"), Act::Preset(true), n)]);
+        self.grouped(at, r, tr("Keys like"));
         let s = tr("Click a command, then press its new keys. Backspace leaves it without any.");
         let h = self.cv.words_h(CAPTION, q.w, 17.0, s);
         let c = q.top(h + self.cv.px(13.0));
         self.cv.words(CAPTION, R::new(c.x, c.y + self.cv.px(7.0), c.w, h), t.ink_muted, 17.0, s);
+        self.spoken(c, Role::Text, s);
         let mut all: Vec<(&'static str, String, String)> = cmds::CMDS.iter().map(|c| (c.id, tr(c.title).to_string(), crate::words::keys(cmds::key_of(c, &self.set.keys, n)))).collect();
         for (m, _) in &self.macros { let id = format!("macro:{m}"); if let Some(s) = cmds::own(&id) { all.push((s, cmds::title(s), self.set.keys.iter().find(|k| k.0 == id).map_or(String::new(), |k| k.1.clone()))); } }
         for (id, title, key) in all {
@@ -1476,7 +1513,7 @@ impl App {
     pub fn describe(&self) -> Option<Tree> {
         let mut t = Tree::new(&format!("{} - Zakki", self.doc().name), self.cv.full());
         let focus = match (&self.ring, &self.over) { (Some(a), _) => Some(access::id(a)), (_, Over::Menu { sel: Some(s), .. }) => Some(access::id(Act::Pick(*s))), (_, Over::Pal { sel, .. }) => Some(access::id(Act::Pick(*sel))), _ if self.focus == Focus::Page => Some(access::id(Act::Page)), _ => Some(access::id(Act::Field(self.focus))) };
-        for n in &self.nodes { let i = t.add(0, n.clone()); if Some(n.id) == focus { t.focus = i; } }
+        for n in &self.nodes { let up = n.of.and_then(|g| t.at(g)).unwrap_or(0); let i = t.add(up, n.clone()); if Some(n.id) == focus { t.focus = i; } }
         t.news = self.said.as_ref().filter(|s| s.1.elapsed().as_secs() < 5).map_or(String::new(), |s| s.0.clone());
         // Moving to another line reads it.
         if self.focus == Focus::Page && matches!(self.over, Over::None) && t.news.is_empty() { let d = self.doc(); t.news = d.buf.line(d.buf.line_of(d.main().h)).chars().take(500).collect(); t.quiet = !self.moved; }
