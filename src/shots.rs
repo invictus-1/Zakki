@@ -193,6 +193,7 @@ fn speaking_pages() {
         snap(&mut a, "menu");
         a.act(Act::Away);
         a.over = Over::Settings;
+        a.menu_line = Some(crate::setup::Line::There);
         for c in 0..5 { a.act(Act::Chapter(c)); snap(&mut a, &format!("settings {c}")); }
         a.act(Act::Chapter(0));
         a.rolls[2].top = 300;

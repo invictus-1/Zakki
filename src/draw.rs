@@ -1281,6 +1281,11 @@ impl App {
         let s = self.set.clone();
         self.offer_line(q, tr("Open text files with Zakki"), tr("Windows lets only you choose this, in its own settings."), &[(tr("Open Windows Settings"), "default-apps")]);
         if self.notepad { self.offer_line(q, tr("An older Zakki took Notepad's place"), tr("Antivirus programs object to that. Asks for an administrator once."), &[(tr("Give it back"), "notepad-back")]); }
+        if let Some(l) = self.menu_line {
+            let others = l == crate::setup::Line::ByOthers;
+            let about = if others { tr("It is hidden already, but not by Zakki.") } else { tr("“Edit in Zakki” shows only in the long menu: hold Shift and right-click. Turning this off, or removing Zakki, brings Notepad's line back.") };
+            self.toggle(q, tr("Hide Notepad's line in the right-click menu"), about, Act::Set("notepad-line"), l == crate::setup::Line::Hidden, others);
+        }
         self.toggle(q, &fill!("Quick note with {keys}", keys = crate::words::keys(crate::quick::keys())), tr("Opens a small note over any app. A tiny helper waits for the keys."), Act::Set("quick"), s.quick, false);
         self.toggle(q, tr("Bring back every tab"), tr("Off: only tabs with text that is in no file come back."), Act::Set("back"), s.back, false);
         self.toggle(q, tr("Keep earlier versions of files"), tr("For 90 days, only on this PC, also of deleted notes. Locked notes and files for keys or passwords are left out."), Act::Set("past"), s.past, false);

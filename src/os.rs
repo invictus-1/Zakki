@@ -313,6 +313,9 @@ pub fn reg_get(root: HKEY, key: &str, name: &str) -> Option<String> {
 pub fn reg_put(root: HKEY, key: &str, name: &str, v: &str) -> bool { if reg_get(root, key, name).as_deref() == Some(v) { return true; } let v = wide(v); unsafe { RegSetKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), REG_SZ, v.as_ptr() as *const _, v.len() as u32 * 2) == 0 } }
 pub fn reg_num(root: HKEY, key: &str, name: &str, v: u32) -> bool { unsafe { RegSetKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), REG_DWORD, &v as *const _ as *const _, 4) == 0 } }
 pub fn reg_cut(root: HKEY, key: &str, name: &str) -> bool { let e = unsafe { RegDeleteKeyValueW(root, wide(key).as_ptr(), wide(name).as_ptr()) }; e == 0 || e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND }
+/// Whether there is an entry of this name, of whatever kind.
+pub fn reg_has(root: HKEY, key: &str, name: &str) -> bool { unsafe { RegGetValueW(root, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_ANY | RRF_SUBKEY_WOW6464KEY, null_mut(), null_mut(), null_mut()) == 0 } }
+pub fn reg_there(root: HKEY, key: &str) -> bool { unsafe { let mut k = null_mut(); let there = RegOpenKeyExW(root, wide(key).as_ptr(), 0, KEY_READ, &mut k) == 0; if there { RegCloseKey(k); } there } }
 /// Removes a key that holds nothing at all.
 pub fn reg_tidy(root: HKEY, key: &str) { unsafe { let mut k = null_mut(); if RegOpenKeyExW(root, wide(key).as_ptr(), 0, KEY_READ, &mut k) != 0 { return; } let (mut a, mut b) = (1, 1); let ok = RegQueryInfoKeyW(k, null_mut(), null_mut(), null(), &mut a, null_mut(), null_mut(), &mut b, null_mut(), null_mut(), null_mut(), null_mut()) == 0; RegCloseKey(k); if ok && a == 0 && b == 0 { RegDeleteKeyW(root, wide(key).as_ptr()); } } }
 /// With everything in it, so only ever a key of our own.

@@ -27,6 +27,7 @@ fn pages(theme: usize, (w, h): (i32, i32), mut each: impl FnMut(&str, &mut App))
     a.act(Act::Away);
     a.over = Over::Settings;
     a.notepad = true;
+    a.menu_line = Some(crate::setup::Line::Hidden);
     a.problems = Some(problems());
     for c in 0..6 {
         a.act(Act::Chapter(c));

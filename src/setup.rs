@@ -26,8 +26,32 @@ impl Place {
     fn run(&self) -> String { self.k("Microsoft\\Windows\\CurrentVersion\\Run") }
     /// The helper for the quick note starts with Windows, or no longer does.
     pub fn stay(&self, on: bool) { if on { os::reg_put(HKEY_CURRENT_USER, &self.run(), "Zakki", &format!("\"{}\" --stay", self.exe().display())); } else { os::reg_cut(HKEY_CURRENT_USER, &self.run(), "Zakki"); } }
+    fn blocked(&self) -> String { self.k("Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked") }
+    /// Whether Windows leaves Notepad's line out of the menu of a right click.
+    pub fn notepad_line(&self) -> Line { match os::reg_get(HKEY_CURRENT_USER, &self.blocked(), NOTEPAD) { Some(v) if v.starts_with(OURS) => Line::Hidden, None if !os::reg_has(HKEY_CURRENT_USER, &self.blocked(), NOTEPAD) => Line::There, _ => Line::ByOthers } }
+    /// Hides that line, or gives it back. It is one entry in Windows' own list, for this person only. Notepad itself stays as it is,
+    /// and an entry that isn't Zakki's is never touched.
+    pub fn hide_notepad(&self, on: bool) -> bool {
+        let (u, k) = (HKEY_CURRENT_USER, self.blocked());
+        match (self.notepad_line(), on) {
+            // The entry says whether the list was there before, so that it goes again only if it is Zakki's.
+            (Line::There, true) => os::reg_put(u, &k, NOTEPAD, &if os::reg_there(u, &k) { OURS.to_string() } else { format!("{OURS}, new list") }),
+            (Line::Hidden, false) => { let new = os::reg_get(u, &k, NOTEPAD).is_some_and(|v| v != OURS); let ok = os::reg_cut(u, &k, NOTEPAD); if ok && new { os::reg_tidy(u, &k); } ok }
+            _ => true,
+        }
+    }
     fn entry(&self) -> String { self.k("Microsoft\\Windows\\CurrentVersion\\Uninstall\\Zakki") }
 }
+/// The part of Windows 11's Notepad that makes its line in the menu of a right click.
+const NOTEPAD: &str = "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}";
+/// How Zakki's own entry in Windows' list begins.
+const OURS: &str = "Zakki";
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Line { There, Hidden, /** Hidden, but not by Zakki. */ ByOthers }
+/// What Settings says about Notepad's line. Nothing where there is none, and nothing for a Zakki that isn't installed: no uninstaller would give the line back.
+pub fn notepad_menu() -> Option<Line> { is_installed()?; let l = Place::real().notepad_line(); (l != Line::There || os::reg_there(HKEY_LOCAL_MACHINE, &format!("Software\\Classes\\PackagedCom\\ClassIndex\\{NOTEPAD}"))).then_some(l) }
+/// The switch in Settings.
+pub fn turn_notepad_menu() -> bool { let p = Place::real(); let ok = p.hide_notepad(p.notepad_line() == Line::There); refresh(); ok }
 /// The installed Zakki, if this start is that one.
 pub fn is_installed() -> Option<PathBuf> { let (e, me) = (Place::real().exe(), std::env::current_exe().ok()?); crate::find::same(&e, &me).then_some(e) }
 
@@ -104,7 +128,7 @@ fn copy(me: &Path, to: &Path, works: impl Fn(&Path) -> bool) -> Result<(), &'sta
 }
 fn types() -> impl Iterator<Item = &'static str> { LANGS.iter().flat_map(|l| l.ext.split(' ')).filter(|e| !e.is_empty() && !e.starts_with('/')) }
 /// Types that run, play or open something of their own on a double-click. An editor that offers itself for them gets in the way:
-/// Windows then asks what should open a .bat, with the editor as the only choice. "Edit with Zakki" in the menu still opens them.
+/// Windows then asks what should open a .bat, with the editor as the only choice. "Edit in Zakki" in the menu still opens them.
 const RUNS: &[&str] = &["bat", "cmd", "nt", "reg", "vbs", "js", "hta", "url", "py", "pyw", "ahk", "ahk2", "au3", "sh", "vhd", "ts", "mts", "xaml", "sln", "slnx"];
 /// Offers Zakki for text files, in "Open with" and in Windows' list of default apps. What opens them now stays as it is.
 fn offer(p: &Place) -> bool {
@@ -113,7 +137,7 @@ fn offer(p: &Place) -> bool {
     let (file, app, caps, all) = (p.k("Classes\\Zakki.File"), p.k("Classes\\Applications\\zakki.exe"), p.k("Zakki\\Capabilities"), p.k("Classes\\*\\shell\\Zakki"));
     let ok = os::reg_put(u, &file, "", tr("Text file")) && os::reg_put(u, &format!("{file}\\DefaultIcon"), "", &format!("\"{exe}\",0")) && os::reg_put(u, &format!("{file}\\shell\\open\\command"), "", &open)
         && os::reg_put(u, &app, "FriendlyAppName", "Zakki") && os::reg_put(u, &format!("{app}\\shell\\open\\command"), "", &open)
-        && os::reg_put(u, &all, "", tr("Edit with Zakki")) && os::reg_put(u, &all, "Icon", &format!("\"{exe}\"")) && os::reg_put(u, &format!("{all}\\command"), "", &open)
+        && os::reg_put(u, &all, "", tr("Edit in Zakki")) && os::reg_put(u, &all, "Icon", &format!("\"{exe}\"")) && os::reg_put(u, &format!("{all}\\command"), "", &open)
         && os::reg_put(u, &caps, "ApplicationName", "Zakki") && os::reg_put(u, &caps, "ApplicationDescription", tr("One light editor for notes, text and code")) && os::reg_put(u, &p.k("RegisteredApplications"), "Zakki", "Software\\Zakki\\Capabilities");
     for e in types() {
         let (dot, own, apps, files) = (format!(".{e}"), p.k(&format!("Classes\\.{e}")), format!("{app}\\SupportedTypes"), format!("{caps}\\FileAssociations"));
@@ -129,6 +153,7 @@ fn unoffer(p: &Place) {
     for e in types() { let k = p.k(&format!("Classes\\.{e}")); os::reg_cut(u, &format!("{k}\\OpenWithProgids"), "Zakki.File"); os::reg_tidy(u, &format!("{k}\\OpenWithProgids")); os::reg_tidy(u, &k); }
     for k in ["Classes\\Zakki.File", "Classes\\Applications\\zakki.exe", "Classes\\*\\shell\\Zakki", "Zakki"] { os::reg_drop(u, &p.k(k)); }
     os::reg_cut(u, &p.k("RegisteredApplications"), "Zakki");
+    p.hide_notepad(false);
 }
 /// What Windows lists under Installed apps.
 fn entry(p: &Place) -> bool {
@@ -363,6 +388,8 @@ mod tests {
         assert!(get(p.k("Classes\\.txt\\OpenWithProgids"), "Zakki.File").is_some());
         assert!(get(p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File").is_none() && RUNS.iter().all(|r| types().any(|t| t == *r)));
         os::reg_put(HKEY_CURRENT_USER, &p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File", "");
+        assert!(p.notepad_line() == Line::There, "installing hides nothing by itself");
+        p.hide_notepad(true);
         // An update that does not start gives way to the old version.
         std::fs::write(&me, "two").unwrap();
         assert!(install(&p, &me, None, |_| false, |_| {}).is_err());
@@ -371,16 +398,49 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p.exe()).unwrap(), "two");
         assert!(get(p.k("Classes\\.bat\\OpenWithProgids"), "Zakki.File").is_none());
         assert!(log.iter().all(|f| f.exists()), "installing and updating keep the log");
+        assert_eq!(p.notepad_line(), Line::Hidden, "an update leaves the switch as it is");
         // An update that was fetched and waits.
         let up = dir.join("home/update");
         std::fs::create_dir_all(&up).unwrap();
         for f in ["Zakki-Setup-9.9.9.exe", "Zakki-Setup-9.9.9.exe.sig"] { std::fs::write(up.join(f), "x").unwrap(); }
         assert_eq!(remove(&p, std::ptr::null_mut(), |_| {}), Ok(""));
         assert!(!up.exists(), "the waiting update goes too");
+        assert!(!os::reg_there(HKEY_CURRENT_USER, &p.blocked()), "Notepad's line is back");
         assert!(!p.dir.exists() && !dir.join("a.lnk").exists() && get(p.entry(), "DisplayName").is_none() && get(p.k("Classes\\.txt\\OpenWithProgids"), "Zakki.File").is_none());
         assert!(!dir.join("home/Problems").exists() && !log.iter().any(|f| f.exists()) && left.iter().all(|f| f.exists()));
         std::fs::remove_dir_all(dir).unwrap();
         os::reg_drop(HKEY_CURRENT_USER, key.trim_end_matches('\\'));
+    }
+    /// Notepad's line in the menu of a right click, with a made-up branch.
+    #[test]
+    fn notepads_line_goes_and_comes_back_as_it_was() {
+        let (u, key) = (HKEY_CURRENT_USER, format!("Software\\ZakkiTestLine{}\\", std::process::id()));
+        let p = Place { dir: std::env::temp_dir().join("zakki none"), links: [None, None], key: key.clone(), live: false, home: None };
+        let (list, ours) = (p.blocked(), || os::reg_get(u, &p.blocked(), NOTEPAD));
+        // Giving back what was never taken changes nothing.
+        assert!(p.notepad_line() == Line::There && p.hide_notepad(false) && !os::reg_there(u, &list));
+        // Without a list before: it is gone again afterwards. Twice the same makes no difference.
+        assert!(p.hide_notepad(true) && p.hide_notepad(true) && p.notepad_line() == Line::Hidden);
+        assert!(p.hide_notepad(false) && p.notepad_line() == Line::There && !os::reg_there(u, &list));
+        // With an empty list before: that stays.
+        assert!(os::reg_put(u, &list, "x", "") && os::reg_cut(u, &list, "x") && os::reg_there(u, &list));
+        assert!(p.hide_notepad(true) && p.hide_notepad(false) && os::reg_there(u, &list));
+        // Someone else's entries stay, also one that came while Zakki's was there.
+        assert!(p.hide_notepad(true) && os::reg_put(u, &list, "{00000000-0000-0000-0000-000000000001}", "other"));
+        unoffer(&p);
+        assert!(ours().is_none() && os::reg_get(u, &list, "{00000000-0000-0000-0000-000000000001}").as_deref() == Some("other"));
+        // Hidden by hand or by another program: Zakki leaves it, also when it is removed.
+        for v in ["", "Notepad"] {
+            os::reg_put(u, &list, NOTEPAD, v);
+            assert_eq!(p.notepad_line(), Line::ByOthers);
+            assert!(p.hide_notepad(true) && p.hide_notepad(false));
+            unoffer(&p);
+            assert_eq!(ours().as_deref(), Some(v));
+        }
+        assert!(os::reg_cut(u, &list, NOTEPAD) && os::reg_num(u, &list, NOTEPAD, 7));
+        assert!(p.hide_notepad(true) && p.notepad_line() == Line::ByOthers && os::reg_get_num(u, &list, NOTEPAD) == Some(7));
+        os::reg_drop(u, key.trim_end_matches('\\'));
+        assert!(!os::reg_there(u, key.trim_end_matches('\\')));
     }
     /// What a Zakki's folder has in it: what has to stay, and the problem log.
     fn made_up(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {

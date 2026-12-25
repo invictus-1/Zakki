@@ -119,6 +119,12 @@ impl App {
             let Some(on) = self.problems.take().map(|p| !p.on) else { return };
             return self.say(tr(match trouble::set_on(on) { false => STUCK, _ if on => STARTED, _ => STOPPED }));
         }
+        if k == "notepad-line" {
+            let ok = crate::setup::turn_notepad_menu();
+            self.menu_line = crate::setup::notepad_menu();
+            if !ok { self.say(tr("Windows or an antivirus did not allow it")); }
+            return;
+        }
         if k == "pin" { self.set.top = !self.set.top; if let Some(s) = &mut self.stick { s.top = self.set.top; s.save(); } self.after.push(After::Top(self.set.top)); return; }
         let s = &mut self.set;
         let v = match k { "follow" => &mut s.follow, "sums" => &mut s.sums, "middle" => &mut s.middle, "tint" => &mut s.tint, "peek" => &mut s.peek, "backup" => &mut s.backup, "bar" => &mut s.bar, "ask" => &mut s.ask, "insert" => &mut s.insert, "tidy" => &mut s.tidy, "detect" => &mut s.detect, "quick" => &mut s.quick, "back" => &mut s.back, "look" => &mut s.look, "by_itself" => &mut s.by_itself, "wrap" => &mut s.wrap, "numbers" => &mut s.numbers, "map" => &mut s.map, "marks" => &mut s.marks, "words" => &mut s.words, "side" => &mut s.side, "pairs" => &mut s.pairs, "hints" => &mut s.hints, "spell" => &mut s.spell, "tabs_side" => &mut s.tabs_side, "past" => &mut s.past, "warn" => &mut s.warn, "git" => &mut s.git, "sheet" => &mut s.sheet, "swatch" => &mut s.swatch, "soft" => &mut s.soft, _ => return };
@@ -502,7 +508,7 @@ impl App {
             "record" => { self.recording = !self.recording; if self.recording { self.steps.clear(); self.say(tr("Recording. The same keys stop it.")); } else { let n = self.steps.len(); self.say(count!("{n} steps recorded. “Keep the macro” gives it a name.", n)); } }
             "play" | "play-end" => self.play(id == "play-end"),
             "quick" => self.call(|_| crate::quick::open()),
-            "settings" => { self.problems_anew(); self.over = Over::Settings; self.ring = None; self.notepad = crate::setup::notepad_on(); }
+            "settings" => { self.problems_anew(); self.over = Over::Settings; self.ring = None; self.notepad = crate::setup::notepad_on(); self.menu_line = crate::setup::notepad_menu(); }
             "keys" => { self.run("settings"); self.act(Act::Chapter(4)); }
             "update" => { self.run("settings"); self.act(Act::Chapter(3)); self.look(true); }
             "problems" => { self.hush("crashed", 0); self.run("settings"); self.act(Act::Chapter(5)); }
