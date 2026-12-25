@@ -1635,7 +1635,9 @@
  "{n} words": [
   "{n} 个词"
  ],
- "{n} y||how many years ago, very short": "{n} 年",
+ "{n} y||how many years ago, very short": [
+  "{n} 年"
+ ],
  "{path} could not be opened: {why}.": "无法打开 {path}：{why}。",
  "{p} is not there any more.": "{p} 已经不在那里了。",
  "{p}% of {big}": "{big} 的 {p}%",

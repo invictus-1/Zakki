@@ -67,6 +67,10 @@
   "{n} day",
   "{n} days"
  ],
+ "{n} y||how many years ago, very short": [
+  "{n} y",
+  "{n} y"
+ ],
  "{n} differences": [
   "{n} difference",
   "{n} differences"

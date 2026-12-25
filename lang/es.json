@@ -1696,7 +1696,10 @@
   "{n} palabra",
   "{n} palabras"
  ],
- "{n} y||how many years ago, very short": "{n} a.",
+ "{n} y||how many years ago, very short": [
+  "{n} a.",
+  "{n} a."
+ ],
  "{path} could not be opened: {why}.": "No se pudo abrir {path}: {why}.",
  "{p} is not there any more.": "{p} ya no está ahí.",
  "{p}% of {big}": "{p} % de {big}",

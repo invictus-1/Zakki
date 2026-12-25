@@ -1757,7 +1757,11 @@
   "{n} слова",
   "{n} слов"
  ],
- "{n} y||how many years ago, very short": "{n} г.",
+ "{n} y||how many years ago, very short": [
+  "{n} г.",
+  "{n} г.",
+  "{n} л."
+ ],
  "{path} could not be opened: {why}.": "Не удалось открыть {path}: {why}.",
  "{p} is not there any more.": "{p} там больше нет.",
  "{p}% of {big}": "{p} % из {big}",

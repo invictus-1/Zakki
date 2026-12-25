@@ -1696,7 +1696,10 @@
   "{n} Wort",
   "{n} Wörter"
  ],
- "{n} y||how many years ago, very short": "{n} J.",
+ "{n} y||how many years ago, very short": [
+  "{n} J.",
+  "{n} J."
+ ],
  "{path} could not be opened: {why}.": "{path} konnte nicht geöffnet werden: {why}.",
  "{p} is not there any more.": "{p} ist nicht mehr da.",
  "{p}% of {big}": "{p} % von {big}",

@@ -1635,7 +1635,9 @@
  "{n} words": [
   "{n} 語"
  ],
- "{n} y||how many years ago, very short": "{n} 年",
+ "{n} y||how many years ago, very short": [
+  "{n} 年"
+ ],
  "{path} could not be opened: {why}.": "{path} を開けませんでした：{why}。",
  "{p} is not there any more.": "{p} はもうありません。",
  "{p}% of {big}": "{big} の {p}%",

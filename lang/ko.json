@@ -1635,7 +1635,9 @@
  "{n} words": [
   "단어 {n}개"
  ],
- "{n} y||how many years ago, very short": "{n}년",
+ "{n} y||how many years ago, very short": [
+  "{n}년"
+ ],
  "{path} could not be opened: {why}.": "{path}을(를) 열지 못했어요: {why}.",
  "{p} is not there any more.": "{p}은(는) 더 이상 없어요.",
  "{p}% of {big}": "{big} 중 {p}%",
